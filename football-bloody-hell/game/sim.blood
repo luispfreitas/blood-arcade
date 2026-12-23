@@ -1,0 +1,2043 @@
+/// Deterministic fixed-step simulation for Football: Bloody Hell!
+/// Allocation-free: every pool is a fixed array inside State.
+namespace football_bloody_hell
+
+pub fn state_init(seed: u32) -> State {
+    let b0 = zero_ball()
+    let pt0 = zero_particle()
+    let st0 = zero_stain()
+    let tr0 = zero_trail()
+    let v0 = zero_voice()
+    State {
+        base_seed: seed,
+        match_seed: 0u32,
+        match_serial: 0u32,
+        rng: seed_mix(seed, 0u32),
+        tick: 0u32,
+        step_in_phase: 0u32,
+        phase: PHASE_TITLE,
+        paused_from: PHASE_PLAY,
+        buttons: 0u32,
+        prev_buttons: 0u32,
+        muted: 0u32,
+        mode: 0u32,
+        difficulty: 1u32,
+        menu_item: 0u32,
+        score: [0u32; 2],
+        half: 1u32,
+        clock: 0u32,
+        kickoff_team: 0u32,
+        goal_team: 2u32,
+        golden: 0u32,
+        match_over: 0u32,
+        dir: [1.0f32, -1.0f32],
+        active: [1u32, 1u32],
+        blood: [0u32; 2],
+        rage: [0u32; 2],
+        ai_rage_wait: 0u32,
+        poss_team: 2u32,
+        poss_ticks: 0u32,
+        players: [zero_player(), zero_player(), zero_player(), zero_player(), zero_player(), zero_player()],
+        ball: b0,
+        bag_x: 160.0f32,
+        bag_y: 104.0f32,
+        bag_active: 0u32,
+        bag_timer: 0u32,
+        bag_respawn: 0u32,
+        particles: [pt0; 72],
+        p_cursor: 0u32,
+        stains: [st0; 36],
+        stain_cursor: 0u32,
+        trail: [tr0; 14],
+        trail_head: 0u32,
+        trail_count: 0u32,
+        shake: 0u32,
+        hitstop: 0u32,
+        commentary_id: C_NONE,
+        commentary_timer: 0u32,
+        stat_shots: [0u32; 2],
+        stat_tackles: [0u32; 2],
+        stat_saves: [0u32; 2],
+        audio_frac: 0u32,
+        voices: [v0; 10],
+        noise_l: 0x12345678u32,
+        noise_r: 0x9abcdef1u32,
+        crowd_l: 0i32,
+        crowd_r: 0i32,
+        crowd_amp: 0i32,
+        crowd_swell: 0i32,
+        heart_timer: 24u32,
+        dub_timer: 0u32,
+        music_timer: 2u32,
+        music_step: 0u32,
+        music_beat: 0u32,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+pub fn dist_xy(x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    (dx * dx + dy * dy).sqrt()
+}
+
+pub fn len_xy(x: f32, y: f32) -> f32 {
+    (x * x + y * y).sqrt()
+}
+
+pub fn norm_x(x: f32, y: f32) -> f32 {
+    let l = (x * x + y * y).sqrt()
+    if l > 0.0001f32 { x / l } else { 0.0f32 }
+}
+
+pub fn norm_y(x: f32, y: f32) -> f32 {
+    let l = (x * x + y * y).sqrt()
+    if l > 0.0001f32 { y / l } else { 0.0f32 }
+}
+
+priv fn rng_u32(mut s: State) -> u32 {
+    s.rng = rng_step(s.rng)
+    s.rng
+}
+
+priv fn rng_f(mut s: State) -> f32 {
+    (rng_u32(mut s) >> 8u32).to_f32() * (1.0f32 / 16777216.0f32)
+}
+
+priv fn rng_range(mut s: State, n: u32) -> u32 {
+    if n == 0u32 { 0u32 } else { rng_u32(mut s) % n }
+}
+
+pub fn is_human_team(s: State, team: u32) -> bool {
+    if s.mode == 0u32 { team == 0u32 } else { true }
+}
+
+pub fn is_ai_team(s: State, team: u32) -> bool {
+    !is_human_team(s, team)
+}
+
+pub fn own_goal_x(s: State, team: u32) -> f32 {
+    if s.dir[team] > 0.0f32 { PITCH_L } else { PITCH_R }
+}
+
+pub fn target_goal_x(s: State, team: u32) -> f32 {
+    if s.dir[team] > 0.0f32 { PITCH_R } else { PITCH_L }
+}
+
+pub fn ai_skill(s: State, team: u32) -> f32 {
+    if is_ai_team(s, team) {
+        if s.difficulty == 0u32 { 0.86f32 } else if s.difficulty == 2u32 { 0.96f32 } else { 0.93f32 }
+    } else {
+        0.92f32
+    }
+}
+
+pub fn ai_tackle_prob(s: State, team: u32) -> f32 {
+    if is_ai_team(s, team) {
+        if s.difficulty == 0u32 { 0.010f32 } else if s.difficulty == 2u32 { 0.019f32 } else { 0.017f32 }
+    } else {
+        0.03f32
+    }
+}
+
+pub fn keeper_speed(s: State, team: u32) -> f32 {
+    if is_ai_team(s, team) {
+        if s.difficulty == 0u32 { 1.15f32 } else if s.difficulty == 2u32 { 1.50f32 } else { 1.45f32 }
+    } else {
+        1.55f32
+    }
+}
+
+pub fn keeper_range(s: State, team: u32) -> f32 {
+    if is_ai_team(s, team) {
+        if s.difficulty == 0u32 { 76.0f32 } else if s.difficulty == 2u32 { 96.0f32 } else { 90.0f32 }
+    } else {
+        100.0f32
+    }
+}
+
+pub fn shoot_range(s: State, team: u32) -> f32 {
+    if is_ai_team(s, team) {
+        if s.difficulty == 0u32 { 98.0f32 } else if s.difficulty == 2u32 { 125.0f32 } else { 118.0f32 }
+    } else {
+        120.0f32
+    }
+}
+
+pub fn in_match_phase(phase: u32) -> bool {
+    phase == PHASE_KICKOFF || phase == PHASE_PLAY || phase == PHASE_GOAL || phase == PHASE_HALF_TIME || phase == PHASE_PAUSED || phase == PHASE_GOLDEN_GOAL
+}
+
+pub fn say(mut s: State, id: u32, ticks: u32) {
+    s.commentary_id = id
+    s.commentary_timer = ticks
+}
+
+pub fn add_blood(mut s: State, team: u32, amount: u32) {
+    if team > 1u32 { return }
+    let b = s.blood[team]
+    if b < BLOOD_MAX {
+        let nb = b + amount
+        s.blood[team] = if nb > BLOOD_MAX { BLOOD_MAX } else { nb }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Effects
+// ---------------------------------------------------------------------------
+
+pub fn spawn_particle(mut s: State, x: f32, y: f32, vx: f32, vy: f32, life: u32, color: u32, size: u32) {
+    let i = s.p_cursor % PARTICLE_COUNT
+    s.p_cursor = (i + 1u32) % PARTICLE_COUNT
+    let lf = if life < 1u32 { 1u32 } else { life }
+    s.particles[i] = Particle { x: x, y: y, vx: vx, vy: vy, life: lf, max_life: lf, color: color, size: size }
+}
+
+pub fn spawn_burst(mut s: State, x: f32, y: f32, count: u32, speed: f32, life: u32, color_a: u32, color_b: u32, lift: f32) {
+    let i: u32 = 0u32
+    while i < count {
+        let ang = rng_f(mut s) * 6.2831853f32
+        let sp = speed * (0.35f32 + rng_f(mut s) * 0.9f32)
+        let vx = ang.cos() * sp
+        let vy = ang.sin() * sp - lift
+        let col = if (rng_u32(mut s) & 1u32) == 0u32 { color_a } else { color_b }
+        let sz = 1u32 + (rng_u32(mut s) & 1u32)
+        let ox = (rng_f(mut s) - 0.5f32) * 6.0f32
+        let oy = (rng_f(mut s) - 0.5f32) * 6.0f32
+        spawn_particle(mut s, x + ox, y + oy, vx, vy, life + rng_range(mut s, 12u32), col, sz)
+        i += 1u32
+    }
+}
+
+pub fn spawn_stain(mut s: State, x: f32, y: f32, r: f32, life: u32) {
+    let i = s.stain_cursor % STAIN_COUNT
+    s.stain_cursor = (i + 1u32) % STAIN_COUNT
+    let lf = if life < 1u32 { 1u32 } else { life }
+    let seed = rng_u32(mut s)
+    s.stains[i] = Stain {
+        x: clampf(x, PITCH_L + r, PITCH_R - r),
+        y: clampf(y, PITCH_T + r, PITCH_B - r),
+        r: r,
+        life: lf,
+        max_life: lf,
+        seed: seed,
+    }
+}
+
+priv fn trail_push(mut s: State) {
+    let h = s.trail_head
+    s.trail[h] = Trail { x: s.ball.x, y: s.ball.y }
+    s.trail_head = (h + 1u32) % TRAIL_COUNT
+    if s.trail_count < TRAIL_COUNT {
+        s.trail_count += 1u32
+    }
+}
+
+pub fn update_particles(mut s: State) {
+    let i: u32 = 0u32
+    while i < PARTICLE_COUNT {
+        let p = s.particles[i]
+        if p.life > 0u32 {
+            let vx = p.vx * 0.94f32
+            let vy = p.vy * 0.94f32 + 0.07f32
+            let x = p.x + vx
+            let y = p.y + vy
+            if x < 16.0f32 { x = 16.0f32 } else if x > 496.0f32 { x = 496.0f32 }
+            if y < 40.0f32 { y = 40.0f32 } else if y > 284.0f32 { y = 284.0f32 }
+            s.particles[i] = Particle {
+                x: x,
+                y: y,
+                vx: vx,
+                vy: vy,
+                life: p.life - 1u32,
+                max_life: p.max_life,
+                color: p.color,
+                size: p.size,
+            }
+        }
+        i += 1u32
+    }
+}
+
+pub fn update_stains(mut s: State) {
+    let i: u32 = 0u32
+    while i < STAIN_COUNT {
+        if s.stains[i].life > 0u32 {
+            s.stains[i].life -= 1u32
+        }
+        i += 1u32
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rage / BLOODY HELL!
+// ---------------------------------------------------------------------------
+
+pub fn trigger_rage(mut s: State, team: u32) {
+    s.blood[team] = 0u32
+    s.rage[team] = RAGE_TICKS
+    s.ai_rage_wait = 0u32
+    s.shake = max_u32(s.shake, 14u32)
+    let cid: u32 = if team == 0u32 { C_BHELL } else { C_PLASMA }
+    say(mut s, cid, 170u32)
+    let px = s.ball.x
+    let py = s.ball.y
+    if s.ball.owner != BALL_NONE {
+        px = s.players[s.ball.owner].x
+        py = s.players[s.ball.owner].y
+    } else {
+        let ai = team * 3u32 + s.active[team]
+        if dist_xy(s.players[ai].x, s.players[ai].y, s.ball.x, s.ball.y) < 70.0f32 {
+            px = s.players[ai].x
+            py = s.players[ai].y
+        }
+    }
+    spawn_burst(mut s, px, py, 26u32, 4.2f32, 36u32, COL_BLOOD_BRIGHT, COL_AMBER, 0.3f32)
+    spawn_burst(mut s, px, py, 10u32, 2.0f32, 30u32, COL_PLASMA_A, COL_WHITE, 0.0f32)
+    audio_rage(mut s)
+    audio_crowd_swell(mut s, 1500i32)
+}
+
+pub fn try_trigger_rage(mut s: State, team: u32) -> bool {
+    if team > 1u32 { return false }
+    if s.phase != PHASE_PLAY && s.phase != PHASE_GOLDEN_GOAL { return false }
+    if s.blood[team] < BLOOD_MAX { return false }
+    trigger_rage(mut s, team)
+    true
+}
+
+priv fn tick_rage(mut s: State) {
+    if s.rage[0] > 0u32 { s.rage[0] -= 1u32 }
+    if s.rage[1] > 0u32 { s.rage[1] -= 1u32 }
+}
+
+// ---------------------------------------------------------------------------
+// Match setup and phase transitions
+// ---------------------------------------------------------------------------
+
+pub fn setup_kickoff(mut s: State, kicking: u32) {
+    s.kickoff_team = kicking
+    s.ball = Ball {
+        x: MID_X,
+        y: MID_Y,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        owner: BALL_NONE,
+        lock_player: BALL_NONE,
+        lock_ticks: 0u32,
+        rocket: 0u32,
+        last_team: 2u32,
+    }
+    s.trail_head = 0u32
+    s.trail_count = 0u32
+    s.poss_team = 2u32
+    s.poss_ticks = 0u32
+    s.hitstop = 0u32
+    let i: u32 = 0u32
+    while i < 6u32 {
+        let team = i / 3u32
+        let slot = i % 3u32
+        let d = s.dir[team]
+        let own_gx = if d > 0.0f32 { PITCH_L } else { PITCH_R }
+        let px: f32 = MID_X
+        let py: f32 = MID_Y
+        if slot == 0u32 {
+            px = own_gx + d * 18.0f32
+            py = MID_Y
+        } else if team == kicking {
+            if slot == 1u32 {
+                px = MID_X - d * 12.0f32
+                py = MID_Y
+            } else {
+                px = MID_X - d * 86.0f32
+                py = MID_Y + (if team == 0u32 { -44.0f32 } else { 44.0f32 })
+            }
+        } else {
+            if slot == 1u32 {
+                px = MID_X - d * 58.0f32
+                py = MID_Y + 14.0f32
+            } else {
+                px = MID_X - d * 104.0f32
+                py = MID_Y - 44.0f32
+            }
+        }
+        let p = zero_player()
+        p.x = clampf(px, PITCH_L + PLAYER_R + 2.0f32, PITCH_R - PLAYER_R - 2.0f32)
+        p.y = clampf(py, PITCH_T + PLAYER_R + 2.0f32, PITCH_B - PLAYER_R - 2.0f32)
+        p.face_x = d
+        p.face_y = 0.0f32
+        p.team = team
+        p.slot = slot
+        s.players[i] = p
+        i += 1u32
+    }
+    s.active[0] = 1u32
+    s.active[1] = 1u32
+}
+
+pub fn start_match(mut s: State) {
+    s.match_serial = s.match_serial.wrapping_add(1u32)
+    s.match_seed = seed_mix(s.base_seed, s.match_serial)
+    s.rng = s.match_seed
+    s.score = [0u32; 2]
+    s.half = 1u32
+    s.clock = 0u32
+    s.goal_team = 2u32
+    s.golden = 0u32
+    s.match_over = 0u32
+    s.dir = [1.0f32, -1.0f32]
+    s.blood = [0u32; 2]
+    s.rage = [0u32; 2]
+    s.ai_rage_wait = 0u32
+    s.poss_team = 2u32
+    s.poss_ticks = 0u32
+    s.bag_x = 160.0f32
+    s.bag_y = 104.0f32
+    s.bag_active = 0u32
+    s.bag_timer = 0u32
+    s.bag_respawn = 200u32
+    s.p_cursor = 0u32
+    s.stain_cursor = 0u32
+    let i: u32 = 0u32
+    while i < PARTICLE_COUNT {
+        s.particles[i] = zero_particle()
+        i += 1u32
+    }
+    i = 0u32
+    while i < STAIN_COUNT {
+        s.stains[i] = zero_stain()
+        i += 1u32
+    }
+    i = 0u32
+    while i < TRAIL_COUNT {
+        s.trail[i] = zero_trail()
+        i += 1u32
+    }
+    s.trail_head = 0u32
+    s.trail_count = 0u32
+    s.shake = 0u32
+    s.hitstop = 0u32
+    s.commentary_id = C_KICKOFF
+    s.commentary_timer = 150u32
+    s.stat_shots = [0u32; 2]
+    s.stat_tackles = [0u32; 2]
+    s.stat_saves = [0u32; 2]
+    setup_kickoff(mut s, 0u32)
+    s.phase = PHASE_KICKOFF
+    s.step_in_phase = 0u32
+    audio_whistle(mut s, false)
+    audio_crowd_swell(mut s, 1400i32)
+}
+
+pub fn back_to_title(mut s: State) {
+    s.phase = PHASE_TITLE
+    s.step_in_phase = 0u32
+    s.menu_item = 0u32
+    s.golden = 0u32
+    s.match_over = 0u32
+    s.score = [0u32; 2]
+    s.clock = 0u32
+    s.blood = [0u32; 2]
+    s.rage = [0u32; 2]
+    s.ai_rage_wait = 0u32
+    s.poss_team = 2u32
+    s.poss_ticks = 0u32
+    s.commentary_id = C_NONE
+    s.commentary_timer = 0u32
+    s.hitstop = 0u32
+    s.shake = 0u32
+    s.ball = zero_ball()
+    s.trail_head = 0u32
+    s.trail_count = 0u32
+    s.bag_active = 0u32
+    s.bag_respawn = 0u32
+}
+
+priv fn begin_halftime(mut s: State) {
+    s.phase = PHASE_HALF_TIME
+    s.step_in_phase = 0u32
+    s.clock = HALF_TICKS
+    let i: u32 = 0u32
+    while i < 6u32 {
+        s.players[i].vx = 0.0f32
+        s.players[i].vy = 0.0f32
+        s.players[i].charging = 0u32
+        s.players[i].charge = 0.0f32
+        s.players[i].charge_ticks = 0u32
+        s.players[i].tackle_ticks = 0u32
+        i += 1u32
+    }
+    s.ball.owner = BALL_NONE
+    s.ball.vx = 0.0f32
+    s.ball.vy = 0.0f32
+    say(mut s, C_HALFTIME, 260u32)
+    audio_whistle(mut s, true)
+    audio_crowd_swell(mut s, 1200i32)
+}
+
+priv fn finish_halftime(mut s: State) {
+    s.half = 2u32
+    s.clock = 0u32
+    s.dir[0] = -s.dir[0]
+    s.dir[1] = -s.dir[1]
+    s.kickoff_team = 1u32
+    setup_kickoff(mut s, 1u32)
+    s.phase = PHASE_KICKOFF
+    s.step_in_phase = 0u32
+    say(mut s, C_SECOND, 180u32)
+    audio_whistle(mut s, false)
+}
+
+// Tied after 90 seconds: Blood Moon sudden death. The golden flag (and ABI flag
+// bit 2) turns on here, at the golden kickoff, and stays set through GOAL/RESULT.
+priv fn begin_golden_kickoff(mut s: State) {
+    s.golden = 1u32
+    s.clock = 0u32
+    let kt: u32 = if s.kickoff_team == 0u32 { 1u32 } else { 0u32 }
+    setup_kickoff(mut s, kt)
+    s.phase = PHASE_KICKOFF
+    s.step_in_phase = 0u32
+    s.hitstop = 0u32
+    say(mut s, C_BLOODMOON, 240u32)
+    audio_bloodmoon(mut s)
+    audio_whistle(mut s, true)
+    audio_crowd_swell(mut s, 1500i32)
+}
+
+priv fn end_match(mut s: State) {
+    s.phase = PHASE_RESULT
+    s.step_in_phase = 0u32
+    s.match_over = 1u32
+    s.rage = [0u32; 2]
+    s.ai_rage_wait = 0u32
+    s.ball.vx = 0.0f32
+    s.ball.vy = 0.0f32
+    s.ball.owner = BALL_NONE
+    s.ball.lock_ticks = 0u32
+    let i: u32 = 0u32
+    while i < 6u32 {
+        s.players[i].vx = 0.0f32
+        s.players[i].vy = 0.0f32
+        s.players[i].charging = 0u32
+        s.players[i].charge = 0.0f32
+        s.players[i].charge_ticks = 0u32
+        s.players[i].tackle_ticks = 0u32
+        i += 1u32
+    }
+    let cid: u32 = if s.golden == 1u32 { C_GOLDENWIN } else { C_FULLTIME }
+    say(mut s, cid, 320u32)
+    audio_whistle(mut s, true)
+    audio_crowd_swell(mut s, 2400i32)
+}
+
+priv fn finish_goal_phase(mut s: State) {
+    if s.match_over != 0u32 {
+        end_match(mut s)
+    } else if s.clock >= HALF_TICKS {
+        if s.half == 1u32 {
+            begin_halftime(mut s)
+        } else if s.score[0] == s.score[1] {
+            begin_golden_kickoff(mut s)
+        } else {
+            end_match(mut s)
+        }
+    } else {
+        let conceding: u32 = if s.goal_team == 0u32 { 1u32 } else { 0u32 }
+        setup_kickoff(mut s, conceding)
+        s.phase = PHASE_KICKOFF
+        s.step_in_phase = 0u32
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Input phases
+// ---------------------------------------------------------------------------
+
+priv fn title_tick(mut s: State) {
+    s.step_in_phase = s.step_in_phase.wrapping_add(1u32)
+    let cur = s.buttons
+    let prv = s.prev_buttons
+    // Opposing directions held together cancel out across both players; edges come from the
+    // resolved direction states so held keys repeat nothing.
+    let cur_up = (cur & (BTN_UP | BTN2_UP)) != 0u32
+    let cur_dn = (cur & (BTN_DOWN | BTN2_DOWN)) != 0u32
+    let cur_lf = (cur & (BTN_LEFT | BTN2_LEFT)) != 0u32
+    let cur_rt = (cur & (BTN_RIGHT | BTN2_RIGHT)) != 0u32
+    let prv_up = (prv & (BTN_UP | BTN2_UP)) != 0u32
+    let prv_dn = (prv & (BTN_DOWN | BTN2_DOWN)) != 0u32
+    let prv_lf = (prv & (BTN_LEFT | BTN2_LEFT)) != 0u32
+    let prv_rt = (prv & (BTN_RIGHT | BTN2_RIGHT)) != 0u32
+    let up_n = cur_up && !cur_dn
+    let up_p = prv_up && !prv_dn
+    let dn_n = cur_dn && !cur_up
+    let dn_p = prv_dn && !prv_up
+    let lf_n = cur_lf && !cur_rt
+    let lf_p = prv_lf && !prv_rt
+    let rt_n = cur_rt && !cur_lf
+    let rt_p = prv_rt && !prv_lf
+    let up_e = up_n && !up_p
+    let dn_e = dn_n && !dn_p
+    let lf_e = lf_n && !lf_p
+    let rt_e = rt_n && !rt_p
+    let pressed = s.buttons & (s.prev_buttons ^ 0xffffffffu32)
+    let confirm = (pressed & CONFIRM_MASK) != 0u32
+    if up_e {
+        s.menu_item = (s.menu_item + 2u32) % 3u32
+        audio_ui(mut s, 0u32)
+    } else if dn_e {
+        s.menu_item = (s.menu_item + 1u32) % 3u32
+        audio_ui(mut s, 0u32)
+    }
+    if lf_e || rt_e {
+        if s.menu_item == 2u32 {
+            if rt_e {
+                s.difficulty = (s.difficulty + 1u32) % 3u32
+            } else {
+                s.difficulty = (s.difficulty + 2u32) % 3u32
+            }
+            audio_ui(mut s, 0u32)
+        }
+    }
+    if confirm {
+        if s.menu_item == 0u32 {
+            s.mode = 0u32
+            start_match(mut s)
+        } else if s.menu_item == 1u32 {
+            s.mode = 1u32
+            start_match(mut s)
+        } else {
+            s.difficulty = (s.difficulty + 1u32) % 3u32
+            audio_ui(mut s, 0u32)
+        }
+    }
+}
+
+priv fn paused_tick(mut s: State, pressed: u32) {
+    // Resume: P1 START, P2 START or PAUSE (touch uses the pause button).
+    if (pressed & (BTN_START | BTN2_START | BTN_PAUSE)) != 0u32 {
+        s.phase = s.paused_from
+        audio_ui(mut s, 1u32)
+    }
+}
+
+priv fn result_tick(mut s: State, pressed: u32) {
+    s.step_in_phase = s.step_in_phase.wrapping_add(1u32)
+    if (pressed & CONFIRM_MASK) != 0u32 {
+        audio_ui(mut s, 2u32)
+        start_match(mut s)
+    } else if (pressed & BTN_PAUSE) != 0u32 {
+        audio_ui(mut s, 1u32)
+        back_to_title(mut s)
+    }
+}
+
+priv fn halftime_tick(mut s: State, pressed: u32) {
+    s.step_in_phase = s.step_in_phase.wrapping_add(1u32)
+    if s.shake > 0u32 { s.shake -= 1u32 }
+    if s.commentary_timer > 0u32 { s.commentary_timer -= 1u32 }
+    let confirm = (pressed & CONFIRM_MASK) != 0u32
+    if (confirm && s.step_in_phase > HALF_TIME_SKIP_AFTER) || s.step_in_phase >= HALF_TIME_TICKS {
+        finish_halftime(mut s)
+    }
+}
+
+priv fn kickoff_tick(mut s: State) {
+    s.step_in_phase = s.step_in_phase.wrapping_add(1u32)
+    if s.commentary_timer > 0u32 { s.commentary_timer -= 1u32 }
+    if s.shake > 0u32 { s.shake -= 1u32 }
+    update_particles(mut s)
+    update_stains(mut s)
+    if s.step_in_phase >= KICKOFF_TICKS {
+        if s.golden == 1u32 {
+            s.phase = PHASE_GOLDEN_GOAL
+        } else {
+            s.phase = PHASE_PLAY
+        }
+        s.step_in_phase = 0u32
+        s.hitstop = 0u32
+        audio_whistle(mut s, false)
+    }
+}
+
+priv fn goal_tick(mut s: State) {
+    s.step_in_phase = s.step_in_phase.wrapping_add(1u32)
+    if s.commentary_timer > 0u32 { s.commentary_timer -= 1u32 }
+    if s.shake > 0u32 { s.shake -= 1u32 }
+    if s.hitstop > 0u32 {
+        s.hitstop -= 1u32
+    } else {
+        update_particles(mut s)
+        update_stains(mut s)
+        ball_in_net_step(mut s)
+    }
+    if s.step_in_phase >= GOAL_TICKS {
+        finish_goal_phase(mut s)
+    }
+}
+
+priv fn play_tick(mut s: State, held: u32, pressed: u32, released: u32) {
+    tick_rage(mut s)
+    if (pressed & (BTN_RAGE | BTN_START)) != 0u32 {
+        try_trigger_rage(mut s, 0u32)
+    }
+    if s.mode == 1u32 && (pressed & BTN2_RAGE) != 0u32 {
+        try_trigger_rage(mut s, 1u32)
+    }
+    if s.mode == 0u32 {
+        if s.blood[1] >= BLOOD_MAX && s.rage[1] == 0u32 {
+            s.ai_rage_wait += 1u32
+            if s.ai_rage_wait >= 24u32 {
+                trigger_rage(mut s, 1u32)
+            }
+        } else {
+            s.ai_rage_wait = 0u32
+        }
+    }
+    s.clock = s.clock.wrapping_add(1u32)
+    play_step(mut s, held, pressed, released)
+    if s.phase == PHASE_PLAY && s.clock >= HALF_TICKS {
+        if s.half == 1u32 {
+            begin_halftime(mut s)
+        } else if s.score[0] == s.score[1] {
+            begin_golden_kickoff(mut s)
+        } else {
+            end_match(mut s)
+        }
+    }
+}
+
+priv fn golden_tick(mut s: State, held: u32, pressed: u32, released: u32) {
+    tick_rage(mut s)
+    if (pressed & (BTN_RAGE | BTN_START)) != 0u32 {
+        try_trigger_rage(mut s, 0u32)
+    }
+    if s.mode == 1u32 && (pressed & BTN2_RAGE) != 0u32 {
+        try_trigger_rage(mut s, 1u32)
+    }
+    if s.mode == 0u32 {
+        if s.blood[1] >= BLOOD_MAX && s.rage[1] == 0u32 {
+            s.ai_rage_wait += 1u32
+            if s.ai_rage_wait >= 24u32 {
+                trigger_rage(mut s, 1u32)
+            }
+        } else {
+            s.ai_rage_wait = 0u32
+        }
+    }
+    if s.shake > 0u32 { s.shake -= 1u32 }
+    s.clock = s.clock.wrapping_add(1u32)
+    play_step(mut s, held, pressed, released)
+}
+
+pub fn sim_tick(mut s: State) {
+    s.tick = s.tick.wrapping_add(1u32)
+    let held = s.buttons
+    let pressed = s.buttons & (s.prev_buttons ^ 0xffffffffu32)
+    let released = (s.buttons ^ 0xffffffffu32) & s.prev_buttons
+
+    // M: mute toggle (works in every phase; audio state and hash stay independent of it).
+    if (pressed & BTN_MUTE) != 0u32 {
+        if s.muted == 0u32 { s.muted = 1u32 } else { s.muted = 0u32 }
+    }
+
+    // PAUSE enters PAUSED only from KICKOFF/PLAY/GOLDEN_GOAL and clears shot charges.
+    let pausable = s.phase == PHASE_KICKOFF || s.phase == PHASE_PLAY || s.phase == PHASE_GOLDEN_GOAL
+    if pausable && (pressed & BTN_PAUSE) != 0u32 {
+        s.paused_from = s.phase
+        s.phase = PHASE_PAUSED
+        let i: u32 = 0u32
+        while i < 6u32 {
+            s.players[i].charging = 0u32
+            s.players[i].charge = 0.0f32
+            s.players[i].charge_ticks = 0u32
+            i += 1u32
+        }
+        audio_ui(mut s, 1u32)
+        s.prev_buttons = s.buttons
+        return
+    }
+
+    if s.phase == PHASE_TITLE {
+        title_tick(mut s)
+    } else if s.phase == PHASE_PAUSED {
+        paused_tick(mut s, pressed)
+    } else if s.phase == PHASE_RESULT {
+        result_tick(mut s, pressed)
+    } else if s.phase == PHASE_HALF_TIME {
+        halftime_tick(mut s, pressed)
+    } else if s.phase == PHASE_KICKOFF {
+        kickoff_tick(mut s)
+    } else if s.phase == PHASE_GOAL {
+        goal_tick(mut s)
+    } else if s.phase == PHASE_PLAY {
+        play_tick(mut s, held, pressed, released)
+    } else if s.phase == PHASE_GOLDEN_GOAL {
+        golden_tick(mut s, held, pressed, released)
+    }
+    s.prev_buttons = s.buttons
+}
+
+// ---------------------------------------------------------------------------
+// Ball
+// ---------------------------------------------------------------------------
+
+pub fn validate_owner(mut s: State) {
+    let o = s.ball.owner
+    if o == BALL_NONE { return }
+    if o >= PLAYER_COUNT {
+        s.ball.owner = BALL_NONE
+        return
+    }
+    let p = s.players[o]
+    if p.stun > 0u32 || dist_xy(p.x, p.y, s.ball.x, s.ball.y) > 20.0f32 {
+        s.ball.owner = BALL_NONE
+        return
+    }
+    if o == s.ball.lock_player && s.ball.lock_ticks > 0u32 {
+        s.ball.owner = BALL_NONE
+    }
+}
+
+pub fn aim_on_target(s: State, x: f32, y: f32, ux: f32, uy: f32, team: u32) -> bool {
+    let gx = target_goal_x(s, team)
+    let dx = gx - x
+    if dx * ux <= 0.0f32 || absf(ux) < 0.001f32 { return false }
+    let t = dx / ux
+    if t <= 0.0f32 || t > 500.0f32 { return false }
+    let y_at = y + uy * t
+    y_at > GOAL_Y0 + 3.0f32 && y_at < GOAL_Y1 - 3.0f32
+}
+
+pub fn score_goal(mut s: State, scorer: u32, b: Ball) {
+    let sudden = s.phase == PHASE_GOLDEN_GOAL
+    let had_rage = s.rage[scorer] > 0u32 || b.rocket > 0u32
+    s.score[scorer] += 1u32
+    s.goal_team = scorer
+    if sudden || s.score[scorer] >= FIRST_TO {
+        s.match_over = 1u32
+    }
+    s.phase = PHASE_GOAL
+    s.step_in_phase = 0u32
+    s.hitstop = 9u32
+    s.shake = 34u32
+    s.poss_team = 2u32
+    s.poss_ticks = 0u32
+    let bb = b
+    bb.owner = BALL_NONE
+    bb.lock_ticks = 0u32
+    bb.lock_player = BALL_NONE
+    bb.vx = b.vx * 0.55f32
+    bb.vy = b.vy * 0.55f32
+    // Clamp into the net box before hit-stop so the Heart can never sit beyond the maw.
+    bb.y = clampf(bb.y, GOAL_Y0 + BALL_R, GOAL_Y1 - BALL_R)
+    if s.dir[scorer] > 0.0f32 {
+        bb.x = clampf(bb.x, PITCH_R, PITCH_R + GOAL_DEPTH - BALL_R)
+    } else {
+        bb.x = clampf(bb.x, PITCH_L - GOAL_DEPTH + BALL_R, PITCH_L)
+    }
+    s.ball = bb
+    let i: u32 = 0u32
+    while i < 6u32 {
+        s.players[i].charging = 0u32
+        s.players[i].charge = 0.0f32
+        s.players[i].charge_ticks = 0u32
+        s.players[i].tackle_ticks = 0u32
+        s.players[i].vx = s.players[i].vx * 0.2f32
+        s.players[i].vy = s.players[i].vy * 0.2f32
+        i += 1u32
+    }
+    add_blood(mut s, scorer, 150u32)
+    let cid: u32 = if had_rage { C_ERUPTS } else if scorer == 0u32 { C_FANG } else { C_PLASMA }
+    say(mut s, cid, 240u32)
+    let (ca, cb) = if scorer == 0u32 { (COL_BLOOD_BRIGHT, COL_BLOOD_A) } else { (COL_PLASMA_A, COL_BONE) }
+    spawn_burst(mut s, bb.x, bb.y, 34u32, 5.0f32, 46u32, ca, cb, 0.0f32)
+    spawn_burst(mut s, bb.x, bb.y, 12u32, 3.2f32, 40u32, COL_AMBER, COL_BLOOD_BRIGHT, 0.4f32)
+    let sx = clampf(bb.x, PITCH_L + 14.0f32, PITCH_R - 14.0f32)
+    let sy = clampf(bb.y, PITCH_T + 14.0f32, PITCH_B - 14.0f32)
+    spawn_stain(mut s, sx, sy, 7.0f32, 900u32)
+    spawn_stain(mut s, clampf(sx + 12.0f32, PITCH_L + 12.0f32, PITCH_R - 12.0f32), clampf(sy - 8.0f32, PITCH_T + 12.0f32, PITCH_B - 12.0f32), 5.0f32, 720u32)
+    audio_goal(mut s)
+}
+
+priv fn ball_walls(mut s: State, mut b: Ball) -> Ball {
+    let in_mouth = b.y > GOAL_Y0 + 1.5f32 && b.y < GOAL_Y1 - 1.5f32
+    let playing = s.phase == PHASE_PLAY || s.phase == PHASE_GOLDEN_GOAL
+    // Goal check first: in live play a ball in the mouth that crosses the line scores.
+    if in_mouth && playing {
+        if b.x < PITCH_L {
+            let scorer: u32 = if s.dir[0] < 0.0f32 { 0u32 } else { 1u32 }
+            score_goal(mut s, scorer, b)
+            return s.ball
+        }
+        if b.x > PITCH_R {
+            let scorer: u32 = if s.dir[0] > 0.0f32 { 0u32 } else { 1u32 }
+            score_goal(mut s, scorer, b)
+            return s.ball
+        }
+    }
+    // Not scoring (dead ball, or already in the net box): keep the ball inside the maw.
+    if in_mouth && (b.x < PITCH_L || b.x > PITCH_R) {
+        if b.y < GOAL_Y0 + BALL_R { b.y = GOAL_Y0 + BALL_R; b.vy = absf(b.vy) * 0.6f32 }
+        if b.y > GOAL_Y1 - BALL_R { b.y = GOAL_Y1 - BALL_R; b.vy = -absf(b.vy) * 0.6f32 }
+        if b.x < PITCH_L - GOAL_DEPTH + BALL_R { b.x = PITCH_L - GOAL_DEPTH + BALL_R; b.vx = absf(b.vx) * 0.55f32 }
+        if b.x > PITCH_R + GOAL_DEPTH - BALL_R { b.x = PITCH_R + GOAL_DEPTH - BALL_R; b.vx = -absf(b.vx) * 0.55f32 }
+        return b
+    }
+    if b.y < PITCH_T + BALL_R {
+        b.y = PITCH_T + BALL_R
+        if b.vy < 0.0f32 { b.vy = -b.vy * 0.72f32 }
+    } else if b.y > PITCH_B - BALL_R {
+        b.y = PITCH_B - BALL_R
+        if b.vy > 0.0f32 { b.vy = -b.vy * 0.72f32 }
+    }
+    if !in_mouth {
+        if b.x < PITCH_L + BALL_R {
+            b.x = PITCH_L + BALL_R
+            if b.vx < 0.0f32 { b.vx = -b.vx * 0.72f32 }
+        } else if b.x > PITCH_R - BALL_R {
+            b.x = PITCH_R - BALL_R
+            if b.vx > 0.0f32 { b.vx = -b.vx * 0.72f32 }
+        }
+    } else if !playing {
+        // mouth exists but play is not live: bounce off the goal line
+        if b.x < PITCH_L + BALL_R {
+            b.x = PITCH_L + BALL_R
+            if b.vx < 0.0f32 { b.vx = -b.vx * 0.72f32 }
+        } else if b.x > PITCH_R - BALL_R {
+            b.x = PITCH_R - BALL_R
+            if b.vx > 0.0f32 { b.vx = -b.vx * 0.72f32 }
+        }
+    }
+    b.x = clampf(b.x, PITCH_L - GOAL_DEPTH, PITCH_R + GOAL_DEPTH)
+    b.y = clampf(b.y, PITCH_T, PITCH_B)
+    b
+}
+
+priv fn ball_in_net_step(mut s: State) {
+    let b = s.ball
+    b.vx *= 0.95f32
+    b.vy *= 0.95f32
+    b.x += b.vx
+    b.y += b.vy
+    let left_side = b.x < MID_X
+    let xmin = if left_side { PITCH_L - GOAL_DEPTH + BALL_R } else { PITCH_R }
+    let xmax = if left_side { PITCH_L } else { PITCH_R + GOAL_DEPTH - BALL_R }
+    if b.x < xmin { b.x = xmin; b.vx = absf(b.vx) * 0.45f32 }
+    if b.x > xmax { b.x = xmax; b.vx = -absf(b.vx) * 0.45f32 }
+    let ymin = GOAL_Y0 + BALL_R
+    let ymax = GOAL_Y1 - BALL_R
+    if b.y < ymin { b.y = ymin; b.vy = absf(b.vy) * 0.45f32 }
+    if b.y > ymax { b.y = ymax; b.vy = -absf(b.vy) * 0.45f32 }
+    s.ball = b
+    trail_push(mut s)
+}
+
+pub fn keeper_clear(mut s: State, idx: u32) {
+    let p = s.players[idx]
+    let team = p.team
+    let d = s.dir[team]
+    let ally_slot = if (rng_u32(mut s) & 1u32) == 0u32 { 1u32 } else { 2u32 }
+    let a = s.players[team * 3u32 + ally_slot]
+    let tx = a.x + a.vx * 8.0f32
+    let ty = a.y + a.vy * 8.0f32
+    let own_gx = own_goal_x(s, team)
+    if (tx - own_gx) * d < 70.0f32 {
+        tx = own_gx + d * 150.0f32
+        ty = clampf(ty, PITCH_T + 30.0f32, PITCH_B - 30.0f32)
+    }
+    if (tx - p.x) * d < 90.0f32 {
+        tx = p.x + d * 140.0f32
+    }
+    let dx = tx - p.x
+    let dy = ty - p.y
+    let dl = (dx * dx + dy * dy).sqrt()
+    let ux = if dl > 0.01f32 { dx / dl } else { d }
+    let uy = if dl > 0.01f32 { dy / dl } else { 0.0f32 }
+    if ux * d < 0.55f32 {
+        ux = d * 0.85f32
+        uy = if uy >= 0.0f32 { 0.52f32 } else { -0.52f32 }
+    }
+    let nl = (ux * ux + uy * uy).sqrt()
+    if nl > 0.001f32 { ux = ux / nl; uy = uy / nl }
+    let rage = s.rage[team] > 0u32
+    let speed = 9.0f32 * (if rage { RAGE_MULT } else { 1.0f32 })
+    let b = s.ball
+    b.owner = BALL_NONE
+    b.vx = ux * speed + p.vx * 0.3f32
+    b.vy = uy * speed + p.vy * 0.3f32
+    b.lock_player = idx
+    b.lock_ticks = 14u32
+    b.rocket = 0u32
+    b.last_team = team
+    s.ball = b
+    s.players[idx].hold = 0u32
+    s.players[idx].kick_anim = 8u32
+    s.players[idx].face_x = ux
+    s.players[idx].face_y = uy
+    s.players[idx].charging = 0u32
+    audio_kick(mut s, 0.7f32, rage, p.x)
+    add_blood(mut s, team, 8u32)
+}
+
+pub fn ball_step(mut s: State) {
+    validate_owner(mut s)
+    let b = s.ball
+    if b.owner == BALL_NONE {
+        let best = BALL_NONE
+        let best_d = 999.0f32
+        let i: u32 = 0u32
+        while i < 6u32 {
+            let p = s.players[i]
+            let can = p.stun == 0u32 && !(i == b.lock_player && b.lock_ticks > 0u32)
+            if can {
+                let d = dist_xy(p.x, p.y, b.x, b.y)
+                let rad = if p.slot == 0u32 { 9.5f32 } else { 10.5f32 }
+                if d < rad && d < best_d {
+                    best_d = d
+                    best = i
+                }
+            }
+            i += 1u32
+        }
+        if best != BALL_NONE {
+            b.owner = best
+            let p = s.players[best]
+            if p.slot == 0u32 {
+                let speed = len_xy(b.vx, b.vy)
+                b.vx = 0.0f32
+                b.vy = 0.0f32
+                s.players[best].hold = if speed > 2.4f32 { 18u32 } else { 22u32 }
+                s.players[best].charging = 0u32
+                let own_gx = own_goal_x(s, p.team)
+                // Only real stops count as saves: a Blood Rocket, or a fast ball from the
+                // opponent / heading toward this goal. Routine slow pickups stay quiet.
+                let toward_goal = (own_gx - b.x) * b.vx > 0.0f32
+                let opp_ball = b.last_team != p.team
+                if b.rocket == 1u32 || (speed > 4.2f32 && (opp_ball || toward_goal)) {
+                    s.stat_saves[p.team] += 1u32
+                    add_blood(mut s, p.team, 25u32)
+                    say(mut s, C_SAVE, 120u32)
+                    audio_save(mut s, p.x)
+                    audio_crowd_swell(mut s, 900i32)
+                    spawn_burst(mut s, b.x, b.y, 6u32, 2.2f32, 18u32, COL_BONE, COL_PLASMA_A, 0.0f32)
+                    s.shake = max_u32(s.shake, 4u32)
+                }
+            }
+        }
+    }
+    if b.owner == BALL_NONE {
+        b.vx *= 0.986f32
+        b.vy *= 0.986f32
+        let sp2 = b.vx * b.vx + b.vy * b.vy
+        if sp2 < 0.0016f32 {
+            b.vx = 0.0f32
+            b.vy = 0.0f32
+        }
+        let speed = (b.vx * b.vx + b.vy * b.vy).sqrt()
+        if speed > 19.0f32 {
+            b.vx = b.vx * (19.0f32 / speed)
+            b.vy = b.vy * (19.0f32 / speed)
+        }
+        b.x += b.vx
+        b.y += b.vy
+        if b.rocket > 0u32 && (s.tick & 1u32) == 0u32 {
+            let jx = -b.vx * 0.12f32 + (rng_f(mut s) - 0.5f32) * 0.8f32
+            let jy = -b.vy * 0.12f32 + (rng_f(mut s) - 0.5f32) * 0.8f32
+            let jc: u32 = if (rng_u32(mut s) & 1u32) == 0u32 { COL_BLOOD_BRIGHT } else { COL_AMBER }
+            let jl = 16u32 + rng_range(mut s, 8u32)
+            spawn_particle(mut s, b.x, b.y, jx, jy, jl, jc, 2u32)
+        }
+        b = ball_walls(mut s, mut b)
+        s.ball = b
+    } else {
+        let o = b.owner
+        let p = s.players[o]
+        if p.stun > 0u32 {
+            b.owner = BALL_NONE
+            s.ball = b
+        } else if p.slot == 0u32 {
+            b.x = p.x + p.face_x * 7.0f32
+            b.y = p.y + p.face_y * 7.0f32
+            b.vx = 0.0f32
+            b.vy = 0.0f32
+            s.ball = b
+            if p.hold > 0u32 {
+                s.players[o].hold = p.hold - 1u32
+            }
+            if p.hold <= 1u32 {
+                keeper_clear(mut s, o)
+            }
+        } else {
+            let tx = p.x + p.face_x * 8.5f32
+            let ty = p.y + p.face_y * 8.5f32
+            b.vx += (tx - b.x) * 0.30f32
+            b.vy += (ty - b.y) * 0.30f32
+            b.vx *= 0.78f32
+            b.vy *= 0.78f32
+            let sp = (b.vx * b.vx + b.vy * b.vy).sqrt()
+            if sp > 11.0f32 {
+                b.vx = b.vx * (11.0f32 / sp)
+                b.vy = b.vy * (11.0f32 / sp)
+            }
+            b.x += b.vx
+            b.y += b.vy
+            if dist_xy(p.x, p.y, b.x, b.y) > 24.0f32 {
+                b.owner = BALL_NONE
+            }
+            b.x = clampf(b.x, PITCH_L + BALL_R, PITCH_R - BALL_R)
+            b.y = clampf(b.y, PITCH_T + BALL_R, PITCH_B - BALL_R)
+            s.ball = b
+        }
+    }
+    trail_push(mut s)
+}
+
+// ---------------------------------------------------------------------------
+// Player movement & actions
+// ---------------------------------------------------------------------------
+
+pub fn move_player(mut s: State, idx: u32, dx: f32, dy: f32, speed_mult: f32, face_dir: bool) {
+    let p = s.players[idx]
+    if p.stun > 0u32 || p.tackle_ticks > 0u32 { return }
+    let mult = speed_mult
+    if s.rage[p.team] > 0u32 { mult *= RAGE_MULT }
+    if p.charging != 0u32 { mult *= 0.72f32 }
+    let max_v = 1.98f32 * mult
+    let l = (dx * dx + dy * dy).sqrt()
+    if l > 0.001f32 {
+        let ux = dx / l
+        let uy = dy / l
+        let tvx = ux * max_v
+        let tvy = uy * max_v
+        s.players[idx].vx = p.vx + (tvx - p.vx) * 0.22f32
+        s.players[idx].vy = p.vy + (tvy - p.vy) * 0.22f32
+        if face_dir {
+            s.players[idx].face_x = ux
+            s.players[idx].face_y = uy
+        }
+    } else {
+        s.players[idx].vx = p.vx * 0.80f32
+        s.players[idx].vy = p.vy * 0.80f32
+        if p.vx * p.vx + p.vy * p.vy < 0.0004f32 {
+            s.players[idx].vx = 0.0f32
+            s.players[idx].vy = 0.0f32
+        }
+    }
+}
+
+pub fn steer_toward(mut s: State, idx: u32, tx: f32, ty: f32, speed_mult: f32, face_x: f32, face_y: f32, use_face: bool) {
+    let p = s.players[idx]
+    let dx = tx - p.x
+    let dy = ty - p.y
+    let dd = (dx * dx + dy * dy).sqrt()
+    if dd > 2.0f32 {
+        move_player(mut s, idx, dx / dd, dy / dd, speed_mult, !use_face)
+    } else {
+        move_player(mut s, idx, 0.0f32, 0.0f32, speed_mult, false)
+    }
+    if use_face {
+        let fl = (face_x * face_x + face_y * face_y).sqrt()
+        if fl > 0.01f32 {
+            s.players[idx].face_x = face_x / fl
+            s.players[idx].face_y = face_y / fl
+        }
+    }
+}
+
+pub fn start_tackle(mut s: State, idx: u32) {
+    let p = s.players[idx]
+    if p.stun > 0u32 || p.tackle_ticks > 0u32 || p.tackle_cd > 0u32 { return }
+    s.players[idx].tackle_ticks = 15u32
+    s.players[idx].tackle_cd = 46u32
+    s.players[idx].tackle_dx = p.face_x
+    s.players[idx].tackle_dy = p.face_y
+    let boost = if s.rage[p.team] > 0u32 { 4.4f32 } else { 3.5f32 }
+    s.players[idx].vx = p.face_x * boost + p.vx * 0.2f32
+    s.players[idx].vy = p.face_y * boost + p.vy * 0.2f32
+    s.players[idx].charging = 0u32
+    s.players[idx].charge = 0.0f32
+    s.players[idx].charge_ticks = 0u32
+    audio_slide(mut s, p.x)
+}
+
+pub fn do_shoot(mut s: State, idx: u32, charge: f32) {
+    let p = s.players[idx]
+    let team = p.team
+    s.players[idx].charging = 0u32
+    s.players[idx].charge = 0.0f32
+    s.players[idx].charge_ticks = 0u32
+    if s.ball.owner != idx { return }
+    let c = clampf(charge, 0.0f32, 1.0f32)
+    let power = 0.35f32 + 0.65f32 * c
+    let rage = s.rage[team] > 0u32
+    let speed = (9.4f32 + 5.2f32 * power) * (if rage { 1.36f32 } else { 1.0f32 })
+    let ux = p.face_x
+    let uy = p.face_y
+    let ul = (ux * ux + uy * uy).sqrt()
+    if ul > 0.01f32 {
+        ux = ux / ul
+        uy = uy / ul
+    } else {
+        ux = s.dir[team]
+        uy = 0.0f32
+    }
+    let bb = s.ball
+    let on_target = aim_on_target(s, bb.x, bb.y, ux, uy, team)
+    bb.vx = ux * speed + p.vx * 0.25f32
+    bb.vy = uy * speed + p.vy * 0.25f32
+    bb.owner = BALL_NONE
+    bb.lock_player = idx
+    bb.lock_ticks = 13u32
+    bb.rocket = if rage { 55u32 } else { 0u32 }
+    bb.last_team = team
+    s.ball = bb
+    s.players[idx].kick_anim = 9u32
+    audio_kick(mut s, power, rage, p.x)
+    add_blood(mut s, team, 10u32)
+    s.stat_shots[team] += 1u32
+    if on_target { add_blood(mut s, team, 20u32) }
+    if rage {
+        spawn_burst(mut s, bb.x, bb.y, 6u32, 2.4f32, 16u32, COL_BLOOD_BRIGHT, COL_AMBER, 0.0f32)
+    }
+    if c > 0.82f32 && !rage {
+        if (rng_u32(mut s) & 3u32) == 0u32 {
+            say(mut s, C_VENOM, 120u32)
+        }
+    }
+    if rage && (rng_u32(mut s) & 7u32) == 0u32 {
+        say(mut s, C_ERUPTS, 120u32)
+    }
+}
+
+pub fn do_pass(mut s: State, idx: u32) {
+    let p = s.players[idx]
+    if s.ball.owner != idx { return }
+    let team = p.team
+    let d = s.dir[team]
+    let other_slot: u32 = if p.slot == 1u32 { 2u32 } else { 1u32 }
+    let a = s.players[team * 3u32 + other_slot]
+    let tx = a.x + a.vx * 5.0f32
+    let ty = a.y + a.vy * 5.0f32
+    let own_gx = own_goal_x(s, team)
+    // Own-goal safety is about where the pass TARGET is, not where an infinite ray would
+    // eventually cross the goal line far beyond the receiver (which hijacked normal passes).
+    // A teammate standing in the danger strip in front of our own mouth is moved upfield.
+    if absf(tx - own_gx) < 80.0f32 && ty > GOAL_Y0 - 12.0f32 && ty < GOAL_Y1 + 12.0f32 {
+        tx = clampf(tx + d * 42.0f32, PITCH_L + 28.0f32, PITCH_R - 28.0f32)
+        ty = MID_Y + (if ty < MID_Y { -34.0f32 } else { 34.0f32 })
+    }
+    let bb = s.ball
+    let dx = tx - bb.x
+    let dy = ty - bb.y
+    let dd = (dx * dx + dy * dy).sqrt()
+    let ux = 0.0f32
+    let uy = 0.0f32
+    if dd > 0.5f32 {
+        ux = dx / dd
+        uy = dy / dd
+    } else {
+        ux = p.face_x
+        uy = p.face_y
+    }
+    let speed = 6.4f32 + minf(dd * 0.012f32, 2.2f32)
+    bb.vx = ux * speed + p.vx * 0.25f32
+    bb.vy = uy * speed + p.vy * 0.25f32
+    bb.owner = BALL_NONE
+    bb.lock_player = idx
+    bb.lock_ticks = 9u32
+    bb.rocket = 0u32
+    bb.last_team = team
+    s.ball = bb
+    s.players[idx].kick_anim = 6u32
+    s.players[idx].charging = 0u32
+    s.players[idx].charge = 0.0f32
+    s.players[idx].charge_ticks = 0u32
+    audio_pass(mut s, p.x)
+    add_blood(mut s, team, 8u32)
+}
+
+pub fn switch_active(mut s: State, team: u32) {
+    let cur = s.active[team]
+    s.active[team] = if cur == 1u32 { 2u32 } else { 1u32 }
+    audio_ui(mut s, 0u32)
+}
+
+pub fn resolve_tackle(mut s: State, idx: u32) {
+    let p = s.players[idx]
+    let team = p.team
+    let b = s.ball
+    if b.owner != BALL_NONE {
+        let o = b.owner
+        if o != idx && s.players[o].team != team {
+            let v = s.players[o]
+            if v.slot == 0u32 { return }
+            let dv = dist_xy(p.x, p.y, v.x, v.y)
+            let db = dist_xy(p.x, p.y, b.x, b.y)
+            if dv < 17.0f32 || db < 15.0f32 {
+                s.players[o].stun = 26u32
+                s.players[o].flash = 14u32
+                s.players[o].charging = 0u32
+                s.players[o].charge = 0.0f32
+                s.players[o].charge_ticks = 0u32
+                let bb = s.ball
+                bb.owner = idx
+                bb.lock_player = BALL_NONE
+                bb.lock_ticks = 0u32
+                bb.vx = p.tackle_dx * 3.0f32
+                bb.vy = p.tackle_dy * 3.0f32
+                s.ball = bb
+                s.players[idx].tackle_ticks = min_u32(p.tackle_ticks, 3u32)
+                s.shake = max_u32(s.shake, 7u32)
+                add_blood(mut s, team, 35u32)
+                s.stat_tackles[team] += 1u32
+                spawn_burst(mut s, v.x, v.y, 12u32, 3.0f32, 24u32, COL_BLOOD_A, COL_BLOOD_B, 0.6f32)
+                let sx = clampf(v.x, PITCH_L + 10.0f32, PITCH_R - 10.0f32)
+                let sy = clampf(v.y, PITCH_T + 10.0f32, PITCH_B - 10.0f32)
+                spawn_stain(mut s, sx, sy, 6.0f32 + rng_f(mut s) * 4.0f32, 720u32)
+                audio_splat(mut s, v.x)
+                let cid: u32 = if (rng_u32(mut s) & 1u32) == 0u32 { C_CLOT } else { C_NOBLOOD }
+                say(mut s, cid, 130u32)
+                return
+            }
+        }
+        return
+    }
+    if dist_xy(p.x, p.y, b.x, b.y) < 14.0f32 {
+        if b.lock_player == idx && b.lock_ticks > 0u32 { return }
+        let bb = s.ball
+        bb.owner = idx
+        bb.lock_player = BALL_NONE
+        bb.lock_ticks = 0u32
+        bb.vx = p.tackle_dx * 2.4f32
+        bb.vy = p.tackle_dy * 2.4f32
+        s.ball = bb
+        s.players[idx].tackle_ticks = min_u32(p.tackle_ticks, 3u32)
+        add_blood(mut s, team, 12u32)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// AI
+// ---------------------------------------------------------------------------
+
+pub fn keeper_ai(mut s: State, idx: u32) {
+    let p = s.players[idx]
+    if p.stun > 0u32 || p.tackle_ticks > 0u32 { return }
+    let team = p.team
+    let d = s.dir[team]
+    let own_gx = own_goal_x(s, team)
+    let home_x = own_gx + d * 18.0f32
+    let skill = keeper_speed(s, team) / 1.7f32
+    let range = keeper_range(s, team)
+    let b = s.ball
+    if b.owner == idx {
+        steer_toward(mut s, idx, home_x, MID_Y, skill * 0.75f32, d, 0.0f32, true)
+        return
+    }
+    let dist_goal = absf(b.x - own_gx)
+    let toward = b.vx * d < -0.8f32
+    let tx = home_x
+    let ty = MID_Y + clampf((b.y - MID_Y) * 0.28f32, -12.0f32, 12.0f32)
+    let face_x = d
+    let face_y = 0.0f32
+    if toward && dist_goal < range && dist_goal > 0.0f32 {
+        let t = (own_gx - b.x) / b.vx
+        if t > 0.0f32 && t < 70.0f32 {
+            ty = clampf(b.y + b.vy * t, GOAL_Y0 + 4.0f32, GOAL_Y1 - 4.0f32)
+            tx = home_x + d * clampf(10.0f32 - t * 0.12f32, -6.0f32, 8.0f32)
+            face_x = b.x - p.x
+            face_y = b.y - p.y
+            let fl = (face_x * face_x + face_y * face_y).sqrt()
+            if fl > 0.01f32 {
+                face_x = face_x / fl
+                face_y = face_y / fl
+            } else {
+                face_x = d
+                face_y = 0.0f32
+            }
+        }
+    }
+    let rush = false
+    if b.owner == BALL_NONE && dist_goal < 75.0f32 && absf(b.y - MID_Y) < 62.0f32 {
+        let kd = dist_xy(p.x, p.y, b.x, b.y)
+        let opp_closer = false
+        let i: u32 = 0u32
+        while i < 6u32 {
+            let q = s.players[i]
+            if q.team != team && q.stun == 0u32 {
+                if dist_xy(q.x, q.y, b.x, b.y) < kd * 0.85f32 { opp_closer = true }
+            }
+            i += 1u32
+        }
+        if !opp_closer || kd < 18.0f32 {
+            let lo_x = minf(own_gx, own_gx + d * 48.0f32)
+            let hi_x = maxf(own_gx, own_gx + d * 48.0f32)
+            tx = clampf(b.x, lo_x, hi_x)
+            ty = clampf(b.y, GOAL_Y0 - 8.0f32, GOAL_Y1 + 8.0f32)
+            rush = true
+        }
+    }
+    let min_kx = if d > 0.0f32 { PITCH_L + 10.0f32 } else { PITCH_R - 52.0f32 }
+    let max_kx = if d > 0.0f32 { PITCH_L + 52.0f32 } else { PITCH_R - 10.0f32 }
+    tx = clampf(tx, min_kx, max_kx)
+    ty = clampf(ty, PITCH_T + 16.0f32, PITCH_B - 16.0f32)
+    let sp = if rush { skill * 1.25f32 } else { skill }
+    steer_toward(mut s, idx, tx, ty, sp, face_x, face_y, true)
+}
+
+pub fn ai_carrier(mut s: State, idx: u32, team: u32, skill: f32) {
+    let p = s.players[idx]
+    let d = s.dir[team]
+    let goal_x = target_goal_x(s, team)
+    let dist_goal = absf(goal_x - p.x)
+    let b = s.ball
+    let opp_d = 999.0f32
+    let i: u32 = 0u32
+    while i < 6u32 {
+        let q = s.players[i]
+        if q.team != team && q.slot != 0u32 && q.stun == 0u32 {
+            let dd = dist_xy(p.x, p.y, q.x, q.y)
+            if dd < opp_d { opp_d = dd }
+        }
+        i += 1u32
+    }
+    let kp = s.players[(1u32 - team) * 3u32]
+    if p.charging != 0u32 {
+        let aim_y = if kp.y < MID_Y { GOAL_Y1 - 14.0f32 } else { GOAL_Y0 + 14.0f32 }
+        let ax = goal_x - b.x
+        let ay = aim_y - b.y
+        let al = (ax * ax + ay * ay).sqrt()
+        let ux = if al > 0.01f32 { ax / al } else { d }
+        let uy = if al > 0.01f32 { ay / al } else { 0.0f32 }
+        let charge = p.charge + 0.0263158f32
+        if charge > 1.0f32 { charge = 1.0f32 }
+        s.players[idx].charge = charge
+        s.players[idx].charge_ticks = p.charge_ticks.wrapping_add(1u32)
+        s.players[idx].face_x = ux
+        s.players[idx].face_y = uy
+        let pressured = opp_d < 9.0f32
+        if charge >= p.ai_charge || p.charge_ticks >= 34u32 || pressured {
+            do_shoot(mut s, idx, charge)
+            return
+        }
+        move_player(mut s, idx, ux, uy, skill, false)
+        s.players[idx].face_x = ux
+        s.players[idx].face_y = uy
+        return
+    }
+    if dist_goal < shoot_range(s, team) {
+        let spread = if is_ai_team(s, team) { if s.difficulty == 0u32 { 25.0f32 } else if s.difficulty == 2u32 { 16.0f32 } else { 19.0f32 } } else { 12.0f32 }
+        let aim_y = clampf((if kp.y < MID_Y { GOAL_Y1 - 12.0f32 } else { GOAL_Y0 + 12.0f32 }) + (rng_f(mut s) - 0.5f32) * spread, GOAL_Y0 + 5.0f32, GOAL_Y1 - 5.0f32)
+        let ax = goal_x - b.x
+        let ay = aim_y - b.y
+        let al = (ax * ax + ay * ay).sqrt()
+        let ux = if al > 0.01f32 { ax / al } else { d }
+        let uy = if al > 0.01f32 { ay / al } else { 0.0f32 }
+        s.players[idx].charging = 1u32
+        s.players[idx].charge = 0.0f32
+        s.players[idx].charge_ticks = 0u32
+        let chg_floor = if is_ai_team(s, team) && s.difficulty == 0u32 { 0.55f32 } else { 0.45f32 }
+        s.players[idx].ai_charge = chg_floor + rng_f(mut s) * 0.42f32
+        s.players[idx].face_x = ux
+        s.players[idx].face_y = uy
+        move_player(mut s, idx, ux, uy, skill, false)
+        s.players[idx].face_x = ux
+        s.players[idx].face_y = uy
+        return
+    }
+    if opp_d < 19.0f32 && rng_f(mut s) < (if opp_d < 12.0f32 { 0.28f32 } else { 0.10f32 }) {
+        let other_slot: u32 = if p.slot == 1u32 { 2u32 } else { 1u32 }
+        let a = s.players[team * 3u32 + other_slot]
+        let own_gx = own_goal_x(s, team)
+        let a_near_own_goal = absf(a.x - own_gx) < 34.0f32 && absf(a.y - MID_Y) < 42.0f32
+        if !a_near_own_goal {
+            do_pass(mut s, idx)
+            return
+        }
+    }
+    let tx = goal_x
+    let ty = p.y + (MID_Y - p.y) * 0.25f32
+    if dist_goal < 120.0f32 {
+        ty = if kp.y < MID_Y { GOAL_Y1 - 24.0f32 } else { GOAL_Y0 + 24.0f32 }
+    }
+    let ux = tx - p.x
+    let uy = ty - p.y
+    let ul = (ux * ux + uy * uy).sqrt()
+    if ul > 0.01f32 {
+        ux = ux / ul
+        uy = uy / ul
+    } else {
+        ux = d
+        uy = 0.0f32
+    }
+    let avoid_x = 0.0f32
+    let avoid_y = 0.0f32
+    i = 0u32
+    while i < 6u32 {
+        let q = s.players[i]
+        if q.team != team && q.slot != 0u32 {
+            let rx = p.x - q.x
+            let ry = p.y - q.y
+            let rd2 = rx * rx + ry * ry
+            if rd2 < 900.0f32 && rd2 > 0.25f32 {
+                let rd = rd2.sqrt()
+                let w = (30.0f32 - rd) / 30.0f32
+                avoid_x += (rx / rd) * w
+                avoid_y += (ry / rd) * w
+            }
+        }
+        i += 1u32
+    }
+    let mx = ux + avoid_x * 1.3f32
+    let my = uy + avoid_y * 1.3f32
+    let ml = (mx * mx + my * my).sqrt()
+    if ml > 0.01f32 {
+        mx = mx / ml
+        my = my / ml
+    } else {
+        mx = ux
+        my = uy
+    }
+    move_player(mut s, idx, mx, my, skill, true)
+}
+
+pub fn outfield_ai(mut s: State, idx: u32) {
+    let p = s.players[idx]
+    if p.stun > 0u32 || p.tackle_ticks > 0u32 { return }
+    let team = p.team
+    let d = s.dir[team]
+    let skill = ai_skill(s, team)
+    let b = s.ball
+    let owner = b.owner
+    if owner == idx {
+        ai_carrier(mut s, idx, team, skill)
+        return
+    }
+    if p.charging != 0u32 {
+        s.players[idx].charging = 0u32
+        s.players[idx].charge = 0.0f32
+        s.players[idx].charge_ticks = 0u32
+    }
+    let team_has = owner != BALL_NONE && s.players[owner].team == team
+    if team_has {
+        let carrier = s.players[owner]
+        let goal_x = target_goal_x(s, team)
+        let lane: f32 = if p.slot == 1u32 { 104.0f32 } else { 206.0f32 }
+        let tx = carrier.x + d * 62.0f32
+        if (goal_x - carrier.x) * d < 92.0f32 {
+            tx = goal_x - d * 26.0f32
+        }
+        tx = clampf(tx, PITCH_L + 26.0f32, PITCH_R - 26.0f32)
+        let ty = clampf(carrier.y + (lane - carrier.y) * 0.6f32, PITCH_T + 18.0f32, PITCH_B - 18.0f32)
+        steer_toward(mut s, idx, tx, ty, skill, tx - p.x, ty - p.y, false)
+        return
+    }
+    let chaser = true
+    if is_human_team(s, team) {
+        if owner == BALL_NONE {
+            let human_idx = team * 3u32 + s.active[team]
+            let hp = s.players[human_idx]
+            chaser = dist_xy(p.x, p.y, b.x, b.y) + 12.0f32 < dist_xy(hp.x, hp.y, b.x, b.y)
+        } else {
+            chaser = false
+        }
+    } else {
+        let other_slot: u32 = if p.slot == 1u32 { 2u32 } else { 1u32 }
+        let o = s.players[team * 3u32 + other_slot]
+        chaser = dist_xy(p.x, p.y, b.x, b.y) <= dist_xy(o.x, o.y, b.x, b.y) || o.stun > 0u32
+    }
+    if chaser {
+        let tx = b.x
+        let ty = b.y
+        if owner != BALL_NONE {
+            let c = s.players[owner]
+            tx = c.x + c.vx * 3.0f32
+            ty = c.y + c.vy * 3.0f32
+        } else {
+            tx = b.x + b.vx * 5.0f32
+            ty = b.y + b.vy * 5.0f32
+        }
+        tx = clampf(tx, PITCH_L + 14.0f32, PITCH_R - 14.0f32)
+        ty = clampf(ty, PITCH_T + 14.0f32, PITCH_B - 14.0f32)
+        if owner != BALL_NONE && s.players[owner].team != team && s.players[owner].slot != 0u32 && p.tackle_cd == 0u32 {
+            let c = s.players[owner]
+            if dist_xy(p.x, p.y, c.x, c.y) < 16.5f32 && rng_f(mut s) < ai_tackle_prob(s, team) {
+                let fx = c.x - p.x
+                let fy = c.y - p.y
+                let fl = (fx * fx + fy * fy).sqrt()
+                if fl > 0.01f32 {
+                    s.players[idx].face_x = fx / fl
+                    s.players[idx].face_y = fy / fl
+                    start_tackle(mut s, idx)
+                    return
+                }
+            }
+        }
+        steer_toward(mut s, idx, tx, ty, skill, tx - p.x, ty - p.y, false)
+    } else {
+        let own_gx = own_goal_x(s, team)
+        let tx = b.x - d * 48.0f32
+        let ty = b.y * 0.55f32 + MID_Y * 0.45f32
+        let best_opp = BALL_NONE
+        let best_d = 9999.0f32
+        let i: u32 = 0u32
+        while i < 6u32 {
+            let q = s.players[i]
+            if q.team != team && q.slot != 0u32 && i != owner {
+                let dd = dist_xy(p.x, p.y, q.x, q.y)
+                if dd < best_d {
+                    best_d = dd
+                    best_opp = i
+                }
+            }
+            i += 1u32
+        }
+        if best_opp != BALL_NONE {
+            let q = s.players[best_opp]
+            tx = tx * 0.5f32 + (q.x - d * 26.0f32) * 0.5f32
+            ty = ty * 0.5f32 + q.y * 0.5f32
+        }
+        tx = clampf(tx, PITCH_L + 24.0f32, PITCH_R - 24.0f32)
+        if absf(tx - own_gx) < 34.0f32 {
+            tx = own_gx + d * 34.0f32
+        }
+        ty = clampf(ty, PITCH_T + 20.0f32, PITCH_B - 20.0f32)
+        steer_toward(mut s, idx, tx, ty, skill, tx - p.x, ty - p.y, false)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Human control
+// ---------------------------------------------------------------------------
+
+pub fn human_control(mut s: State, idx: u32, team: u32, held: u32, pressed: u32, released: u32) {
+    let p = s.players[idx]
+    if p.tackle_ticks > 0u32 { return }
+    let shift: u32 = if team == 0u32 { 0u32 } else { P2_SHIFT }
+    let h = held >> shift
+    let pr = pressed >> shift
+    let rl = released >> shift
+    let dx = 0.0f32
+    let dy = 0.0f32
+    if (h & 4u32) != 0u32 { dx -= 1.0f32 }
+    if (h & 8u32) != 0u32 { dx += 1.0f32 }
+    if (h & 1u32) != 0u32 { dy -= 1.0f32 }
+    if (h & 2u32) != 0u32 { dy += 1.0f32 }
+    if dx != 0.0f32 && dy != 0.0f32 {
+        dx = dx * 0.70710678f32
+        dy = dy * 0.70710678f32
+    }
+    if (pr & 64u32) != 0u32 {
+        start_tackle(mut s, idx)
+    }
+    if (pr & 32u32) != 0u32 {
+        if s.ball.owner == idx {
+            do_pass(mut s, idx)
+        } else {
+            switch_active(mut s, team)
+        }
+    }
+    let cur = s.players[idx]
+    if (pr & 16u32) != 0u32 && cur.charging == 0u32 {
+        s.players[idx].charging = 1u32
+        s.players[idx].charge = 0.0f32
+        s.players[idx].charge_ticks = 0u32
+    }
+    let cur2 = s.players[idx]
+    if cur2.charging != 0u32 {
+        if (rl & 16u32) != 0u32 {
+            let ch = cur2.charge
+            if s.ball.owner == idx {
+                do_shoot(mut s, idx, ch)
+            } else {
+                s.players[idx].charging = 0u32
+                s.players[idx].charge = 0.0f32
+                s.players[idx].charge_ticks = 0u32
+            }
+        } else if (h & 16u32) != 0u32 {
+            let ch = cur2.charge + 0.0263158f32
+            if ch > 1.0f32 { ch = 1.0f32 }
+            s.players[idx].charge = ch
+            s.players[idx].charge_ticks = cur2.charge_ticks.wrapping_add(1u32)
+        }
+    }
+    move_player(mut s, idx, dx, dy, 1.0f32, true)
+}
+
+// ---------------------------------------------------------------------------
+// Possession, pickups, effects and the play step
+// ---------------------------------------------------------------------------
+
+pub fn bag_step(mut s: State) {
+    if s.bag_active != 0u32 {
+        if s.bag_timer > 0u32 {
+            s.bag_timer -= 1u32
+            if s.bag_timer == 0u32 {
+                s.bag_active = 0u32
+                s.bag_respawn = BLOOD_BAG_RESPAWN_TICKS
+            }
+        }
+        if s.bag_active != 0u32 {
+            let taker = 7u32
+            let i: u32 = 0u32
+            while i < 6u32 && taker == 7u32 {
+                let p = s.players[i]
+                if p.stun == 0u32 && p.slot != 0u32 {
+                    if dist_xy(p.x, p.y, s.bag_x, s.bag_y) < 11.0f32 {
+                        taker = i
+                    }
+                }
+                i += 1u32
+            }
+            if taker < 6u32 {
+                let team = s.players[taker].team
+                s.bag_active = 0u32
+                s.bag_respawn = BLOOD_BAG_RESPAWN_TICKS
+                add_blood(mut s, team, 250u32)
+                say(mut s, C_BAG, 130u32)
+                audio_bag(mut s)
+                spawn_burst(mut s, s.bag_x, s.bag_y, 14u32, 3.0f32, 26u32, COL_PLASMA_A, COL_CRIMSON, 0.4f32)
+            }
+        }
+    } else if s.bag_respawn > 0u32 {
+        s.bag_respawn -= 1u32
+        if s.bag_respawn == 0u32 {
+            s.bag_x = 90.0f32 + rng_f(mut s) * 332.0f32
+            s.bag_y = 82.0f32 + rng_f(mut s) * 140.0f32
+            s.bag_active = 1u32
+            s.bag_timer = 600u32
+        }
+    }
+}
+
+priv fn possession_blood(mut s: State) {
+    let ot = 2u32
+    if s.ball.owner != BALL_NONE {
+        ot = s.players[s.ball.owner].team
+    }
+    if ot == s.poss_team && ot != 2u32 {
+        s.poss_ticks += 1u32
+        if s.poss_ticks >= 30u32 {
+            s.poss_ticks = 0u32
+            add_blood(mut s, ot, 2u32)
+        }
+    } else {
+        s.poss_team = ot
+        s.poss_ticks = 0u32
+    }
+}
+
+pub fn clamp_player_pos(mut s: State, i: u32) {
+    s.players[i].x = clampf(s.players[i].x, PITCH_L + PLAYER_R, PITCH_R - PLAYER_R)
+    s.players[i].y = clampf(s.players[i].y, PITCH_T + PLAYER_R, PITCH_B - PLAYER_R)
+}
+
+priv fn separate_players(mut s: State) {
+    let i: u32 = 0u32
+    while i < 6u32 {
+        let j: u32 = i + 1u32
+        while j < 6u32 {
+            let a = s.players[i]
+            let b = s.players[j]
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            let d2 = dx * dx + dy * dy
+            let min_d = PLAYER_R * 2.0f32 - 1.0f32
+            if d2 < min_d * min_d {
+                let d = d2.sqrt()
+                let ux = 1.0f32
+                let uy = 0.0f32
+                if d > 0.01f32 {
+                    ux = dx / d
+                    uy = dy / d
+                }
+                let push = (min_d - d) * 0.5f32
+                s.players[i].x = a.x - ux * push
+                s.players[i].y = a.y - uy * push
+                s.players[j].x = b.x + ux * push
+                s.players[j].y = b.y + uy * push
+                clamp_player_pos(mut s, i)
+                clamp_player_pos(mut s, j)
+            }
+            j += 1u32
+        }
+        i += 1u32
+    }
+}
+
+pub fn play_step(mut s: State, held: u32, pressed: u32, released: u32) {
+    let i: u32 = 0u32
+    while i < 6u32 {
+        let p = s.players[i]
+        if p.tackle_cd > 0u32 { s.players[i].tackle_cd = p.tackle_cd - 1u32 }
+        if p.kick_anim > 0u32 { s.players[i].kick_anim = p.kick_anim - 1u32 }
+        if p.flash > 0u32 { s.players[i].flash = p.flash - 1u32 }
+        i += 1u32
+    }
+    if s.ball.lock_ticks > 0u32 {
+        s.ball.lock_ticks -= 1u32
+        if s.ball.lock_ticks == 0u32 { s.ball.lock_player = BALL_NONE }
+    }
+    if s.ball.rocket > 0u32 { s.ball.rocket -= 1u32 }
+    if s.shake > 0u32 { s.shake -= 1u32 }
+    if s.commentary_timer > 0u32 { s.commentary_timer -= 1u32 }
+
+    validate_owner(mut s)
+    if s.ball.owner != BALL_NONE {
+        let o = s.ball.owner
+        let ot = s.players[o].team
+        let oslot = s.players[o].slot
+        if oslot != 0u32 && is_human_team(s, ot) {
+            s.active[ot] = oslot
+        }
+    }
+
+    i = 0u32
+    while i < 6u32 {
+        let p = s.players[i]
+        let team = p.team
+        let human = is_human_team(s, team) && p.slot != 0u32 && s.active[team] == p.slot
+        if p.stun > 0u32 {
+            if p.charging != 0u32 {
+                s.players[i].charging = 0u32
+                s.players[i].charge = 0.0f32
+                s.players[i].charge_ticks = 0u32
+            }
+        } else if human {
+            human_control(mut s, i, team, held, pressed, released)
+        } else if p.slot == 0u32 {
+            keeper_ai(mut s, i)
+        } else {
+            outfield_ai(mut s, i)
+        }
+        i += 1u32
+    }
+
+    // integrate players
+    i = 0u32
+    while i < 6u32 {
+        let p = s.players[i]
+        if p.stun > 0u32 {
+            s.players[i].vx = p.vx * 0.84f32
+            s.players[i].vy = p.vy * 0.84f32
+            s.players[i].stun = p.stun - 1u32
+        }
+        if p.tackle_ticks > 0u32 {
+            s.players[i].vx = p.vx * 0.90f32
+            s.players[i].vy = p.vy * 0.90f32
+        }
+        let q = s.players[i]
+        let nx = q.x + q.vx
+        let ny = q.y + q.vy
+        let minx = PITCH_L + PLAYER_R
+        let maxx = PITCH_R - PLAYER_R
+        let miny = PITCH_T + PLAYER_R
+        let maxy = PITCH_B - PLAYER_R
+        if nx < minx {
+            s.players[i].x = minx
+            if q.vx < 0.0f32 { s.players[i].vx = 0.0f32 }
+        } else if nx > maxx {
+            s.players[i].x = maxx
+            if q.vx > 0.0f32 { s.players[i].vx = 0.0f32 }
+        } else {
+            s.players[i].x = nx
+        }
+        if ny < miny {
+            s.players[i].y = miny
+            if q.vy < 0.0f32 { s.players[i].vy = 0.0f32 }
+        } else if ny > maxy {
+            s.players[i].y = maxy
+            if q.vy > 0.0f32 { s.players[i].vy = 0.0f32 }
+        } else {
+            s.players[i].y = ny
+        }
+        let sp = len_xy(q.vx, q.vy)
+        if sp > 0.05f32 {
+            let an = q.anim + sp * 0.14f32
+            if an > 1024.0f32 { an = an - 1024.0f32 }
+            s.players[i].anim = an
+        }
+        i += 1u32
+    }
+    separate_players(mut s)
+    i = 0u32
+    while i < 6u32 {
+        if s.players[i].tackle_ticks > 0u32 {
+            resolve_tackle(mut s, i)
+        }
+        i += 1u32
+    }
+    i = 0u32
+    while i < 6u32 {
+        if s.players[i].tackle_ticks > 0u32 {
+            s.players[i].tackle_ticks -= 1u32
+        }
+        i += 1u32
+    }
+
+    ball_step(mut s)
+    bag_step(mut s)
+    possession_blood(mut s)
+    update_particles(mut s)
+    update_stains(mut s)
+}
+
+// ---------------------------------------------------------------------------
+// Canonical state hash (FNV-1a-style 64-bit word mixing, wrapping on purpose).
+// Includes deterministic simulation/render/audio-synth state and input latches
+// (MUTE bit masked off); excludes the mute flag, handle and output buffers.
+// ---------------------------------------------------------------------------
+
+pub fn state_hash(s: State) -> u64 {
+    let h: u64 = 0xcbf29ce484222325u64
+    h = fnv_u32(h, 1u32)
+    h = fnv_u32(h, s.base_seed)
+    h = fnv_u32(h, s.match_seed)
+    h = fnv_u32(h, s.match_serial)
+    h = fnv_u32(h, s.buttons & (BTN_MUTE ^ 0xffffffffu32))
+    h = fnv_u32(h, s.prev_buttons & (BTN_MUTE ^ 0xffffffffu32))
+    h = fnv_u32(h, s.rng)
+    h = fnv_u32(h, s.tick)
+    h = fnv_u32(h, s.step_in_phase)
+    h = fnv_u32(h, s.phase)
+    h = fnv_u32(h, s.paused_from)
+    h = fnv_u32(h, s.mode)
+    h = fnv_u32(h, s.difficulty)
+    h = fnv_u32(h, s.menu_item)
+    h = fnv_u32(h, s.score[0])
+    h = fnv_u32(h, s.score[1])
+    h = fnv_u32(h, s.half)
+    h = fnv_u32(h, s.clock)
+    h = fnv_u32(h, s.kickoff_team)
+    h = fnv_u32(h, s.goal_team)
+    h = fnv_u32(h, s.golden)
+    h = fnv_u32(h, s.match_over)
+    h = fnv_f32(h, s.dir[0])
+    h = fnv_f32(h, s.dir[1])
+    h = fnv_u32(h, s.active[0])
+    h = fnv_u32(h, s.active[1])
+    h = fnv_u32(h, s.blood[0])
+    h = fnv_u32(h, s.blood[1])
+    h = fnv_u32(h, s.rage[0])
+    h = fnv_u32(h, s.rage[1])
+    h = fnv_u32(h, s.ai_rage_wait)
+    h = fnv_u32(h, s.poss_team)
+    h = fnv_u32(h, s.poss_ticks)
+    let i: u32 = 0u32
+    while i < 6u32 {
+        let p = s.players[i]
+        h = fnv_f32(h, p.x)
+        h = fnv_f32(h, p.y)
+        h = fnv_f32(h, p.vx)
+        h = fnv_f32(h, p.vy)
+        h = fnv_f32(h, p.face_x)
+        h = fnv_f32(h, p.face_y)
+        h = fnv_f32(h, p.charge)
+        h = fnv_f32(h, p.ai_charge)
+        h = fnv_f32(h, p.anim)
+        h = fnv_f32(h, p.tackle_dx)
+        h = fnv_f32(h, p.tackle_dy)
+        h = fnv_u32(h, p.team)
+        h = fnv_u32(h, p.slot)
+        h = fnv_u32(h, p.charging)
+        h = fnv_u32(h, p.charge_ticks)
+        h = fnv_u32(h, p.tackle_cd)
+        h = fnv_u32(h, p.tackle_ticks)
+        h = fnv_u32(h, p.stun)
+        h = fnv_u32(h, p.kick_anim)
+        h = fnv_u32(h, p.hold)
+        h = fnv_u32(h, p.ai_timer)
+        h = fnv_u32(h, p.flash)
+        i += 1u32
+    }
+    let b = s.ball
+    h = fnv_f32(h, b.x)
+    h = fnv_f32(h, b.y)
+    h = fnv_f32(h, b.vx)
+    h = fnv_f32(h, b.vy)
+    h = fnv_u32(h, b.owner)
+    h = fnv_u32(h, b.lock_player)
+    h = fnv_u32(h, b.lock_ticks)
+    h = fnv_u32(h, b.rocket)
+    h = fnv_u32(h, b.last_team)
+    h = fnv_f32(h, s.bag_x)
+    h = fnv_f32(h, s.bag_y)
+    h = fnv_u32(h, s.bag_active)
+    h = fnv_u32(h, s.bag_timer)
+    h = fnv_u32(h, s.bag_respawn)
+    i = 0u32
+    while i < PARTICLE_COUNT {
+        let p = s.particles[i]
+        h = fnv_f32(h, p.x)
+        h = fnv_f32(h, p.y)
+        h = fnv_f32(h, p.vx)
+        h = fnv_f32(h, p.vy)
+        h = fnv_u32(h, p.life)
+        h = fnv_u32(h, p.max_life)
+        h = fnv_u32(h, p.color)
+        h = fnv_u32(h, p.size)
+        i += 1u32
+    }
+    h = fnv_u32(h, s.p_cursor)
+    i = 0u32
+    while i < STAIN_COUNT {
+        let st = s.stains[i]
+        h = fnv_f32(h, st.x)
+        h = fnv_f32(h, st.y)
+        h = fnv_f32(h, st.r)
+        h = fnv_u32(h, st.life)
+        h = fnv_u32(h, st.max_life)
+        h = fnv_u32(h, st.seed)
+        i += 1u32
+    }
+    h = fnv_u32(h, s.stain_cursor)
+    h = fnv_u32(h, s.trail_head)
+    h = fnv_u32(h, s.trail_count)
+    i = 0u32
+    while i < TRAIL_COUNT {
+        h = fnv_f32(h, s.trail[i].x)
+        h = fnv_f32(h, s.trail[i].y)
+        i += 1u32
+    }
+    h = fnv_u32(h, s.shake)
+    h = fnv_u32(h, s.hitstop)
+    h = fnv_u32(h, s.commentary_id)
+    h = fnv_u32(h, s.commentary_timer)
+    h = fnv_u32(h, s.stat_shots[0])
+    h = fnv_u32(h, s.stat_shots[1])
+    h = fnv_u32(h, s.stat_tackles[0])
+    h = fnv_u32(h, s.stat_tackles[1])
+    h = fnv_u32(h, s.stat_saves[0])
+    h = fnv_u32(h, s.stat_saves[1])
+    // Deterministic audio synth state (independent of mute and of host buffer size).
+    h = fnv_u32(h, s.audio_frac)
+    i = 0u32
+    while i < VOICE_COUNT {
+        let v = s.voices[i]
+        h = fnv_u32(h, v.kind)
+        h = fnv_u32(h, v.t)
+        h = fnv_u32(h, v.len)
+        h = fnv_u32(h, v.amp.to_u32())
+        h = fnv_u32(h, v.f0)
+        h = fnv_u32(h, v.f1)
+        h = fnv_u32(h, v.phase)
+        h = fnv_u32(h, v.seed)
+        h = fnv_u32(h, v.pan.to_u32())
+        i += 1u32
+    }
+    h = fnv_u32(h, s.noise_l)
+    h = fnv_u32(h, s.noise_r)
+    h = fnv_u32(h, s.crowd_l.to_u32())
+    h = fnv_u32(h, s.crowd_r.to_u32())
+    h = fnv_u32(h, s.crowd_amp.to_u32())
+    h = fnv_u32(h, s.crowd_swell.to_u32())
+    h = fnv_u32(h, s.heart_timer)
+    h = fnv_u32(h, s.dub_timer)
+    h = fnv_u32(h, s.music_timer)
+    h = fnv_u32(h, s.music_step)
+    h = fnv_u32(h, s.music_beat)
+    h
+}

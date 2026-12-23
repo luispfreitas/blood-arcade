@@ -1,0 +1,420 @@
+/// Shared constants, fixed-size state records and the canonical RNG for
+/// Football: Bloody Hell! Everything is plain Copy data so the hot step loop
+/// never touches the heap.
+namespace football_bloody_hell
+
+pub const FRAME_W: u32 = 512u32
+pub const FRAME_H: u32 = 288u32
+pub const FRAME_WORDS: u32 = 147456u32
+pub const AUDIO_RATE: u32 = 32768u32
+pub const AUDIO_MAX_FRAMES: u32 = 1024u32
+pub const AUDIO_MAX_SAMPLES: u32 = 2048u32
+
+// Phase ids (docs/ABI.md).
+pub const PHASE_TITLE: u32 = 0u32
+pub const PHASE_KICKOFF: u32 = 1u32
+pub const PHASE_PLAY: u32 = 2u32
+pub const PHASE_GOAL: u32 = 3u32
+pub const PHASE_HALF_TIME: u32 = 4u32
+pub const PHASE_RESULT: u32 = 5u32
+pub const PHASE_PAUSED: u32 = 6u32
+pub const PHASE_GOLDEN_GOAL: u32 = 7u32
+
+// Match timing (ticks at 60 Hz).
+pub const HALF_TICKS: u32 = 2700u32
+pub const KICKOFF_TICKS: u32 = 75u32
+pub const GOAL_TICKS: u32 = 120u32
+pub const HALF_TIME_TICKS: u32 = 180u32
+pub const HALF_TIME_SKIP_AFTER: u32 = 30u32
+pub const RAGE_TICKS: u32 = 360u32
+pub const RAGE_MULT: f32 = 1.30f32
+pub const BLOOD_MAX: u32 = 1000u32
+pub const FIRST_TO: u32 = 5u32
+pub const BLOOD_BAG_RESPAWN_TICKS: u32 = 720u32
+pub const BUTTON_MASK: u32 = 0xfffffu32
+pub const CONFIRM_MASK: u32 = 16u32 | 256u32 | 524288u32
+
+// Fixed team sizes.
+pub const PLAYER_COUNT: u32 = 6u32
+pub const BALL_NONE: u32 = 6u32
+pub const BAG_COUNT: u32 = 1u32
+
+// Input bits (docs/ABI.md).
+pub const BTN_UP: u32 = 1u32
+pub const BTN_DOWN: u32 = 2u32
+pub const BTN_LEFT: u32 = 4u32
+pub const BTN_RIGHT: u32 = 8u32
+pub const BTN_SHOOT: u32 = 16u32
+pub const BTN_PASS: u32 = 32u32
+pub const BTN_TACKLE: u32 = 64u32
+pub const BTN_RAGE: u32 = 128u32
+pub const BTN_START: u32 = 256u32
+pub const BTN_PAUSE: u32 = 512u32
+pub const BTN_MUTE: u32 = 1024u32
+pub const P2_SHIFT: u32 = 11u32
+pub const BTN2_UP: u32 = 2048u32
+pub const BTN2_DOWN: u32 = 4096u32
+pub const BTN2_LEFT: u32 = 8192u32
+pub const BTN2_RIGHT: u32 = 16384u32
+pub const BTN2_SHOOT: u32 = 32768u32
+pub const BTN2_PASS: u32 = 65536u32
+pub const BTN2_TACKLE: u32 = 131072u32
+pub const BTN2_RAGE: u32 = 262144u32
+pub const BTN2_START: u32 = 524288u32
+
+// Pitch geometry in logical pixels.
+pub const PITCH_L: f32 = 36.0f32
+pub const PITCH_R: f32 = 476.0f32
+pub const PITCH_T: f32 = 46.0f32
+pub const PITCH_B: f32 = 258.0f32
+pub const MID_X: f32 = 256.0f32
+pub const MID_Y: f32 = 152.0f32
+pub const GOAL_Y0: f32 = 120.0f32
+pub const GOAL_Y1: f32 = 184.0f32
+pub const GOAL_DEPTH: f32 = 14.0f32
+pub const BALL_R: f32 = 4.2f32
+pub const PLAYER_R: f32 = 6.0f32
+
+
+// Palette (RGBA little-endian u32: R | G<<8 | B<<16 | 0xFF<<24).
+pub const COL_BG: u32 = 0xff09050au32
+pub const COL_PANEL: u32 = 0xff100a16u32
+pub const COL_PANEL_EDGE: u32 = 0xff24147au32
+pub const COL_BLACK: u32 = 0xff0b0712u32
+pub const COL_DEEP: u32 = 0xff0e072au32
+pub const COL_TURF_A: u32 = 0xff1c143au32
+pub const COL_TURF_B: u32 = 0xff18102fu32
+pub const COL_TURF_VEIN: u32 = 0xff261a52u32
+pub const COL_TURF_GA: u32 = 0xff16104cu32
+pub const COL_TURF_GB: u32 = 0xff100b3du32
+pub const COL_TURF_VEIN_G: u32 = 0xff2a2074u32
+pub const COL_LINE: u32 = 0xfffff08fu32
+pub const COL_LINE_DIM: u32 = 0xffa88f3fu32
+pub const COL_LINE_GOLD: u32 = 0xff60b0ffu32
+pub const COL_CRIMSON: u32 = 0xff3018d0u32
+pub const COL_CRIMSON_DARK: u32 = 0xff1e0e7au32
+pub const COL_BLOOD_A: u32 = 0xff3018d0u32
+pub const COL_BLOOD_B: u32 = 0xff220f8au32
+pub const COL_BLOOD_BRIGHT: u32 = 0xff5544ffu32
+pub const COL_BONE: u32 = 0xffd0e6f2u32
+pub const COL_BONE_DIM: u32 = 0xff90a8b8u32
+pub const COL_CYAN: u32 = 0xfff0e04cu32
+pub const COL_CYAN_DARK: u32 = 0xff967a1cu32
+pub const COL_PLASMA_A: u32 = 0xfff0e04cu32
+pub const COL_PLASMA_B: u32 = 0xffd0e6f2u32
+pub const COL_AMBER: u32 = 0xff4ac2ffu32
+pub const COL_GOLD: u32 = 0xff6ad8ffu32
+pub const COL_WHITE: u32 = 0xffffffffu32
+pub const COL_PINK: u32 = 0xff8a6affu32
+pub const COL_PURPLE: u32 = 0xff30104au32
+pub const COL_MOON: u32 = 0xff3a3ac8u32
+pub const COL_MOON_DARK: u32 = 0xff20145au32
+pub const COL_STAND_A: u32 = 0xff100a1au32
+pub const COL_STAND_B: u32 = 0xff181024u32
+
+// Commentary ids.
+pub const C_NONE: u32 = 0u32
+pub const C_KICKOFF: u32 = 1u32
+pub const C_VENOM: u32 = 2u32
+pub const C_NOBLOOD: u32 = 3u32
+pub const C_CLOT: u32 = 4u32
+pub const C_PLASMA: u32 = 5u32
+pub const C_BHELL: u32 = 6u32
+pub const C_BLOODMOON: u32 = 7u32
+pub const C_SAVE: u32 = 8u32
+pub const C_ERUPTS: u32 = 9u32
+pub const C_FANG: u32 = 10u32
+pub const C_BAG: u32 = 11u32
+pub const C_HALFTIME: u32 = 12u32
+pub const C_SECOND: u32 = 13u32
+pub const C_FULLTIME: u32 = 14u32
+pub const C_GOLDENWIN: u32 = 15u32
+pub const C_IDLE0: u32 = 16u32
+pub const C_IDLE1: u32 = 17u32
+pub const C_IDLE2: u32 = 18u32
+
+// Effect pool sizes.
+pub const PARTICLE_COUNT: u32 = 72u32
+pub const STAIN_COUNT: u32 = 36u32
+pub const TRAIL_COUNT: u32 = 14u32
+pub const VOICE_COUNT: u32 = 10u32
+
+pub struct Player {
+    x: f32
+    y: f32
+    vx: f32
+    vy: f32
+    face_x: f32
+    face_y: f32
+    charge: f32
+    ai_charge: f32
+    anim: f32
+    tackle_dx: f32
+    tackle_dy: f32
+    team: u32
+    slot: u32
+    charging: u32
+    charge_ticks: u32
+    tackle_cd: u32
+    tackle_ticks: u32
+    stun: u32
+    kick_anim: u32
+    hold: u32
+    ai_timer: u32
+    flash: u32
+}
+
+@derive(Copy)
+pub struct Ball {
+    x: f32
+    y: f32
+    vx: f32
+    vy: f32
+    owner: u32
+    lock_player: u32
+    lock_ticks: u32
+    rocket: u32
+    last_team: u32
+}
+
+@derive(Copy)
+pub struct Particle {
+    x: f32
+    y: f32
+    vx: f32
+    vy: f32
+    life: u32
+    max_life: u32
+    color: u32
+    size: u32
+}
+
+@derive(Copy)
+pub struct Stain {
+    x: f32
+    y: f32
+    r: f32
+    life: u32
+    max_life: u32
+    seed: u32
+}
+
+@derive(Copy)
+pub struct Trail {
+    x: f32
+    y: f32
+}
+
+@derive(Copy)
+pub struct Voice {
+    kind: u32
+    t: u32
+    len: u32
+    amp: i32
+    f0: u32
+    f1: u32
+    phase: u32
+    seed: u32
+    pan: i32
+}
+
+pub struct State {
+    base_seed: u32
+    match_seed: u32
+    match_serial: u32
+    rng: u32
+    tick: u32
+    step_in_phase: u32
+    phase: u32
+    paused_from: u32
+    buttons: u32
+    prev_buttons: u32
+    muted: u32
+    mode: u32
+    difficulty: u32
+    menu_item: u32
+    score: [u32; 2]
+    half: u32
+    clock: u32
+    kickoff_team: u32
+    goal_team: u32
+    golden: u32
+    match_over: u32
+    dir: [f32; 2]
+    active: [u32; 2]
+    blood: [u32; 2]
+    rage: [u32; 2]
+    ai_rage_wait: u32
+    poss_team: u32
+    poss_ticks: u32
+    players: [Player; 6]
+    ball: Ball
+    bag_x: f32
+    bag_y: f32
+    bag_active: u32
+    bag_timer: u32
+    bag_respawn: u32
+    particles: [Particle; 72]
+    p_cursor: u32
+    stains: [Stain; 36]
+    stain_cursor: u32
+    trail: [Trail; 14]
+    trail_head: u32
+    trail_count: u32
+    shake: u32
+    hitstop: u32
+    commentary_id: u32
+    commentary_timer: u32
+    stat_shots: [u32; 2]
+    stat_tackles: [u32; 2]
+    stat_saves: [u32; 2]
+    // Audio synthesis state (excluded from the canonical state hash).
+    audio_frac: u32
+    voices: [Voice; 10]
+    noise_l: u32
+    noise_r: u32
+    crowd_l: i32
+    crowd_r: i32
+    crowd_amp: i32
+    crowd_swell: i32
+    heart_timer: u32
+    dub_timer: u32
+    music_timer: u32
+    music_step: u32
+    music_beat: u32
+}
+
+@derive(Copy)
+pub struct BallSnapshot {
+    x: f32
+    y: f32
+}
+
+pub fn zero_player() -> Player {
+    Player {
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        face_x: 1.0f32,
+        face_y: 0.0f32,
+        charge: 0.0f32,
+        ai_charge: 0.0f32,
+        anim: 0.0f32,
+        tackle_dx: 0.0f32,
+        tackle_dy: 0.0f32,
+        team: 0u32,
+        slot: 0u32,
+        charging: 0u32,
+        charge_ticks: 0u32,
+        tackle_cd: 0u32,
+        tackle_ticks: 0u32,
+        stun: 0u32,
+        kick_anim: 0u32,
+        hold: 0u32,
+        ai_timer: 0u32,
+        flash: 0u32,
+    }
+}
+
+pub fn zero_ball() -> Ball {
+    Ball {
+        x: MID_X,
+        y: MID_Y,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        owner: BALL_NONE,
+        lock_player: BALL_NONE,
+        lock_ticks: 0u32,
+        rocket: 0u32,
+        last_team: 2u32,
+    }
+}
+
+pub fn zero_particle() -> Particle {
+    Particle { x: 0.0f32, y: 0.0f32, vx: 0.0f32, vy: 0.0f32, life: 0u32, max_life: 1u32, color: 0u32, size: 1u32 }
+}
+
+pub fn zero_stain() -> Stain {
+    Stain { x: 0.0f32, y: 0.0f32, r: 0.0f32, life: 0u32, max_life: 1u32, seed: 0u32 }
+}
+
+pub fn zero_trail() -> Trail {
+    Trail { x: 0.0f32, y: 0.0f32 }
+}
+
+pub fn zero_voice() -> Voice {
+    Voice { kind: 0u32, t: 0u32, len: 0u32, amp: 0i32, f0: 0u32, f1: 0u32, phase: 0u32, seed: 0u32, pan: 0i32 }
+}
+
+pub fn clampf(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+pub fn absf(v: f32) -> f32 {
+    if v < 0.0f32 { -v } else { v }
+}
+
+pub fn minf(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+pub fn maxf(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+pub fn clamp_i(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+pub fn abs_i(v: i32) -> i32 {
+    if v < 0i32 { -v } else { v }
+}
+
+pub fn min_u32(a: u32, b: u32) -> u32 {
+    if a < b { a } else { b }
+}
+
+pub fn max_u32(a: u32, b: u32) -> u32 {
+    if a > b { a } else { b }
+}
+
+
+pub fn pack_rgb(r: u32, g: u32, b: u32) -> u32 {
+    (r & 255u32) | ((g & 255u32) << 8u32) | ((b & 255u32) << 16u32) | 0xff000000u32
+}
+
+pub fn scale_color(c: u32, num: u32, den: u32) -> u32 {
+    let r = ((c & 255u32) * num) / den
+    let g = (((c >> 8u32) & 255u32) * num) / den
+    let b = (((c >> 16u32) & 255u32) * num) / den
+    pack_rgb(r, g, b)
+}
+
+/// FNV-1a 64 mixing helpers; wrapping arithmetic on purpose.
+@overflow(wrap)
+pub fn fnv_u32(h: u64, v: u32) -> u64 {
+    let x = h ^ v.to_u64()
+    x * 0x100000001b3u64
+}
+
+pub fn fnv_f32(h: u64, v: f32) -> u64 {
+    let bits = v.to_bits()
+    fnv_u32(h, bits)
+}
+
+@overflow(wrap)
+pub fn rng_step(x: u32) -> u32 {
+    let y = if x == 0u32 { 0x6d2b79f5u32 } else { x }
+    y ^ (y << 13u32) ^ (y >> 17u32) ^ (y << 5u32)
+}
+
+@overflow(wrap)
+pub fn seed_mix(seed: u32, serial: u32) -> u32 {
+    let x = seed ^ 0x9e3779b9u32
+    x = x ^ (serial.wrapping_mul(0x85ebca6bu32))
+    x = rng_step(x)
+    x = rng_step(x)
+    x = x ^ (x >> 15u32) ^ (x << 2u32)
+    if x == 0u32 { 0x2545f491u32 } else { x }
+}

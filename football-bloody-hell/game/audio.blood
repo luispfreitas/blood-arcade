@@ -1,0 +1,367 @@
+/// Procedural audio synthesis: 32768 Hz stereo i16, heartbeat, dark music
+/// vamp, crowd bed and one-shot voices. No samples, no host audio, no heap.
+namespace football_bloody_hell
+
+const SIN_TAB: [i32; 256] = [
+    0i32, 785i32, 1570i32, 2354i32, 3137i32, 3917i32, 4695i32, 5471i32, 6243i32, 7011i32, 7775i32, 8535i32, 9289i32, 10038i32, 10780i32, 11517i32,
+    12246i32, 12968i32, 13682i32, 14388i32, 15085i32, 15773i32, 16451i32, 17120i32, 17778i32, 18426i32, 19062i32, 19687i32, 20301i32, 20902i32, 21490i32, 22065i32,
+    22627i32, 23176i32, 23710i32, 24231i32, 24736i32, 25227i32, 25703i32, 26163i32, 26607i32, 27035i32, 27447i32, 27843i32, 28221i32, 28583i32, 28928i32, 29255i32,
+    29564i32, 29856i32, 30129i32, 30385i32, 30622i32, 30841i32, 31041i32, 31222i32, 31385i32, 31529i32, 31654i32, 31759i32, 31846i32, 31913i32, 31961i32, 31990i32,
+    32000i32, 31990i32, 31961i32, 31913i32, 31846i32, 31759i32, 31654i32, 31529i32, 31385i32, 31222i32, 31041i32, 30841i32, 30622i32, 30385i32, 30129i32, 29856i32,
+    29564i32, 29255i32, 28928i32, 28583i32, 28221i32, 27843i32, 27447i32, 27035i32, 26607i32, 26163i32, 25703i32, 25227i32, 24736i32, 24231i32, 23710i32, 23176i32,
+    22627i32, 22065i32, 21490i32, 20902i32, 20301i32, 19687i32, 19062i32, 18426i32, 17778i32, 17120i32, 16451i32, 15773i32, 15085i32, 14388i32, 13682i32, 12968i32,
+    12246i32, 11517i32, 10780i32, 10038i32, 9289i32, 8535i32, 7775i32, 7011i32, 6243i32, 5471i32, 4695i32, 3917i32, 3137i32, 2354i32, 1570i32, 785i32,
+    0i32, -785i32, -1570i32, -2354i32, -3137i32, -3917i32, -4695i32, -5471i32, -6243i32, -7011i32, -7775i32, -8535i32, -9289i32, -10038i32, -10780i32, -11517i32,
+    -12246i32, -12968i32, -13682i32, -14388i32, -15085i32, -15773i32, -16451i32, -17120i32, -17778i32, -18426i32, -19062i32, -19687i32, -20301i32, -20902i32, -21490i32, -22065i32,
+    -22627i32, -23176i32, -23710i32, -24231i32, -24736i32, -25227i32, -25703i32, -26163i32, -26607i32, -27035i32, -27447i32, -27843i32, -28221i32, -28583i32, -28928i32, -29255i32,
+    -29564i32, -29856i32, -30129i32, -30385i32, -30622i32, -30841i32, -31041i32, -31222i32, -31385i32, -31529i32, -31654i32, -31759i32, -31846i32, -31913i32, -31961i32, -31990i32,
+    -32000i32, -31990i32, -31961i32, -31913i32, -31846i32, -31759i32, -31654i32, -31529i32, -31385i32, -31222i32, -31041i32, -30841i32, -30622i32, -30385i32, -30129i32, -29856i32,
+    -29564i32, -29255i32, -28928i32, -28583i32, -28221i32, -27843i32, -27447i32, -27035i32, -26607i32, -26163i32, -25703i32, -25227i32, -24736i32, -24231i32, -23710i32, -23176i32,
+    -22627i32, -22065i32, -21490i32, -20902i32, -20301i32, -19687i32, -19062i32, -18426i32, -17778i32, -17120i32, -16451i32, -15773i32, -15085i32, -14388i32, -13682i32, -12968i32,
+    -12246i32, -11517i32, -10780i32, -10038i32, -9289i32, -8535i32, -7775i32, -7011i32, -6243i32, -5471i32, -4695i32, -3917i32, -3137i32, -2354i32, -1570i32, -785i32,
+]
+
+// Arpeggio stinger note tables (4 sequences x 8 notes).
+const ARP_TABLE: [u32; 32] = [
+    440u32, 554u32, 659u32, 880u32, 659u32, 880u32, 1109u32, 1319u32,
+    196u32, 233u32, 277u32, 311u32, 370u32, 415u32, 466u32, 554u32,
+    784u32, 1047u32, 1319u32, 1568u32, 1319u32, 1568u32, 1047u32, 1319u32,
+    147u32, 175u32, 220u32, 262u32, 220u32, 294u32, 349u32, 440u32,
+]
+
+const BASS_PAT: [u32; 16] = [55u32, 55u32, 65u32, 55u32, 55u32, 55u32, 73u32, 82u32, 55u32, 55u32, 65u32, 55u32, 98u32, 87u32, 82u32, 65u32]
+const LEAD_PAT: [u32; 16] = [440u32, 523u32, 659u32, 523u32, 440u32, 587u32, 698u32, 587u32, 440u32, 523u32, 659u32, 784u32, 698u32, 659u32, 587u32, 523u32]
+
+pub fn pan_x(x: f32) -> i32 {
+    clamp_i(((x - 256.0f32) * 0.0234f32).to_i32(), -6i32, 6i32)
+}
+
+priv fn voice_add(mut s: State, kind: u32, len: u32, amp: i32, f0: u32, f1: u32, pan: i32) {
+    let slot: u32 = VOICE_COUNT
+    let i: u32 = 0u32
+    while i < VOICE_COUNT {
+        if s.voices[i].kind == 0u32 && slot == VOICE_COUNT {
+            slot = i
+        }
+        i += 1u32
+    }
+    if slot == VOICE_COUNT {
+        let best: u32 = 0u32
+        let best_score: u32 = 0u32
+        let j: u32 = 0u32
+        while j < VOICE_COUNT {
+            let v = s.voices[j]
+            let score = if v.len == 0u32 { 1000000u32 } else { (v.t * 1000u32) / v.len }
+            if score >= best_score {
+                best_score = score
+                best = j
+            }
+            j += 1u32
+        }
+        slot = best
+    }
+    let len2 = if len < 64u32 { 64u32 } else { len }
+    let seed = 0x9e3779b9u32 ^ (s.tick.wrapping_mul(2654435761u32)) ^ (len2.wrapping_mul(7919u32))
+    s.voices[slot] = Voice {
+        kind: kind,
+        t: 0u32,
+        len: len2,
+        amp: amp,
+        f0: f0,
+        f1: f1,
+        phase: 0u32,
+        seed: seed,
+        pan: pan,
+    }
+}
+
+@overflow(wrap)
+pub fn voice_next(mut v: Voice) -> i32 {
+    if v.kind == 0u32 || v.t >= v.len {
+        v.kind = 0u32
+        return 0i32
+    }
+    let t = v.t
+    let len = v.len
+    let env: i32 = 256i32
+    let sample: i32 = 0i32
+    if v.kind == 1u32 {
+        // sine sweep: short attack, linear decay
+        let diff = v.f1.to_i32() - v.f0.to_i32()
+        let f = v.f0.to_i32() + (diff * t.to_i32()) / len.to_i32()
+        let inc = if f > 0i32 { f.to_u32() << 17u32 } else { 0u32 }
+        let s0 = SIN_TAB[(v.phase >> 24u32) & 255u32]
+        v.phase = v.phase + inc
+        sample = s0
+        let att = if t < 64u32 { (t * 256u32) / 64u32 } else { 256u32 }
+        let dec = ((len - t) * 256u32) / len
+        env = ((att * dec) >> 8u32).to_i32()
+    } else if v.kind == 2u32 {
+        // noise burst: quadratic decay
+        v.seed = rng_step(v.seed)
+        sample = (v.seed >> 16u32).to_i32() - 32768i32
+        let rem = (len - t).to_u64()
+        let l64 = len.to_u64()
+        let q = ((rem * rem * 256u64) / (l64 * l64)).to_i32()
+        let att = if t < 24u32 { ((t * 256u32) / 24u32).to_i32() } else { 256i32 }
+        env = (q * att) >> 8
+    } else if v.kind == 3u32 {
+        // whistle: vibrato sine with soft attack and release
+        v.seed = v.seed + ((v.f1 & 31u32) << 17u32)
+        let vib = (SIN_TAB[(v.seed >> 24u32) & 255u32] * 140i32) >> 15
+        let f = v.f0.to_i32() + vib
+        let inc = if f > 0i32 { f.to_u32() << 17u32 } else { 0u32 }
+        let s0 = SIN_TAB[(v.phase >> 24u32) & 255u32]
+        v.phase = v.phase + inc
+        sample = s0
+        let att = if t < 420u32 { ((t * 256u32) / 420u32).to_i32() } else { 256i32 }
+        let rel = if t + 500u32 > len { (((len - t) * 256u32) / 500u32).to_i32() } else { 256i32 }
+        env = if att < rel { att } else { rel }
+    } else if v.kind == 4u32 {
+        // arpeggio stinger: 8 stepped notes with a second harmonic
+        let seq = v.f0 & 3u32
+        let idx = (t * 8u32) / len
+        if idx > 7u32 { idx = 7u32 }
+        let f = ARP_TABLE[(seq * 8u32 + idx) % 32u32]
+        let s0 = SIN_TAB[(v.phase >> 24u32) & 255u32]
+        v.phase = v.phase + (f << 17u32)
+        let s1 = SIN_TAB[(v.phase >> 23u32) & 255u32]
+        sample = s0 - (s1 >> 2)
+        let att = if t < 80u32 { ((t * 256u32) / 80u32).to_i32() } else { 256i32 }
+        let rel = if t + 700u32 > len { (((len - t) * 256u32) / 700u32).to_i32() } else { 256i32 }
+        let body = 256i32 - ((t * 56u32) / len).to_i32()
+        let a = if att < rel { att } else { rel }
+        env = (a * body) >> 8
+    } else {
+        // kind 5: thump / bass, linear pitch drop, quadratic decay
+        let f = v.f1.to_i32() + ((v.f0.to_i32() - v.f1.to_i32()) * (len - t).to_i32()) / len.to_i32()
+        let inc = if f > 0i32 { f.to_u32() << 17u32 } else { 0u32 }
+        let s0 = SIN_TAB[(v.phase >> 24u32) & 255u32]
+        v.phase = v.phase + inc
+        sample = s0
+        let rem = (len - t).to_u64()
+        let l64 = len.to_u64()
+        let q = ((rem * rem * 256u64) / (l64 * l64)).to_i32()
+        let att = if t < 20u32 { ((t * 256u32) / 20u32).to_i32() } else { 256i32 }
+        env = (q * att) >> 8
+    }
+    v.t = t + 1u32
+    if v.t >= v.len { v.kind = 0u32 }
+    let amp_env = (v.amp * env) >> 8
+    (sample * amp_env) >> 15
+}
+
+pub fn audio_ui(mut s: State, variant: u32) {
+    if variant == 0u32 {
+        voice_add(mut s, 1u32, 1700u32, 2400i32, 620u32, 900u32, 0i32)
+    } else if variant == 1u32 {
+        voice_add(mut s, 1u32, 1700u32, 2200i32, 560u32, 380u32, 0i32)
+    } else {
+        voice_add(mut s, 1u32, 2600u32, 2600i32, 440u32, 880u32, 0i32)
+    }
+}
+
+pub fn audio_pass(mut s: State, x: f32) {
+    voice_add(mut s, 1u32, 2300u32, 2800i32, 640u32, 990u32, pan_x(x))
+}
+
+pub fn audio_kick(mut s: State, power: f32, rage: bool, x: f32) {
+    let amp = 5000i32 + (power * 1600.0f32).to_i32()
+    let f0 = if rage { 210u32 } else { 150u32 }
+    let pan = pan_x(x)
+    voice_add(mut s, 5u32, 4600u32, amp, f0, 46u32, pan)
+    voice_add(mut s, 2u32, 800u32, 2600i32, 0u32, 0u32, pan)
+    if rage {
+        voice_add(mut s, 1u32, 5200u32, 2300i32, 900u32, 180u32, pan)
+    }
+}
+
+pub fn audio_slide(mut s: State, x: f32) {
+    let pan = pan_x(x)
+    voice_add(mut s, 2u32, 4200u32, 1800i32, 0u32, 0u32, pan)
+    voice_add(mut s, 1u32, 2600u32, 1400i32, 460u32, 160u32, pan)
+}
+
+pub fn audio_splat(mut s: State, x: f32) {
+    let pan = pan_x(x)
+    voice_add(mut s, 2u32, 7200u32, 4200i32, 0u32, 0u32, pan)
+    voice_add(mut s, 5u32, 2600u32, 2200i32, 150u32, 60u32, pan)
+}
+
+pub fn audio_save(mut s: State, x: f32) {
+    let pan = pan_x(x)
+    voice_add(mut s, 5u32, 3600u32, 4200i32, 190u32, 58u32, pan)
+    voice_add(mut s, 2u32, 1400u32, 2000i32, 0u32, 0u32, pan)
+}
+
+pub fn audio_whistle(mut s: State, long: bool) {
+    let len = if long { 30000u32 } else { 15000u32 }
+    voice_add(mut s, 3u32, len, 2100i32, 2820u32, 6u32, -2i32)
+    voice_add(mut s, 3u32, len, 1200i32, 3260u32, 7u32, 2i32)
+}
+
+pub fn audio_stinger(mut s: State, seq: u32, len: u32, amp: i32) {
+    voice_add(mut s, 4u32, len, amp, seq, 0u32, 0i32)
+    voice_add(mut s, 5u32, 6000u32, 3600i32, 110u32, 42u32, 0i32)
+}
+
+pub fn audio_goal(mut s: State) {
+    audio_stinger(mut s, 0u32, 26000u32, 5200i32)
+    s.crowd_swell += 3200i32
+    if s.crowd_swell > 3600i32 { s.crowd_swell = 3600i32 }
+}
+
+pub fn audio_rage(mut s: State) {
+    audio_stinger(mut s, 1u32, 24000u32, 5200i32)
+    voice_add(mut s, 2u32, 5200u32, 3600i32, 0u32, 0u32, 0i32)
+    s.crowd_swell += 1800i32
+    if s.crowd_swell > 3600i32 { s.crowd_swell = 3600i32 }
+}
+
+pub fn audio_bag(mut s: State) {
+    voice_add(mut s, 4u32, 9000u32, 3600i32, 2u32, 0u32, 0i32)
+}
+
+pub fn audio_bloodmoon(mut s: State) {
+    audio_stinger(mut s, 3u32, 32000u32, 5000i32)
+}
+
+pub fn audio_crowd_swell(mut s: State, amount: i32) {
+    s.crowd_swell += amount
+    if s.crowd_swell > 3600i32 { s.crowd_swell = 3600i32 }
+}
+
+pub fn audio_tick(mut s: State) {
+    let any_rage = s.rage[0] > 0u32 || s.rage[1] > 0u32
+    let near_goal: i32 = 0i32
+    if s.phase == PHASE_PLAY || s.phase == PHASE_GOLDEN_GOAL {
+        let dx0 = absf(s.ball.x - PITCH_L)
+        let dx1 = absf(s.ball.x - PITCH_R)
+        if dx0 < 90.0f32 || dx1 < 90.0f32 { near_goal = 1i32 }
+    }
+    let base: i32 = 500i32
+    if s.phase == PHASE_TITLE {
+        base = 700i32
+    } else if s.phase == PHASE_PLAY || s.phase == PHASE_GOLDEN_GOAL || s.phase == PHASE_KICKOFF || s.phase == PHASE_GOAL {
+        base = 1100i32 + near_goal * 450i32
+    } else if s.phase == PHASE_PAUSED || s.phase == PHASE_HALF_TIME {
+        base = 600i32
+    } else if s.phase == PHASE_RESULT {
+        base = 800i32
+    }
+    if any_rage { base += 650i32 }
+    s.crowd_swell -= s.crowd_swell >> 5
+    if s.crowd_swell < 12i32 { s.crowd_swell = 0i32 }
+    let target = base + s.crowd_swell
+    s.crowd_amp += (target - s.crowd_amp) >> 3
+
+    // Heartbeat: lub-dub, faster near goal and during BLOODY HELL.
+    let period: u32 = 46u32
+    if s.phase == PHASE_TITLE || s.phase == PHASE_RESULT || s.phase == PHASE_HALF_TIME || s.phase == PHASE_PAUSED {
+        period = 58u32
+    } else if any_rage {
+        period = 21u32
+    } else if near_goal == 1i32 {
+        period = 31u32
+    }
+    if s.dub_timer > 0u32 {
+        s.dub_timer -= 1u32
+        if s.dub_timer == 0u32 {
+            let damp = if any_rage { 5600i32 } else { 4200i32 }
+            voice_add(mut s, 5u32, 3400u32, damp, 62u32, 36u32, 0i32)
+        }
+    }
+    if s.heart_timer > 0u32 { s.heart_timer -= 1u32 }
+    if s.heart_timer == 0u32 {
+        s.heart_timer = period
+        let amp = if s.phase == PHASE_TITLE { 4600i32 } else if any_rage { 8200i32 } else { 6600i32 }
+        voice_add(mut s, 5u32, 4200u32, amp, 84u32, 40u32, 0i32)
+        s.dub_timer = if any_rage { 3u32 } else { 6u32 }
+    }
+
+    // Dark bass vamp; intensifies during BLOODY HELL.
+    if s.music_timer == 0u32 {
+        s.music_timer = if any_rage { 9u32 } else { 13u32 }
+        s.music_step = (s.music_step + 1u32) % 16u32
+        let step = s.music_step
+        let quiet = s.phase == PHASE_PAUSED || s.phase == PHASE_HALF_TIME || s.phase == PHASE_RESULT
+        if !quiet {
+            if (step % 4u32) == 0u32 {
+                let note = BASS_PAT[step]
+                voice_add(mut s, 5u32, 7600u32, 3600i32, note * 2u32, note, 0i32)
+            } else if any_rage && (step % 2u32) == 0u32 {
+                let note = BASS_PAT[step]
+                voice_add(mut s, 5u32, 3400u32, 2600i32, note * 2u32, note, 0i32)
+            }
+            if (step % 2u32) == 1u32 {
+                let pan = if (step % 4u32) == 1u32 { -3i32 } else { 3i32 }
+                voice_add(mut s, 2u32, 900u32, 900i32, 0u32, 0u32, pan)
+            }
+            if any_rage && (step % 2u32) == 0u32 {
+                let lead = LEAD_PAT[step]
+                let pan = if (step % 4u32) == 0u32 { -2i32 } else { 2i32 }
+                voice_add(mut s, 1u32, 3600u32, 1500i32, lead, lead, pan)
+            }
+        }
+    } else {
+        s.music_timer -= 1u32
+    }
+}
+
+pub fn audio_fill(mut s: State, mut audio: [i16]) -> u32 {
+    s.audio_frac += AUDIO_RATE
+    let want = s.audio_frac / 60u32
+    s.audio_frac = s.audio_frac % 60u32
+    let need = want
+    if need > AUDIO_MAX_FRAMES { need = AUDIO_MAX_FRAMES }
+    let cap = audio.len().to_u32() / 2u32
+    let write_frames = need
+    if write_frames > cap { write_frames = cap }
+    if write_frames > AUDIO_MAX_FRAMES { write_frames = AUDIO_MAX_FRAMES }
+    audio_tick(mut s)
+    let alen = audio.len()
+    let muted = s.muted == 1u32
+    let f: u32 = 0u32
+    while f < need {
+        s.noise_l = rng_step(s.noise_l)
+        s.noise_r = rng_step(s.noise_r)
+        let nl = (s.noise_l >> 16u32).to_i32() - 32768i32
+        let nr = (s.noise_r >> 16u32).to_i32() - 32768i32
+        s.crowd_l += (nl - s.crowd_l) >> 4
+        s.crowd_r += (nr - s.crowd_r) >> 4
+        let camp = s.crowd_amp
+        let mix_l: i32 = (s.crowd_l * camp) >> 13
+        let mix_r: i32 = (s.crowd_r * camp) >> 13
+        let i: u32 = 0u32
+        while i < VOICE_COUNT {
+            let v0 = s.voices[i]
+            if v0.kind != 0u32 {
+                let v = v0
+                let smp = voice_next(mut v)
+                s.voices[i] = v
+                let gl = 16i32 + v0.pan
+                let gr = 16i32 - v0.pan
+                mix_l += (smp * gl) >> 4
+                mix_r += (smp * gr) >> 4
+            }
+            i += 1u32
+        }
+        // master gain (x1.375) then hard clamp before narrowing to i16
+        mix_l = (mix_l * 11i32) >> 3i32
+        mix_r = (mix_r * 11i32) >> 3i32
+        if mix_l > 32767i32 { mix_l = 32767i32 } else if mix_l < -32768i32 { mix_l = -32768i32 }
+        if mix_r > 32767i32 { mix_r = 32767i32 } else if mix_r < -32768i32 { mix_r = -32768i32 }
+        if f < write_frames {
+            let j = (f * 2u32).to_u64()
+            if muted {
+                audio[j] = 0i16
+                if j + 1u64 < alen { audio[j + 1u64] = 0i16 }
+            } else {
+                audio[j] = mix_l.to_i16()
+                if j + 1u64 < alen { audio[j + 1u64] = mix_r.to_i16() }
+            }
+        }
+        f += 1u32
+    }
+    write_frames
+}

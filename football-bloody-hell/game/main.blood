@@ -1,0 +1,144 @@
+/// Football: Bloody Hell! — wasm ABI (docs/ABI.md, v1).
+/// Pure safe Blood, zero imports, fixed-size state behind a std.hot handle.
+namespace football_bloody_hell
+
+@export("fbh_abi_version")
+pub fn fbh_abi_version() -> u32 { 1u32 }
+
+@export("fbh_create")
+pub fn fbh_create() -> u64 {
+    std.hot.box_new(state_init(0u32))
+}
+
+@export("fbh_destroy")
+pub fn fbh_destroy(handle: u64) -> u32 {
+    std.hot.box_drop<State>(handle)
+    1u32
+}
+
+@export("fbh_reset")
+pub fn fbh_reset(handle: u64, seed: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        let ns = state_init(seed)
+        s = ns
+        1u32
+    })
+}
+
+@export("fbh_set_buttons")
+pub fn fbh_set_buttons(handle: u64, mask: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        let m = mask & BUTTON_MASK
+        s.buttons = m
+        m
+    })
+}
+
+@export("fbh_step")
+pub fn fbh_step(handle: u64, mut frame: [u32], mut audio: [i16]) -> u32 {
+    // Claiming the handle first means an invalid/stale handle always traps, even with a wrong
+    // frame length. Slice contract: a wrong-sized frame buffer advances nothing and writes nothing.
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        if frame.len() != FRAME_WORDS.to_u64() {
+            return 0u32
+        }
+        let fr: [u32] = frame
+        let au: [i16] = audio
+        sim_tick(mut s)
+        render_frame(s, mut fr)
+        audio_fill(mut s, mut au)
+    })
+}
+
+@export("fbh_state_hash")
+pub fn fbh_state_hash(handle: u64) -> u64 {
+    std.hot.with_box<State, u64>(handle, |s: State| -> u64 { state_hash(s) })
+}
+
+@export("fbh_start_match")
+pub fn fbh_start_match(handle: u64, mode: u32, difficulty: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        if mode > 1u32 || difficulty > 2u32 { return 0u32 }
+        s.mode = mode
+        s.difficulty = difficulty
+        start_match(mut s)
+        s.prev_buttons = s.buttons
+        1u32
+    })
+}
+
+@export("fbh_set_muted")
+pub fn fbh_set_muted(handle: u64, muted: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        let m = if muted != 0u32 { 1u32 } else { 0u32 }
+        s.muted = m
+        m
+    })
+}
+
+@export("fbh_set_difficulty")
+pub fn fbh_set_difficulty(handle: u64, difficulty: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        if s.phase != PHASE_TITLE || difficulty > 2u32 { return 0u32 }
+        s.difficulty = difficulty
+        1u32
+    })
+}
+
+@export("fbh_get_phase")
+pub fn fbh_get_phase(handle: u64) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 { s.phase })
+}
+
+@export("fbh_get_score")
+pub fn fbh_get_score(handle: u64, team: u32) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        if team == 0u32 { s.score[0] } else if team == 1u32 { s.score[1] } else { 0u32 }
+    })
+}
+
+@export("fbh_get_mode")
+pub fn fbh_get_mode(handle: u64) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 { s.mode })
+}
+
+@export("fbh_get_difficulty")
+pub fn fbh_get_difficulty(handle: u64) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 { s.difficulty })
+}
+
+@export("fbh_get_flags")
+pub fn fbh_get_flags(handle: u64) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        let f: u32 = 0u32
+        if s.muted == 1u32 { f |= 1u32 }
+        if s.rage[0] > 0u32 || s.rage[1] > 0u32 { f |= 2u32 }
+        if s.golden == 1u32 { f |= 4u32 }
+        if s.phase == PHASE_PAUSED { f |= 8u32 }
+        if in_match_phase(s.phase) { f |= 16u32 }
+        f
+    })
+}
+
+@export("fbh_get_clock")
+pub fn fbh_get_clock(handle: u64) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 { s.clock })
+}
+
+@export("fbh_get_team_blood")
+pub fn fbh_get_team_blood(handle: u64, team: u32) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        if team > 1u32 { return 0u32 }
+        if !in_match_phase(s.phase) { return 0u32 }
+        s.blood[team]
+    })
+}
+
+@export("fbh_get_frame_count")
+pub fn fbh_get_frame_count(handle: u64) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 { s.tick })
+}
+
+/// Keep-alive root for the cdylib export set.
+@export("fbh_root")
+pub fn fbh_root(x: u64) -> u64 { x }
