@@ -520,8 +520,6 @@ priv fn goal_tick(mut s: State) {
 /// Play and GoldenGoal. Sudden death has no clock limit, so only Play can run out of time.
 priv fn live_tick(mut s: State, held: u32, pressed: u32, released: u32) {
     rage_step(mut s, pressed)
-    // play_step counts shake down too, so it fades twice as fast in sudden death.
-    if s.phase is .GoldenGoal { tick_down(mut s.shake) }
     s.clock = s.clock.wrapping_add(1)
     play_step(mut s, held, pressed, released)
     if s.phase is .Play && s.clock >= HALF_TICKS { end_half(mut s) }
@@ -699,10 +697,10 @@ priv fn keeper_catch(mut s: State, idx: u32) {
     s.ball.vy = 0.0
     s.players[idx].hold = if speed > 2.4 { 18 } else { 22 }
     s.players[idx].charging = false
-    // Only real stops count as saves: a Blood Rocket, or a fast ball last played by the opponent.
+    // Only real stops of an opponent's ball count as saves: a fast one, or a Blood Rocket at any pace.
     // Routine slow pickups stay quiet.
     let is_opponent_ball = b.last_team != .Some(s.players[idx].team)
-    if b.rocket == 1 || (speed > 4.2 && is_opponent_ball) { credit_save(mut s, idx, b.x, b.y) }
+    if is_opponent_ball && (b.rocket > 0 || speed > 4.2) { credit_save(mut s, idx, b.x, b.y) }
 }
 
 /// Counts a save for keeper `idx` and plays its reward at (x, y).

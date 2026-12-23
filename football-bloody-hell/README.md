@@ -140,7 +140,7 @@ reproduce them; step timing is hardware-dependent and reported, not asserted.
 
 | measurement | result |
 |---|---|
-| wasm artifact | `web/football-bloody-hell.wasm` — **137,387 bytes raw**, **50,639 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 50,247 bytes) |
+| wasm artifact | `web/football-bloody-hell.wasm` — **137,345 bytes raw**, **50,622 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 50,230 bytes) |
 | imports / exports | **0 imports**, 24 wasm exports (19 `fbh_*` + `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`) |
 | Blood state size | 4,452-byte flat fixed-size `State` behind a checked `std.hot` handle |
 | `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.060–0.061 ms, **avg 0.074–0.076 ms** across runs, p50 0.069–0.071 ms, p95 0.105–0.108 ms, max 0.12–0.13 ms (≈13,100–13,500 fps equivalent; report-only) |
@@ -149,7 +149,7 @@ reproduce them; step timing is hardware-dependent and reported, not asserted.
 | audio cadence | 546 or 547 stereo frames every tick (32,768 Hz); 34/34 smoke checks including 541 consecutive 60-tick windows all summing to 32,768 frames within a reset epoch; muted ticks are all-zero with unchanged hashes and counts |
 | audio signal (smoke run) | nonzero on every scripted tick; peak ~18,400 of 32,767; 0 clipped samples in Blood tests; mute verified byte-zero |
 | `blood check` / `blood lint` | ok / **0 findings** |
-| `blood test` (dev and `--release`) | **46 passed, 0 failed, 0 skipped** |
+| `blood test` (dev and `--release`) | **49 passed, 0 failed, 0 skipped** |
 | `scripts/smoke.mjs` | **34 passed, 0 failed, 0 warnings, 0 skipped** (zero imports, 600 scripted ticks, 900-tick determinism, scripted Practice goal reached, mute/setter/pause/slice contracts, memory unchanged across 600 steps) |
 | `scripts/browser-test.mjs` | **42 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 10 total requests all same-origin (0 external) |
 | screenshots | full-page browser captures: `docs/screenshots/title.png`, `playing.png`, `paused.png`, `mobile.png`, `mobile-playing.png` from headless Chromium at 1360×900 and 390×844 touch contexts; direct 512×288 framebuffer captures: `frame-title.png`, `frame-play.png`, `frame-goal.png`, `frame-rage.png`, `frame-result.png`, `frame-halftime.png`, `frame-bloodmoon.png` from `node scripts/capture-frames.mjs` |
@@ -261,7 +261,7 @@ the existing `public/shared.js` / `public/app.js` conventions.
 
 ## Tests and verification coverage
 
-- **Blood unit/integration tests (`game/game_tests.blood`, 46 tests, dev + release):** ABI
+- **Blood unit/integration tests (`game/game_tests.blood`, 49 tests, dev + release):** ABI
   constants, enum numbers and state size; reset/start-match/rematch determinism and seed sensitivity; mute
   hash-invariance and zero audio; 60-tick audio cadence / no clipping; player and ball bounds
   under random play plus wall bounces; scoring only in live play, both teams scoring, no score
@@ -274,7 +274,7 @@ the existing `public/shared.js` / `public/app.js` conventions.
   slice/mute/difficulty/setter/latch contracts through handles; renderer opaque pixels in all
   phases; allocation-free hot step; hash coverage of particle/stain fields; wrap-safe near-max
   uptime counters; goal net-box clamp through hit-stop; backward passes not hijacked by the
-  own-goal guard; routine keeper pickups not counted as saves; monotonic difficulty scaling
+  own-goal guard; routine keeper pickups not counted as saves, Blood Rocket stops always counted; sudden-death shake timing; monotonic difficulty scaling
   parameters; switching works from either outfield player; keepers smother close dribblers but
   never their own team or a carrier outside the box; the ball outline stays visible against a
   Vampire shirt; the kickoff banner never covers the ball or a player, and the goal banner

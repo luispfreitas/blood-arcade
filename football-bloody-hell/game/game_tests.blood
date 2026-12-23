@@ -1659,6 +1659,49 @@ test "routine goalkeeper pickups are not counted as saves" {
     assert s.blood[1] == 0
 }
 
+// Rolls a Blood Rocket last played by `team` slowly into Plasma FC's keeper.
+priv fn check_slow_rocket(team: u32, rocket: u32) -> State {
+    let s = check_play_state(311, .OnePlayer, .Normal)
+    check_park_players(mut s, true)
+    s.blood = [0, 0]
+    s.players[3].x = PITCH_R - 12.0
+    s.players[3].y = MID_Y
+    s.ball = Ball { x: PITCH_R - 24.0, y: MID_Y, vx: 2.0, rocket, last_team: .Some(team) }
+    for _ in 0..4 { check_tick(mut s, 0) }
+    s
+}
+
+test "a keeper stopping an opponent's Blood Rocket is always a save" {
+    for rocket in [55u32, 20, 5] {
+        let s = check_slow_rocket(VAMPIRE, rocket)
+        assert s.ball.owner == .Some(3)
+        assert s.stat_saves[PLASMA] == 1
+        assert s.blood[PLASMA] == 25
+    }
+}
+
+test "a keeper collecting its own team's Blood Rocket is never a save" {
+    for rocket in 1u32..12 {
+        let s = check_slow_rocket(PLASMA, rocket)
+        assert s.ball.owner == .Some(3)
+        assert s.stat_saves[PLASMA] == 0
+        assert s.blood[PLASMA] == 0
+    }
+}
+
+test "screen shake fades at the same rate in sudden death" {
+    let phases: [Phase; 2] = [.Play, .GoldenGoal]
+    for phase in phases {
+        let s = check_play_state(312, .OnePlayer, .Normal)
+        check_park_players(mut s, true)
+        s.phase = phase
+        s.ball = Ball {}
+        s.shake = 20
+        for _ in 0..8 { check_tick(mut s, 0) }
+        assert s.shake == 12
+    }
+}
+
 test "difficulty parameters scale monotonically from Practice to Brutal" {
     let s = state_init(310)
     s.difficulty = .Practice
