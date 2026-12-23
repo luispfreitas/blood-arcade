@@ -58,6 +58,9 @@ meter is full; P/Esc pause; M mute. P2: arrows move + Numpad (0/NumpadEnter/5 sh
   commentary/pun ticker. Puns such as `A VENOMOUS STRIKE!`, `HE'S GOT NO BLOOD LEFT!`,
   `THAT'S A CLOT!`, `PLASMA'S PULSING!`, `BLOODY HELL!`, `BLOOD MOON RISING!`,
   `WHAT A SAVE!`, `ARTERIAL PARK ERUPTS!`, `FANG-TASTIC FINISH!`, `BLOOD BAG!`.
+- Players face the way they aim in eight directions, and nearer players overlap farther ones. The
+  Heart, player markers and charge bars always stay on top.
+- Bites and saves land with a short hit stop, screen shake and a white flash on the struck player.
 - Goal celebration: screen shake, splatter burst, crowd bats, big caption (`GOAL!`), hit-stop,
   crowd swell. Ball trail, pulsing heart ball, particles, stains, rage aura.
 - Pause overlay with controls and mute indicator. Half-time overlay. Full-time/result screen with

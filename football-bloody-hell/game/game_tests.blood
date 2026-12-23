@@ -812,14 +812,15 @@ test "rage speeds up movement, rockets shots, and lasts 360 play ticks" {
     assert f.rage[0] == RAGE_TICKS && f.blood[0] == 0
     let play_ticks: u32 = 0
     while play_ticks < RAGE_TICKS - 1 {
-        let before_phase = f.phase
+        // Rage stands still while a hit stop freezes the match.
+        let is_running = f.phase.is_live() && f.hitstop == 0
         check_tick(mut f, 0)
-        if before_phase.is_live() {
+        if is_running {
             play_ticks += 1
         }
     }
     assert f.rage[0] == 1
-    while !f.phase.is_live() {
+    while !f.phase.is_live() || f.hitstop > 0 {
         check_tick(mut f, 0)
     }
     check_tick(mut f, 0)
@@ -1921,4 +1922,247 @@ test "the goal banner leaves the goal mouth and the celebration visible" {
     let open = check_still_state(.Play, false, VAMPIRE)
     assert check_pitch_diff(banner, open, 112, 176) == 0
     assert check_pitch_diff(banner, open, 40, 112) > 1000
+}
+
+// ---------------------------------------------------------------------------
+// Hit stop, queued presses and directional sprites
+// ---------------------------------------------------------------------------
+
+// Live play with everyone parked out of the way except P1's outfielder 1, at (200, 152) facing right.
+priv fn check_solo_state(mode: Mode) -> State {
+    let s = check_play_state(500, mode, .Normal)
+    check_park_players(mut s, true)
+    s.phase = .Play
+    s.clock = 50
+    s.blood = [0, 0]
+    s.players[1].x = 200.0
+    s.players[1].y = 152.0
+    s.players[1].face_x = 1.0
+    s.players[1].face_y = 0.0
+    s.players[2].x = 260.0
+    s.players[2].y = 100.0
+    s.ball = Ball { x: 400.0, y: 70.0 }
+    s
+}
+
+// P1's outfielder 1 has just bitten the Heart off Plasma FC's outfielder 4.
+priv fn check_bitten_state() -> State {
+    let s = check_solo_state(.TwoPlayer)
+    s.players[4].x = 214.0
+    s.players[4].y = 152.0
+    s.ball = Ball { x: 212.0, y: 152.0, owner: .Some(4) }
+    check_tick(mut s, BTN_TACKLE)
+    s
+}
+
+test "a bite freezes the match for a moment and flashes the victim" {
+    let s = check_bitten_state()
+    assert s.ball.owner == .Some(1) && s.players[4].stun > 0
+    assert s.hitstop == HITSTOP_BITE && s.players[4].flash == HIT_FLASH_TICKS && s.players[1].flash == 0
+    s.rage[0] = 100
+    let hit = s
+    for left in 0..HITSTOP_BITE {
+        check_tick(mut s, BTN_RIGHT)
+        assert s.hitstop == HITSTOP_BITE - 1 - left
+        assert s.clock == hit.clock && s.rage[0] == 100
+        assert s.players[1].x == hit.players[1].x && s.players[4].x == hit.players[4].x
+        assert s.ball.x == hit.ball.x && s.players[4].stun == hit.players[4].stun
+        assert s.players[4].flash == HIT_FLASH_TICKS
+    }
+    // The screen kept shaking through the freeze.
+    assert s.shake == hit.shake - HITSTOP_BITE
+    check_tick(mut s, BTN_RIGHT)
+    assert s.clock == hit.clock + 1 && s.rage[0] == 99
+    assert s.players[1].x != hit.players[1].x
+    for _ in 0..HIT_FLASH_TICKS { check_tick(mut s, 0) }
+    assert s.players[4].flash == 0
+}
+
+test "stopping a Blood Rocket hits harder than an ordinary save" {
+    for rocket in [0u32, 40] {
+        let s = check_solo_state(.TwoPlayer)
+        s.players[3].x = PITCH_R - 12.0
+        s.players[3].y = MID_Y
+        s.ball = Ball { x: PITCH_R - 24.0, y: MID_Y, vx: 9.0, rocket, last_team: .Some(VAMPIRE) }
+        while s.stat_saves[PLASMA] == 0 && s.ball.x < PITCH_R { check_tick(mut s, 0) }
+        assert s.stat_saves[PLASMA] == 1
+        assert s.hitstop == (if rocket > 0 { HITSTOP_ROCKET_SAVE } else { HITSTOP_SAVE })
+        assert s.players[3].flash == HIT_FLASH_TICKS
+    }
+}
+
+test "a struck player is drawn white" {
+    let s = check_solo_state(.TwoPlayer)
+    let frame = check_frame()
+    let spot = 152 * FRAME_W + 200
+    render_frame(s, mut frame.view_of_mut())
+    assert frame.view_of()[spot] == COL_CRIMSON
+    s.players[1].flash = 1
+    render_frame(s, mut frame.view_of_mut())
+    assert frame.view_of()[spot] == COL_WHITE
+}
+
+// Taps SHOOT with the Heart `ticks` ticks from outfielder 1, then waits for it.
+priv fn check_early_shot(ticks: u32) -> State {
+    let s = check_solo_state(.TwoPlayer)
+    s.ball = Ball { x: 200.0 + 10.0 + 4.0 * ticks.to_f32(), y: 152.0, vx: -4.0 }
+    check_tick(mut s, BTN_SHOOT)
+    for _ in 0..16 { check_tick(mut s, 0) }
+    s
+}
+
+test "a shot released just before the Heart arrives is taken first time" {
+    for ticks in 1u32..7 {
+        let s = check_early_shot(ticks)
+        assert s.stat_shots[VAMPIRE] == 1
+        assert s.ball.vx > 0.0
+    }
+    // Much too early is not buffered forever.
+    let s = check_early_shot(12)
+    assert s.stat_shots[VAMPIRE] == 0
+    assert s.ball.owner == .Some(1)
+}
+
+test "a charge held for a pass goes with the Heart to the receiver" {
+    let s = check_solo_state(.TwoPlayer)
+    s.ball = Ball { x: 208.0, y: 152.0, owner: .Some(1) }
+    check_tap(mut s, BTN_PASS)
+    assert s.ball.owner == .None && s.active[VAMPIRE] == 1
+    let t: u32 = 0
+    while s.active[VAMPIRE] == 1 && t < 60 {
+        check_tick(mut s, BTN_SHOOT)
+        t += 1
+    }
+    assert s.active[VAMPIRE] == 2 && s.ball.owner == .Some(2)
+    assert s.players[2].charging && s.players[2].charge > 0.05
+    assert !s.players[1].charging
+    check_tick(mut s, 0)
+    assert s.stat_shots[VAMPIRE] == 1 && s.ball.owner == .None
+}
+
+test "an early PASS plays a one-touch pass, and still switches if the Heart never comes" {
+    let s = check_solo_state(.TwoPlayer)
+    s.ball = Ball { x: 226.0, y: 152.0, vx: -4.0 }
+    check_tick(mut s, BTN_PASS)
+    assert s.active[VAMPIRE] == 1 && s.ball.owner == .None
+    for _ in 0..8 { check_tick(mut s, 0) }
+    assert s.active[VAMPIRE] == 1
+    assert s.players[1].kick_anim > 0 && s.ball.owner == .None && s.ball.last_team == .Some(VAMPIRE)
+    // The Heart is snatched away on its way in.
+    let q = check_solo_state(.TwoPlayer)
+    q.ball = Ball { x: 226.0, y: 152.0, vx: -4.0 }
+    check_tick(mut q, BTN_PASS)
+    assert q.active[VAMPIRE] == 1
+    q.ball = Ball { x: 400.0, y: 70.0 }
+    check_tick(mut q, 0)
+    assert q.active[VAMPIRE] == 2
+}
+
+test "a tackle pressed late in the cooldown slides as soon as it ends" {
+    for cooldown in [1u32, 4, 7] {
+        let s = check_solo_state(.TwoPlayer)
+        s.players[1].tackle_cd = cooldown + 1
+        check_tick(mut s, BTN_TACKLE)
+        assert s.players[1].tackle_ticks == 0
+        for _ in 1..cooldown { check_tick(mut s, 0) }
+        assert s.players[1].tackle_ticks == 0
+        check_tick(mut s, 0)
+        assert s.players[1].tackle_ticks > 0
+    }
+    // Too early is forgotten.
+    let early = check_solo_state(.TwoPlayer)
+    early.players[1].tackle_cd = 20
+    check_tick(mut early, BTN_TACKLE)
+    for _ in 0..30 {
+        check_tick(mut early, 0)
+        assert early.players[1].tackle_ticks == 0
+    }
+    // So is one made before winning the Heart.
+    let winner = check_solo_state(.TwoPlayer)
+    winner.players[1].tackle_cd = 6
+    check_tick(mut winner, BTN_TACKLE)
+    winner.ball = Ball { x: 208.0, y: 152.0, owner: .Some(1) }
+    for _ in 0..10 {
+        check_tick(mut winner, 0)
+        assert winner.players[1].tackle_ticks == 0
+    }
+}
+
+test "presses made during a hit stop act when it ends" {
+    let s = check_bitten_state()
+    check_tick(mut s, BTN_SHOOT)
+    assert s.hitstop > 0 && !s.players[1].charging
+    while s.hitstop > 0 || s.players[1].tackle_ticks > 0 { check_tick(mut s, BTN_SHOOT) }
+    check_tick(mut s, BTN_SHOOT)
+    assert s.players[1].charging
+    check_tick(mut s, 0)
+    assert s.stat_shots[VAMPIRE] == 1
+    // A full meter can be spent mid-freeze.
+    let r = check_bitten_state()
+    r.blood[VAMPIRE] = BLOOD_MAX
+    check_tick(mut r, BTN_RAGE)
+    assert r.hitstop > 0 && r.rage[VAMPIRE] == RAGE_TICKS
+}
+
+test "pausing drops queued presses and the hash covers them" {
+    let s = check_bitten_state()
+    let base = state_hash(s)
+    let queued = s
+    queued.queued[VAMPIRE].shot = 3
+    assert state_hash(queued) != base
+    let charged = s
+    charged.queued[PLASMA].shot_charge = 0.5
+    assert state_hash(charged) != base
+    check_tick(mut s, BTN_PASS)
+    assert s.queued[VAMPIRE].pass == INPUT_QUEUE_TICKS
+    check_tap(mut s, BTN_PAUSE)
+    assert s.phase == .Paused && s.queued[VAMPIRE].pass == 0
+}
+
+test "every facing has its own sprite" {
+    for team in 0u32..2 {
+        let views: [u64; 8] = [0; 8]
+        for turn in 0u32..8 {
+            let angle = turn.to_f32() * 0.78539816
+            let frame = check_frame()
+            let s = check_solo_state(.TwoPlayer)
+            s.players[1] = Player { x: 200.0, y: 152.0, team, slot: 1, face_x: angle.cos(), face_y: angle.sin() }
+            s.active = [2, 2]
+            render_frame(s, mut frame.view_of_mut())
+            views[turn] = fnv_words(0, frame.view_of())
+            for other in 0..turn { assert views[other] != views[turn] }
+        }
+    }
+}
+
+test "the nearer player overlaps the farther one whatever their numbers" {
+    for near in [1u32, 4] {
+        let far: u32 = 5 - near
+        let s = check_solo_state(.TwoPlayer)
+        s.active = [2, 2]
+        s.players[far].x = 200.0
+        s.players[far].y = 146.0
+        s.players[near].x = 200.0
+        s.players[near].y = 154.0
+        let order = depth_order(s)
+        let far_at: u32 = 0
+        let near_at: u32 = 0
+        for k in 0..PLAYER_COUNT {
+            if order[k] == far { far_at = k }
+            if order[k] == near { near_at = k }
+            if k > 0 { assert s.players[order[k - 1]].y <= s.players[order[k]].y }
+        }
+        assert far_at < near_at
+        // The nearer player's sprite is whole: the same pixels as with nobody behind.
+        let both = check_frame()
+        let alone = check_frame()
+        render_frame(s, mut both.view_of_mut())
+        s.players[far].x = 100.0
+        render_frame(s, mut alone.view_of_mut())
+        for y in 146u32..158 {
+            for x in 197u32..204 {
+                assert both.view_of()[y * FRAME_W + x] == alone.view_of()[y * FRAME_W + x]
+            }
+        }
+    }
 }

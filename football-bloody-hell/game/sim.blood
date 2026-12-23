@@ -155,6 +155,13 @@ priv fn trail_push(mut s: State) {
     s.trail_count = std.num.min(s.trail_count + 1, TRAIL_COUNT)
 }
 
+/// Sells a hit on player `idx`: the match freezes, the screen shakes and the player flashes white.
+priv fn impact(mut s: State, idx: u32, freeze: u32, shake: u32) {
+    s.hitstop = std.num.max(s.hitstop, freeze)
+    s.shake = std.num.max(s.shake, shake)
+    s.players[idx].flash = HIT_FLASH_TICKS
+}
+
 priv fn update_effects(mut s: State) {
     for p in mut s.particles {
         if p.life == 0 { continue }
@@ -197,14 +204,18 @@ priv fn try_trigger_rage(mut s: State, team: u32) -> bool {
     true
 }
 
-/// Runs both rage clocks, then starts rage for a player who pressed it or a CPU whose meter is full.
-priv fn rage_step(mut s: State, pressed: u32) {
+/// Starts rage for a human who pressed it with a full meter.
+priv fn human_rage(mut s: State, pressed: u32) {
+    if pressed & (BTN_RAGE | BTN_START) != 0 { let _ = try_trigger_rage(mut s, VAMPIRE) }
+    if s.mode is .TwoPlayer && pressed & BTN2_RAGE != 0 { let _ = try_trigger_rage(mut s, PLASMA) }
+}
+
+/// Runs both rage clocks, then starts rage for a CPU whose meter has been full for a moment.
+priv fn rage_step(mut s: State) {
     tick_down(mut s.rage[VAMPIRE])
     tick_down(mut s.rage[PLASMA])
-    if pressed & (BTN_RAGE | BTN_START) != 0 { let _ = try_trigger_rage(mut s, VAMPIRE) }
-    if s.mode is .TwoPlayer {
-        if pressed & BTN2_RAGE != 0 { let _ = try_trigger_rage(mut s, PLASMA) }
-    } else if s.blood[PLASMA] >= BLOOD_MAX && s.rage[PLASMA] == 0 {
+    if s.mode is .TwoPlayer { return }
+    if s.blood[PLASMA] >= BLOOD_MAX && s.rage[PLASMA] == 0 {
         s.ai_rage_wait += 1
         if s.ai_rage_wait >= 24 { trigger_rage(mut s, PLASMA) }
     } else {
@@ -219,6 +230,7 @@ priv fn rage_step(mut s: State, pressed: u32) {
 priv fn enter_phase(mut s: State, phase: Phase) {
     s.phase = phase
     s.step_in_phase = 0
+    s.queued = [InputQueue {}, InputQueue {}]
 }
 
 priv fn setup_kickoff(mut s: State, kicking: u32) {
@@ -457,10 +469,11 @@ priv fn menu_axis(buttons: u32, back: u32, forward: u32) -> i32 {
     if is_back == is_forward { 0 } else if is_back { -1 } else { 1 }
 }
 
-/// Freezes the match and drops any shot being charged.
+/// Freezes the match and drops any shot being charged or press still waiting.
 priv fn pause(mut s: State) {
     s.paused_from = s.phase
     s.phase = .Paused
+    s.queued = [InputQueue {}, InputQueue {}]
     for p in mut s.players { p.clear_charge() }
     audio_ui(mut s, .Back)
 }
@@ -518,8 +531,18 @@ priv fn goal_tick(mut s: State) {
 }
 
 /// Play and GoldenGoal. Sudden death has no clock limit, so only Play can run out of time.
+/// During a hit stop only the screen shake and the commentary move on; presses are kept for after it.
 priv fn live_tick(mut s: State, held: u32, pressed: u32, released: u32) {
-    rage_step(mut s, pressed)
+    tick_down(mut s.shake)
+    tick_down(mut s.commentary_timer)
+    if s.hitstop > 0 {
+        s.hitstop -= 1
+        human_rage(mut s, pressed)
+        queue_presses(mut s, pressed, released)
+        return
+    }
+    rage_step(mut s)
+    human_rage(mut s, pressed)
     s.clock = s.clock.wrapping_add(1)
     play_step(mut s, held, pressed, released)
     if s.phase is .Play && s.clock >= HALF_TICKS { end_half(mut s) }
@@ -554,7 +577,7 @@ priv fn score_goal(mut s: State, scorer: u32) {
     s.goal_team = .Some(scorer)
     if s.phase is .GoldenGoal || s.score[scorer] >= FIRST_TO { s.match_over = true }
     enter_phase(mut s, .Goal)
-    s.hitstop = 9
+    s.hitstop = HITSTOP_GOAL
     s.shake = 34
     s.poss_team = .None
     s.poss_ticks = 0
@@ -679,7 +702,7 @@ priv fn claim_loose_ball(mut s: State) {
         let p = s.players[i]
         if p.stun > 0 || b.is_locked_for(i) { continue }
         let d = dist_xy(p.x, p.y, b.x, b.y)
-        let reach = if p.is_keeper() { KEEPER_REACH } else { 10.5 }
+        let reach = if p.is_keeper() { KEEPER_REACH } else { CONTROL_REACH }
         if d < reach && d < best_d {
             best_d = d
             best = .Some(i)
@@ -713,7 +736,11 @@ priv fn credit_save(mut s: State, idx: u32, x: f32, y: f32) {
     audio_save(mut s, keeper_x)
     audio_crowd_swell(mut s, 900)
     spawn_burst(mut s, x, y, 6, 2.2, 18, COL_BONE, COL_PLASMA_A, 0.0)
-    s.shake = std.num.max(s.shake, 4)
+    if s.ball.rocket > 0 {
+        impact(mut s, idx, HITSTOP_ROCKET_SAVE, 10)
+    } else {
+        impact(mut s, idx, HITSTOP_SAVE, 4)
+    }
 }
 
 priv fn roll_ball(mut s: State) {
@@ -890,9 +917,11 @@ priv fn steer(mut s: State, idx: u32, tx: f32, ty: f32, speed_mult: f32, face_di
     }
 }
 
+priv fn can_tackle(p: Player) -> bool { p.stun == 0 && p.tackle_ticks == 0 && p.tackle_cd == 0 }
+
 priv fn start_tackle(mut s: State, idx: u32) {
     let p = s.players[idx]
-    if p.stun > 0 || p.tackle_ticks > 0 || p.tackle_cd > 0 { return }
+    if !can_tackle(p) { return }
     let boost = if s.rage[p.team] > 0 { 4.4 } else { 3.5 }
     s.players[idx].tackle_ticks = 15
     s.players[idx].tackle_cd = 46
@@ -995,10 +1024,9 @@ priv fn bite(mut s: State, idx: u32, victim: u32) {
     let team = s.players[idx].team
     let v = s.players[victim]
     s.players[victim].stun = 26
-    s.players[victim].flash = 14
     s.players[victim].clear_charge()
     win_ball(mut s, idx, 3.0)
-    s.shake = std.num.max(s.shake, 7)
+    impact(mut s, victim, HITSTOP_BITE, 7)
     add_blood(mut s, team, 35)
     s.stat_tackles[team] += 1
     spawn_burst(mut s, v.x, v.y, 12, 3.0, 24, COL_BLOOD_A, COL_BLOOD_B, 0.6)
@@ -1307,28 +1335,122 @@ priv fn ai_marking_target(s: State, idx: u32) -> Option<u32> {
 // Human control
 // ---------------------------------------------------------------------------
 
-priv fn human_control(mut s: State, idx: u32, held: u32, pressed: u32, released: u32) {
-    if s.players[idx].tackle_ticks > 0 { return }
+/// How far player 2's buttons sit above player 1's.
+priv fn button_shift(team: u32) -> u32 { if team == VAMPIRE { 0 } else { P2_SHIFT } }
+
+/// Puts the human in charge of ball carrier `idx`. A shot being charged for a teammate's pass goes
+/// with the control; a waiting PASS or TACKLE was meant for the player left behind.
+priv fn give_control(mut s: State, idx: u32) {
     let team = s.players[idx].team
-    let shift = if team == VAMPIRE { 0 } else { P2_SHIFT }
-    if (pressed >> shift) & BTN_TACKLE != 0 { start_tackle(mut s, idx) }
-    if (pressed >> shift) & BTN_PASS != 0 {
-        if s.ball.owner == .Some(idx) { do_pass(mut s, idx) } else { switch_active(mut s, team) }
+    let from = player_index(team, s.active[team])
+    if from == idx { return }
+    s.active[team] = s.players[idx].slot
+    s.queued[team].tackle = 0
+    s.queued[team].pass = 0
+    let p = s.players[from]
+    if p.charging {
+        s.players[idx].charging = true
+        s.players[idx].charge = p.charge
+        s.players[idx].charge_ticks = p.charge_ticks
+        s.players[from].clear_charge()
     }
-    human_shot(mut s, idx, held >> shift, pressed >> shift, released >> shift)
+}
+
+/// Notes every human press, even while the player who should act on it cannot.
+priv fn queue_presses(mut s: State, pressed: u32, released: u32) {
+    for team in 0u32..2 {
+        if !is_human_team(s, team) { continue }
+        let down = pressed >> button_shift(team)
+        let up = released >> button_shift(team)
+        let idx = player_index(team, s.active[team])
+        let p = s.players[idx]
+        let q = s.queued[team]
+        if down & BTN_TACKLE != 0 { q.tackle = INPUT_QUEUE_TICKS }
+        if down & BTN_PASS != 0 { q.pass = INPUT_QUEUE_TICKS }
+        if down & BTN_SHOOT != 0 {
+            q.charge = INPUT_QUEUE_TICKS
+            q.shot = 0
+        }
+        if up & BTN_SHOOT != 0 && (p.charging || q.charge > 0) {
+            q.charge = 0
+            q.shot = INPUT_QUEUE_TICKS
+            q.shot_charge = p.charge
+            s.players[idx].clear_charge()
+        }
+        s.queued[team] = q
+    }
+}
+
+priv fn human_control(mut s: State, idx: u32, held: u32, pressed: u32) {
+    if s.players[idx].tackle_ticks > 0 { return }
+    let shift = button_shift(s.players[idx].team)
+    human_tackle(mut s, idx, pressed >> shift)
+    human_pass(mut s, idx)
+    human_shot(mut s, idx, held >> shift)
     let (dx, dy) = stick_direction(held >> shift)
     move_player(mut s, idx, dx, dy, 1.0, true)
 }
 
-/// Charges while SHOOT is held and shoots on release; without the Heart, the release only drops the charge.
-priv fn human_shot(mut s: State, idx: u32, held: u32, pressed: u32, released: u32) {
-    if pressed & BTN_SHOOT != 0 && !s.players[idx].charging { s.players[idx].start_charge() }
-    if !s.players[idx].charging { return }
-    if released & BTN_SHOOT != 0 {
-        do_shoot(mut s, idx, s.players[idx].charge)
-    } else if held & BTN_SHOOT != 0 {
-        s.players[idx].grow_charge()
+/// Slides on a fresh press, or on an early one once the cooldown is over. An early press is dropped
+/// if the player has won the Heart by then.
+priv fn human_tackle(mut s: State, idx: u32, pressed: u32) {
+    let team = s.players[idx].team
+    if s.queued[team].tackle == 0 { return }
+    if s.ball.owner == .Some(idx) && pressed & BTN_TACKLE == 0 {
+        s.queued[team].tackle = 0
+    } else if can_tackle(s.players[idx]) {
+        s.queued[team].tackle = 0
+        start_tackle(mut s, idx)
     }
+}
+
+/// Passes with the Heart and switches player without it. While the Heart is about to arrive the
+/// press waits, so an early PASS becomes a one-touch pass instead of a switch.
+priv fn human_pass(mut s: State, idx: u32) {
+    let team = s.players[idx].team
+    let wait = s.queued[team].pass
+    if wait == 0 { return }
+    if s.ball.owner == .Some(idx) {
+        do_pass(mut s, idx)
+    } else if wait > 1 && heart_is_arriving(s, idx) {
+        return
+    } else {
+        switch_active(mut s, team)
+    }
+    s.queued[team].pass = 0
+}
+
+/// Whether the loose Heart will come within reach of player `idx` before a press is forgotten.
+priv fn heart_is_arriving(s: State, idx: u32) -> bool {
+    let b = s.ball
+    if b.owner is .Some(_) || b.is_locked_for(idx) { return false }
+    let p = s.players[idx]
+    for t in 1..INPUT_QUEUE_TICKS {
+        let ahead = t.to_f32()
+        let dx = b.x - p.x + (b.vx - p.vx) * ahead
+        let dy = b.y - p.y + (b.vy - p.vy) * ahead
+        if len_xy(dx, dy) < CONTROL_REACH { return true }
+    }
+    false
+}
+
+/// Charges while SHOOT is held and shoots on release. A release just before the Heart arrives
+/// shoots first time; without the Heart it is forgotten.
+priv fn human_shot(mut s: State, idx: u32, held: u32) {
+    let team = s.players[idx].team
+    let q = s.queued[team]
+    if q.shot > 0 {
+        if s.ball.owner == .Some(idx) {
+            s.queued[team].shot = 0
+            do_shoot(mut s, idx, q.shot_charge)
+        }
+        return
+    }
+    if q.charge > 0 && held & BTN_SHOOT != 0 {
+        s.queued[team].charge = 0
+        if !s.players[idx].charging { s.players[idx].start_charge() }
+    }
+    if s.players[idx].charging && held & BTN_SHOOT != 0 { s.players[idx].grow_charge() }
 }
 
 /// The held direction, scaled to length 1 on diagonals.
@@ -1402,8 +1524,9 @@ priv fn play_step(mut s: State, held: u32, pressed: u32, released: u32) {
     tick_play_timers(mut s)
     validate_owner(mut s)
     if s.ball.owner is .Some(o) && !s.players[o].is_keeper() && is_human_team(s, s.players[o].team) {
-        s.active[s.players[o].team] = s.players[o].slot
+        give_control(mut s, o)
     }
+    queue_presses(mut s, pressed, released)
     // Read who is controlled once: a switch mid-loop must not hand the same press to both players.
     let controlled = s.active
     for i in 0..PLAYER_COUNT {
@@ -1413,7 +1536,7 @@ priv fn play_step(mut s: State, held: u32, pressed: u32, released: u32) {
         } else if p.is_keeper() {
             keeper_ai(mut s, i)
         } else if is_human_team(s, p.team) && controlled[p.team] == p.slot {
-            human_control(mut s, i, held, pressed, released)
+            human_control(mut s, i, held, pressed)
         } else {
             outfield_ai(mut s, i)
         }
@@ -1441,8 +1564,12 @@ priv fn tick_play_timers(mut s: State) {
         if s.ball.lock_ticks == 0 { s.ball.lock_player = .None }
     }
     tick_down(mut s.ball.rocket)
-    tick_down(mut s.shake)
-    tick_down(mut s.commentary_timer)
+    for q in mut s.queued {
+        tick_down(mut q.tackle)
+        tick_down(mut q.pass)
+        tick_down(mut q.charge)
+        tick_down(mut q.shot)
+    }
 }
 
 /// Grows a held charge by one tick, up to full.
@@ -1549,6 +1676,16 @@ priv fn hash_match(seed: u64, s: State) -> u64 {
     fnv_words(h, [
         s.active[0],
         s.active[1],
+        s.queued[0].tackle,
+        s.queued[0].pass,
+        s.queued[0].charge,
+        s.queued[0].shot,
+        s.queued[0].shot_charge.to_bits(),
+        s.queued[1].tackle,
+        s.queued[1].pass,
+        s.queued[1].charge,
+        s.queued[1].shot,
+        s.queued[1].shot_charge.to_bits(),
         s.blood[0],
         s.blood[1],
         s.rage[0],

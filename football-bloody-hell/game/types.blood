@@ -21,6 +21,17 @@ priv const BLOOD_MAX: u32 = 1000
 priv const FIRST_TO: u32 = 5
 priv const BLOOD_BAG_RESPAWN_TICKS: u32 = 720
 
+// Impact timing (ticks). The match freezes for a hit stop; a struck player stays white through it
+// and for HIT_FLASH_TICKS more.
+priv const HITSTOP_BITE: u32 = 5
+priv const HITSTOP_SAVE: u32 = 4
+priv const HITSTOP_ROCKET_SAVE: u32 = 8
+priv const HITSTOP_GOAL: u32 = 9
+priv const HIT_FLASH_TICKS: u32 = 4
+
+/// How long a press waits for the moment it can act (133 ms).
+priv const INPUT_QUEUE_TICKS: u32 = 8
+
 // Teams index every `[_; 2]` in State. Player `team * TEAM_SIZE + slot` is that team's `slot`:
 // the keeper, then outfielders 1 and 2.
 priv const VAMPIRE: u32 = 0
@@ -65,6 +76,8 @@ priv const BALL_R: f32 = 4.2
 priv const PLAYER_R: f32 = 6.0
 // How close the Heart must be for a keeper to catch it or smother a dribbler.
 priv const KEEPER_REACH: f32 = 9.5
+// How close a loose Heart must be for an outfielder to take it.
+priv const CONTROL_REACH: f32 = 10.5
 
 // Palette (RGBA little-endian u32: R | G<<8 | B<<16 | 0xFF<<24).
 priv const COL_BG: u32 = 0xff09050a
@@ -297,6 +310,18 @@ pub fn Player.halt(mut p: Player) {
     p.clear_charge()
 }
 
+/// Presses a human made slightly too early. Each count is the ticks left before it is forgotten.
+@derive(Copy)
+pub struct InputQueue {
+    tackle: u32 = 0
+    pass: u32 = 0
+    /// SHOOT went down while the player could not start charging.
+    charge: u32 = 0
+    /// SHOOT came up before the Heart arrived; `shot_charge` is how far it was charged.
+    shot: u32 = 0
+    shot_charge: f32 = 0.0
+}
+
 @derive(Copy)
 pub struct Ball {
     x: f32 = MID_X
@@ -413,6 +438,7 @@ pub struct State {
     dir: [f32; 2] = [1.0, -1.0]
     /// Slot of the outfielder each human controls.
     active: [u32; 2] = [1, 1]
+    queued: [InputQueue; 2] = [InputQueue {}, InputQueue {}]
     blood: [u32; 2] = [0, 0]
     rage: [u32; 2] = [0, 0]
     ai_rage_wait: u32 = 0

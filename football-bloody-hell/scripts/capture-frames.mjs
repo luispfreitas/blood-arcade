@@ -104,13 +104,14 @@ function attackMask(t, dir, period = 140, hold = 30) {
 }
 
 // ---- Run 1: 1P Practice — play, goal, BLOODY HELL!, full time/result -------------------------
-ex.fbh_reset(handle, 12345);
+ex.fbh_reset(handle, 2222);
 step(0); step(0);
 savePng('frame-title.png');
 
 // 1P Practice match from the title state. The core is deterministic, so this seed and attack
 // timing always give Vampire FC goals, BLOODY HELL! mode, a win and a result screen. A core
-// balance change can break that: retune the period below if a warning is printed.
+// balance change can break that: retune the seed above and the period below if a
+// warning is printed or the result is a loss.
 ex.fbh_set_difficulty(handle, 0);
 ex.fbh_start_match(handle, 0, 0);
 
@@ -121,7 +122,7 @@ for (let t = 0; t < 12000 && !gotResult; t++) {
   let mask = 0;
   if (ph === PHASE.HALF_TIME) { secondHalf = true; if (t % 10 < 3) mask = BTN.SHOOT; }
   else if (ph === PHASE.PLAY || ph === PHASE.GOLDEN_GOAL) {
-    mask = attackMask(t, secondHalf ? BTN.LEFT : BTN.RIGHT, 120);
+    mask = attackMask(t, secondHalf ? BTN.LEFT : BTN.RIGHT, 135);
     if (blood(0) >= 1000 && (flags() & 2) === 0) mask |= BTN.RAGE;
   }
   step(mask);

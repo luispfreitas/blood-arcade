@@ -59,7 +59,7 @@ invalid, stale or double-destroyed handle traps (`unreachable`); callers must no
 | `fbh_get_mode` | `(handle: u64) -> u32` | 0 = 1P, 1 = 2P |
 | `fbh_get_difficulty` | `(handle: u64) -> u32` | 0 Practice, 1 Normal, 2 Brutal |
 | `fbh_get_flags` | `(handle: u64) -> u32` | bit 0 muted, bit 1 rage active (either team), bit 2 golden goal / Blood Moon, bit 3 paused, bit 4 in a match (phases KICKOFF, PLAY, GOAL, HALF_TIME, PAUSED, GOLDEN_GOAL) |
-| `fbh_get_clock` | `(handle: u64) -> u32` | current-half elapsed ticks (0..2700), frozen in KICKOFF/GOAL/PAUSED/HALF_TIME; golden-goal elapsed ticks during golden play (no cap) |
+| `fbh_get_clock` | `(handle: u64) -> u32` | current-half elapsed ticks (0..2700), frozen in KICKOFF/GOAL/PAUSED/HALF_TIME and during a hit stop; golden-goal elapsed ticks during golden play (no cap) |
 | `fbh_get_team_blood` | `(handle: u64, team: u32) -> u32` | team blood meter 0..1000 (0 outside a match / invalid team) |
 | `fbh_get_frame_count` | `(handle: u64) -> u32` | total ticks stepped since `fbh_reset` (not reset by `fbh_start_match`; wraps only after 2^32 ticks) |
 
@@ -101,7 +101,11 @@ otherwise without changing state. The shell reads `fbh_get_difficulty` after cal
   trails, commentary, half = first, and start at KICKOFF with fresh formations. `fbh_start_match`
   leaves `frame_count` as-is and latches `prev_mask = next_mask` at the first step so a held
   confirm button cannot immediately trigger rage.
-- Clock advances only in `PLAY` and `GOLDEN_GOAL`. Physics + goal check happen on the tick the
+- **Hit stop:** a bite (5 ticks), a save (4) or a Blood Rocket save (8) freezes `PLAY`/`GOLDEN_GOAL`
+  for a moment: clock, physics, rage and every gameplay timer stand still while the phase stays the
+  same, the screen shake and commentary run on, and audio keeps its cadence. RAGE and PAUSE act at
+  once; other presses are queued (below).
+- Clock advances only in `PLAY` and `GOLDEN_GOAL`, outside a hit stop. Physics + goal check happen on the tick the
   clock reaches `HALF_TICKS`; a goal scored on that tick counts, then the half ends. First half end
   → `HALF_TIME` (auto after 180 ticks; confirm edge after 30 ticks skips) → `KICKOFF` second half
   with sides swapped. Second half end: if tied → golden flag + bit2 on, clock = 0, phase `KICKOFF`
@@ -111,7 +115,7 @@ otherwise without changing state. The shell reads `fbh_get_difficulty` after cal
 - First team to 5 goals: the goal enters `GOAL`; when its timer ends, go straight to `RESULT` (no
   kickoff), even if it happened in the first half.
 - `PAUSED`: PAUSE edge during KICKOFF/PLAY/GOLDEN_GOAL enters PAUSED (stored resume phase) and
-  clears any shot charge; PAUSE or P1 confirm edge while PAUSED resumes. PAUSE in RESULT = back to
+  clears any shot charge and queued presses; PAUSE or P1 confirm edge while PAUSED resumes. PAUSE in RESULT = back to
   TITLE. In TITLE/GOAL/HALF_TIME pause is ignored.
 - `HALF_TIME`: auto-resume to KICKOFF after 180 ticks; confirm edge (P1 START or P1 SHOOT; P2
   START also accepted) after tick 30 skips to KICKOFF. `RESULT`: P1 START, P1 SHOOT or P2 START =
@@ -144,6 +148,14 @@ masks reserved bits and detects press/release edges itself.
 | 19 | P2 START / CONFIRM (Numpad 7; accepted outside active play, ignored in PLAY/GOLDEN_GOAL) |
 | 20..31 | reserved, must be 0 (masked off) |
 
+Queued presses: in play, a SHOOT, PASS or TACKLE edge that cannot act yet waits up to 8 ticks
+(133 ms), not counting a hit stop.
+- SHOOT released before the Heart arrives is shot first time by whichever of that human's outfielders
+  receives it. A charge still held goes with control to the receiver.
+- PASS without the Heart switches player at once, unless the loose Heart is about to reach the active
+  player; then it waits and plays a one-touch pass, or switches as soon as the Heart will not arrive.
+- TACKLE during the cooldown or a stun slides as soon as it can, unless the player has won the Heart.
+
 Menus (`TITLE`): direction edges from **either** P1 or P2 are accepted. Confirm edges for
 TITLE/HALF_TIME/RESULT are P1 START, P1 SHOOT, or P2 START (P1 SHOOT lets touch SHOOT start,
 rematch and skip). PAUSED resume edges are P1 START, P2 START, or PAUSE (touch uses its pause
@@ -170,7 +182,7 @@ Shell key mapping:
 `fbh_state_hash` is a deterministic FNV-1a-style 64-bit mixing hash (`@overflow(wrap)` on every
 word fold: `h = (h ^ word) * 0x100000001b3`) over canonical deterministic state: PRNG state, reset
 seed, match serial, `frame_count`, phase and timers, scores, half, clock, mode, difficulty, menu
-selection, all player/ball/pickup/tackle/charge/rage/blood fields, full particle fields (x, y, vx,
+selection, queued presses, all player/ball/pickup/tackle/charge/rage/blood fields, full particle fields (x, y, vx,
 vy, life, max_life, color, size), full stain fields (x, y, r, life, max_life, seed), trail ring and
 counters, commentary buffers/counters, shake/hit-stop, deterministic audio-synth state (cadence
 carry, voices, noise, crowd, music timer and step) and the input latches with the
