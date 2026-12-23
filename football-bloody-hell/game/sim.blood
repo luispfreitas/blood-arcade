@@ -5,6 +5,27 @@ namespace football_bloody_hell
 /// A full shot charge takes 38 ticks.
 priv const CHARGE_PER_TICK: f32 = 0.0263158
 
+// Help with a human's aim, in pixels: how far from the goal line it reaches, how far inside the post a
+// tapped and a fully charged shot are aimed, and the width they scatter over, so that none is certain.
+priv const AIM_RANGE: f32 = 170.0
+priv const AIM_INSET_TAP: f32 = 20.0
+priv const AIM_INSET_FULL: f32 = 13.0
+priv const AIM_SPREAD: f32 = 7.0
+
+// How close a carrier must be for a CPU player to wind up a slide, and how far away it gives up on them.
+priv const WINDUP_RANGE: f32 = 16.5
+priv const WINDUP_LOSE_RANGE: f32 = 34.0
+/// How far behind the Heart a human's teammate stands when it covers, in pixels.
+priv const MATE_COVER_GAP: f32 = 34.0
+/// How near a carrier the human must be for their teammate to leave the tackle to them, in pixels.
+priv const MATE_TRUST_RANGE: f32 = 48.0
+/// Pixels per tick a human's teammate counts on when it cuts a carrier off, and how many ticks ahead it looks.
+priv const MATE_PACE: f32 = 1.9
+priv const MATE_LOOK_AHEAD: f32 = 45.0
+/// The spots across the pitch a human's teammate considers for a run, and the pixels between them.
+priv const MATE_LANES: u32 = 7
+priv const MATE_LANE_GAP: f32 = 28.0
+
 priv fn state_init(seed: u32) -> State {
     State { base_seed: seed, rng: seed_mix(seed, 0) }
 }
@@ -73,36 +94,54 @@ priv fn target_goal_x(s: State, team: u32) -> f32 {
 // Tuning per team: the CPU side follows the difficulty, a human's AI teammates are fixed.
 
 priv fn ai_skill(s: State, team: u32) -> f32 {
-    if is_ai_team(s, team) { s.difficulty.pick(0.86, 0.93, 0.96) } else { 0.92 }
+    if is_ai_team(s, team) { s.difficulty.pick(0.86, 0.90, 0.96) } else { 0.96 }
 }
 
 priv fn ai_tackle_prob(s: State, team: u32) -> f32 {
-    if is_ai_team(s, team) { s.difficulty.pick(0.010, 0.017, 0.019) } else { 0.03 }
+    if is_ai_team(s, team) { s.difficulty.pick(0.016, 0.021, 0.042) } else { 0.16 }
+}
+
+/// Ticks a CPU player crouches before it slides, so that the carrier can see it coming. A person needs
+/// about 13 to react; against the CPU a human's teammate only has to look like it means it.
+priv fn ai_windup_ticks(s: State, team: u32) -> u32 {
+    if is_ai_team(s, team) {
+        s.difficulty.pick(24.0, 22.0, 14.0).to_u32()
+    } else if is_human_team(s, other_team(team)) {
+        15
+    } else {
+        6
+    }
+}
+
+/// How close a slide must get to the carrier to bite, in pixels. The CPU has to touch them, or nobody
+/// could dodge it; a human is given more room.
+priv fn bite_reach(s: State, team: u32) -> f32 {
+    if is_ai_team(s, team) { 12.5 } else { 17.0 }
 }
 
 priv fn ai_aim_spread(s: State, team: u32) -> f32 {
-    if is_ai_team(s, team) { s.difficulty.pick(25.0, 19.0, 16.0) } else { 12.0 }
+    if is_ai_team(s, team) { s.difficulty.pick(25.0, 22.0, 16.0) } else { 12.0 }
 }
 
 priv fn ai_charge_floor(s: State, team: u32) -> f32 {
-    if is_ai_team(s, team) { s.difficulty.pick(0.55, 0.45, 0.45) } else { 0.45 }
+    if is_ai_team(s, team) { s.difficulty.pick(0.55, 0.50, 0.45) } else { 0.45 }
 }
 
 priv fn keeper_speed(s: State, team: u32) -> f32 {
-    if is_ai_team(s, team) { s.difficulty.pick(1.15, 1.45, 1.50) } else { 1.55 }
+    if is_ai_team(s, team) { s.difficulty.pick(1.20, 1.32, 1.55) } else { 1.55 }
 }
 
 priv fn keeper_range(s: State, team: u32) -> f32 {
-    if is_ai_team(s, team) { s.difficulty.pick(76.0, 90.0, 96.0) } else { 100.0 }
+    if is_ai_team(s, team) { s.difficulty.pick(95.0, 100.0, 120.0) } else { 100.0 }
 }
 
 /// How far from its goal line a keeper starts closing down a dribbler, in pixels.
 priv fn keeper_rush_range(s: State, team: u32) -> f32 {
-    if is_ai_team(s, team) { s.difficulty.pick(36.0, 52.0, 62.0) } else { 44.0 }
+    if is_ai_team(s, team) { s.difficulty.pick(36.0, 44.0, 62.0) } else { 44.0 }
 }
 
 priv fn shoot_range(s: State, team: u32) -> f32 {
-    if is_ai_team(s, team) { s.difficulty.pick(98.0, 118.0, 125.0) } else { 120.0 }
+    if is_ai_team(s, team) { s.difficulty.pick(98.0, 108.0, 125.0) } else { 120.0 }
 }
 
 priv fn say(mut s: State, line: Commentary, ticks: u32) {
@@ -383,8 +422,8 @@ priv fn end_match(mut s: State) {
     s.ball.lock_ticks = 0
     for p in mut s.players { p.halt() }
     say(mut s, if s.golden { .GoldenGoal } else { .FullTime }, 320)
-    audio_whistle(mut s, true)
-    audio_crowd_swell(mut s, 2400)
+    // A tie goes to sudden death instead, so there is always a winner here.
+    audio_full_time(mut s, if s.score[PLASMA] > s.score[VAMPIRE] { PLASMA } else { VAMPIRE })
 }
 
 priv fn finish_goal_phase(mut s: State) {
@@ -526,8 +565,33 @@ priv fn goal_tick(mut s: State) {
     } else {
         update_effects(mut s)
         ball_in_net_step(mut s)
+        celebrate(mut s)
     }
     if s.step_in_phase >= GOAL_TICKS { finish_goal_phase(mut s) }
+}
+
+/// The scorers run to the corner below the goal they scored in, clear of the Heart in the net and of the
+/// caption. Everyone else slows to a stop where they are.
+priv fn celebrate(mut s: State) {
+    let .Some(scorer) = s.goal_team else { return }
+    let d = s.dir[scorer]
+    for i in 0..PLAYER_COUNT {
+        let p = s.players[i]
+        if p.team == scorer && !p.is_keeper() {
+            let x = target_goal_x(s, scorer) - d * (if p.slot == 1 { 34.0 } else { 58.0 })
+            let y = PITCH_B - 26.0
+            // Slowing down on the way in keeps them from running past it and back.
+            run_toward(mut s, i, x, y, std.num.min(dist_xy(p.x, p.y, x, y) / 16.0, 1.0))
+        } else {
+            move_player(mut s, i, 0.0, 0.0, 1.0, false)
+        }
+    }
+    for p in mut s.players {
+        tick_down(mut p.kick_anim)
+        tick_down(mut p.flash)
+        p.integrate()
+    }
+    separate_players(mut s)
 }
 
 /// Play and GoldenGoal. Sudden death has no clock limit, so only Play can run out of time.
@@ -596,13 +660,14 @@ priv fn score_goal(mut s: State, scorer: u32) {
     for p in mut s.players {
         p.clear_charge()
         p.tackle_ticks = 0
+        p.windup = 0
         p.vx *= 0.2
         p.vy *= 0.2
     }
     add_blood(mut s, scorer, 150)
     say(mut s, if had_rage { .Erupts } else if scorer == VAMPIRE { .FangTastic } else { .Plasma }, 240)
     goal_splatter(mut s, scorer)
-    audio_goal(mut s)
+    audio_goal(mut s, scorer)
 }
 
 priv fn goal_splatter(mut s: State, scorer: u32) {
@@ -652,7 +717,12 @@ priv fn ball_walls(mut s: State) {
     }
     b.x = std.num.clamp(b.x, PITCH_L - GOAL_DEPTH, PITCH_R + GOAL_DEPTH)
     b.y = std.num.clamp(b.y, PITCH_T, PITCH_B)
+    let jolt = dist_xy(s.ball.vx, s.ball.vy, b.vx, b.vy)
     s.ball = b
+    if jolt >= FIRM_BOUNCE && b.boards_quiet == 0 {
+        s.ball.boards_quiet = BOARDS_QUIET_TICKS
+        audio_bounce(mut s, jolt, b.x)
+    }
 }
 
 /// Keeps a dead ball inside the net box it is already in.
@@ -841,7 +911,7 @@ priv fn keeper_clear(mut s: State, idx: u32) {
     let (face_x, face_y) = unit_or(ux, uy, d, 0.0)
     let rage = s.rage[team] > 0
     let speed = 9.0 * (if rage { RAGE_MULT } else { 1.0 })
-    release_ball(mut s, idx, face_x * speed + p.vx * 0.3, face_y * speed + p.vy * 0.3, 14)
+    release_ball(mut s, idx, face_x * speed + p.vx * 0.3, face_y * speed + p.vy * 0.3, CLEARANCE_LOCK)
     s.players[idx].hold = 0
     s.players[idx].kick_anim = 8
     s.players[idx].face_x = face_x
@@ -1003,7 +1073,8 @@ priv fn resolve_tackle(mut s: State, idx: u32) {
         .Some(o) => {
             let v = s.players[o]
             if v.team == p.team || v.is_keeper() { return }
-            if to_ball < 15.0 || dist_xy(p.x, p.y, v.x, v.y) < 17.0 { bite(mut s, idx, o) }
+            let reach = bite_reach(s, p.team)
+            if to_ball < reach - 2.0 || dist_xy(p.x, p.y, v.x, v.y) < reach { bite(mut s, idx, o) }
         },
     }
 }
@@ -1127,12 +1198,20 @@ priv fn outfield_ai(mut s: State, idx: u32) {
     let p = s.players[idx]
     if p.stun > 0 || p.tackle_ticks > 0 { return }
     if s.ball.owner == .Some(idx) {
+        s.players[idx].windup = 0
         ai_carry(mut s, idx)
         return
     }
     if p.charging { s.players[idx].clear_charge() }
+    if p.windup > 0 {
+        ai_wind_up(mut s, idx)
+        return
+    }
+    let is_mate = is_human_team(s, p.team)
     if s.ball.owner is .Some(o) && s.players[o].team == p.team {
-        ai_support(mut s, idx, o)
+        if is_mate { mate_support(mut s, idx, o) } else { ai_support(mut s, idx, o) }
+    } else if is_mate {
+        mate_defend(mut s, idx)
     } else if ai_is_chaser(s, idx) {
         ai_chase(mut s, idx)
     } else {
@@ -1252,19 +1331,12 @@ priv fn ai_support(mut s: State, idx: u32, carrier: u32) {
     )
 }
 
-/// Whether this player, rather than its teammate, goes after the Heart.
+/// Whether this CPU player, rather than its teammate, goes after the Heart.
 priv fn ai_is_chaser(s: State, idx: u32) -> bool {
     let p = s.players[idx]
     let b = s.ball
-    let mine = dist_xy(p.x, p.y, b.x, b.y)
-    if is_human_team(s, p.team) {
-        // Leave it to the human unless it is loose and clearly closer to this player.
-        let h = s.players[player_index(p.team, s.active[p.team])]
-        b.owner is .None && mine + 12.0 < dist_xy(h.x, h.y, b.x, b.y)
-    } else {
-        let o = s.players[player_index(p.team, other_outfielder(p.slot))]
-        o.stun > 0 || mine <= dist_xy(o.x, o.y, b.x, b.y)
-    }
+    let o = s.players[player_index(p.team, other_outfielder(p.slot))]
+    o.stun > 0 || dist_xy(p.x, p.y, b.x, b.y) <= dist_xy(o.x, o.y, b.x, b.y)
 }
 
 /// Runs to where the Heart or its carrier is heading, sliding in when close enough.
@@ -1286,17 +1358,44 @@ priv fn ai_chase(mut s: State, idx: u32) {
     )
 }
 
-/// Sometimes slides at carrier `target` when in range; returns whether it did.
+/// Sometimes winds up a slide at carrier `target` when in range; returns whether it did.
 priv fn ai_try_tackle(mut s: State, idx: u32, target: u32) -> bool {
     let p = s.players[idx]
     let c = s.players[target]
     if c.team == p.team || c.is_keeper() || p.tackle_cd > 0 { return false }
-    let d = dist_xy(p.x, p.y, c.x, c.y)
-    if d >= 16.5 || rng_f(mut s) >= ai_tackle_prob(s, p.team) || d <= 0.01 { return false }
-    s.players[idx].face_x = (c.x - p.x) / d
-    s.players[idx].face_y = (c.y - p.y) / d
-    start_tackle(mut s, idx)
+    if dist_xy(p.x, p.y, c.x, c.y) >= WINDUP_RANGE || rng_f(mut s) >= ai_tackle_prob(s, p.team) { return false }
+    // It commits now to where the carrier will be when the slide starts, so changing course beats it.
+    let ticks = ai_windup_ticks(s, p.team)
+    let lead = ticks.to_f32()
+    let (ux, uy) = unit_or(c.x + c.vx * lead - p.x, c.y + c.vy * lead - p.y, p.face_x, p.face_y)
+    s.players[idx].face_x = ux
+    s.players[idx].face_y = uy
+    s.players[idx].windup = ticks
     true
+}
+
+/// Runs crouched along the line player `idx` committed to, then slides. It straightens up again if the
+/// carrier it was after has got away or no longer has the Heart.
+priv fn ai_wind_up(mut s: State, idx: u32) {
+    let p = s.players[idx]
+    if !ai_has_prey(s, idx) {
+        s.players[idx].windup = 0
+        return
+    }
+    s.players[idx].windup -= 1
+    if p.windup == 1 {
+        start_tackle(mut s, idx)
+    } else {
+        move_player(mut s, idx, p.face_x, p.face_y, ai_skill(s, p.team), false)
+    }
+}
+
+/// Whether an opposing outfielder still has the Heart close enough for player `idx` to slide at.
+priv fn ai_has_prey(s: State, idx: u32) -> bool {
+    let .Some(o) = s.ball.owner else { return false }
+    let p = s.players[idx]
+    let c = s.players[o]
+    c.team != p.team && !c.is_keeper() && dist_xy(p.x, p.y, c.x, c.y) < WINDUP_LOSE_RANGE
 }
 
 /// Holds a position goal-side of the Heart and of the closest opponent who does not have it.
@@ -1329,6 +1428,120 @@ priv fn ai_marking_target(s: State, idx: u32) -> Option<u32> {
         }
     }
     best
+}
+
+// A human's CPU-run teammate. It plays around the human: whoever is better placed goes to the Heart
+// and the other one covers.
+
+/// Goes for the Heart when the human cannot or is worse placed, and otherwise guards the way to goal.
+/// Either way it slides in on a carrier who comes near.
+priv fn mate_defend(mut s: State, idx: u32) {
+    let is_held_by_keeper = s.ball.owner is .Some(o) && s.players[o].is_keeper()
+    if is_held_by_keeper {
+        ai_mark(mut s, idx)
+    } else if mate_leaves_it(s, idx) {
+        mate_cover(mut s, idx)
+    } else if s.ball.owner is .Some(o) {
+        if !ai_try_tackle(mut s, idx, o) { mate_cut_off(mut s, idx, o) }
+    } else {
+        ai_chase(mut s, idx)
+    }
+}
+
+/// Runs to where it can meet `carrier`, rather than after them.
+priv fn mate_cut_off(mut s: State, idx: u32, carrier: u32) {
+    let p = s.players[idx]
+    let c = s.players[carrier]
+    let tx = c.x
+    let ty = c.y
+    // Each round uses the time the last guess would take; three are plenty.
+    for _ in 0..3 {
+        let ticks = std.num.min(dist_xy(p.x, p.y, tx, ty) / MATE_PACE, MATE_LOOK_AHEAD)
+        tx = c.x + c.vx * ticks
+        ty = c.y + c.vy * ticks
+    }
+    run_toward(
+        mut s,
+        idx,
+        std.num.clamp(tx, PITCH_L + 14.0, PITCH_R - 14.0),
+        std.num.clamp(ty, PITCH_T + 14.0, PITCH_B - 14.0),
+        ai_skill(s, p.team),
+    )
+}
+
+/// Whether the human is on their feet and the better one to go to the Heart: closer to it, and right
+/// between a carrier and the goal.
+priv fn mate_leaves_it(s: State, idx: u32) -> bool {
+    let p = s.players[idx]
+    let h = s.players[player_index(p.team, other_outfielder(p.slot))]
+    let b = s.ball
+    if h.stun > 0 || h.tackle_ticks > 0 { return false }
+    let theirs = dist_xy(h.x, h.y, b.x, b.y)
+    if theirs > dist_xy(p.x, p.y, b.x, b.y) { return false }
+    b.owner is .None || (theirs < MATE_TRUST_RANGE && (b.x - h.x) * s.dir[p.team] > 0.0)
+}
+
+/// Stands on the line from the Heart to its own goal, ready to slide, leaning toward an opponent who
+/// waits for a pass there.
+priv fn mate_cover(mut s: State, idx: u32) {
+    if s.ball.owner is .Some(o) && ai_try_tackle(mut s, idx, o) { return }
+    let p = s.players[idx]
+    let b = s.ball
+    let d = s.dir[p.team]
+    let own_gx = own_goal_x(s, p.team)
+    let (ux, uy) = unit_or(own_gx - b.x, MID_Y - b.y, -d, 0.0)
+    let tx = b.x + ux * MATE_COVER_GAP
+    let ty = b.y + uy * MATE_COVER_GAP
+    // Close to goal nothing matters but the way in, and an opponent upfield can wait.
+    if (b.x - own_gx).abs() > 130.0 && ai_marking_target(s, idx) is .Some(o) && (b.x - s.players[o].x) * d > 0.0 {
+        tx += (s.players[o].x - tx) * 0.4
+        ty += (s.players[o].y - ty) * 0.4
+    }
+    if (tx - own_gx) * d < 30.0 { tx = own_gx + d * 30.0 }
+    run_toward(
+        mut s,
+        idx,
+        std.num.clamp(tx, PITCH_L + 24.0, PITCH_R - 24.0),
+        std.num.clamp(ty, PITCH_T + 20.0, PITCH_B - 20.0),
+        ai_skill(s, p.team),
+    )
+}
+
+/// Runs into the open: of a few spots ahead of teammate `carrier`, the one with the most room around it
+/// and around a pass to it.
+priv fn mate_support(mut s: State, idx: u32, carrier: u32) {
+    let p = s.players[idx]
+    let c = s.players[carrier]
+    let d = s.dir[p.team]
+    let goal_x = target_goal_x(s, p.team)
+    let ahead = if (goal_x - c.x) * d < 100.0 { goal_x - d * 38.0 } else { c.x + d * 62.0 }
+    let x = std.num.clamp(ahead, PITCH_L + 26.0, PITCH_R - 26.0)
+    let best_y = p.y
+    let best = -999.0f32
+    for lane in 0u32..MATE_LANES {
+        let y = PITCH_T + 22.0 + lane.to_f32() * MATE_LANE_GAP
+        // Staying clear of the carrier also keeps it out of their shots.
+        let room = std.num.min((y - c.y).abs(), 44.0) - (y - p.y).abs() * 0.22
+        for q in s.players {
+            if q.team == p.team || q.is_keeper() { continue }
+            room += std.num.min(dist_xy(q.x, q.y, x, y), 60.0) * 0.5
+            room += std.num.min(distance_to_line(q.x, q.y, c.x, c.y, x, y), 24.0)
+        }
+        if room > best {
+            best = room
+            best_y = y
+        }
+    }
+    run_toward(mut s, idx, x, best_y, ai_skill(s, p.team))
+}
+
+/// Distance from (x, y) to the stretch between (x0, y0) and (x1, y1).
+priv fn distance_to_line(x: f32, y: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
+    let lx = x1 - x0
+    let ly = y1 - y0
+    let l2 = lx * lx + ly * ly
+    let t = if l2 > 0.01 { std.num.clamp(((x - x0) * lx + (y - y0) * ly) / l2, 0.0, 1.0) } else { 0.0 }
+    dist_xy(x, y, x0 + lx * t, y0 + ly * t)
 }
 
 // ---------------------------------------------------------------------------
@@ -1382,7 +1595,11 @@ priv fn queue_presses(mut s: State, pressed: u32, released: u32) {
 }
 
 priv fn human_control(mut s: State, idx: u32, held: u32, pressed: u32) {
-    if s.players[idx].tackle_ticks > 0 { return }
+    if s.players[idx].tackle_ticks > 0 {
+        // Nothing stops a slide, but the player can already hand over to their teammate.
+        if s.ball.owner != .Some(idx) { human_pass(mut s, idx) }
+        return
+    }
     let shift = button_shift(s.players[idx].team)
     human_tackle(mut s, idx, pressed >> shift)
     human_pass(mut s, idx)
@@ -1425,7 +1642,8 @@ priv fn heart_is_arriving(s: State, idx: u32) -> bool {
     let b = s.ball
     if b.owner is .Some(_) || b.is_locked_for(idx) { return false }
     let p = s.players[idx]
-    for t in 1..INPUT_QUEUE_TICKS {
+    // A player who is down cannot take it before getting up.
+    for t in std.num.max(p.stun, 1)..INPUT_QUEUE_TICKS {
         let ahead = t.to_f32()
         let dx = b.x - p.x + (b.vx - p.vx) * ahead
         let dy = b.y - p.y + (b.vy - p.vy) * ahead
@@ -1442,6 +1660,7 @@ priv fn human_shot(mut s: State, idx: u32, held: u32) {
     if q.shot > 0 {
         if s.ball.owner == .Some(idx) {
             s.queued[team].shot = 0
+            aim_at_goal(mut s, idx, q.shot_charge)
             do_shoot(mut s, idx, q.shot_charge)
         }
         return
@@ -1451,6 +1670,28 @@ priv fn human_shot(mut s: State, idx: u32, held: u32) {
         if !s.players[idx].charging { s.players[idx].start_charge() }
     }
     if s.players[idx].charging && held & BTN_SHOOT != 0 { s.players[idx].grow_charge() }
+}
+
+/// Turns player `idx` to put a shot meant for the goal between the posts, since eight directions rarely
+/// line up with it. Facing up or down picks that corner and straight ahead the nearest spot; the
+/// longer the charge, the closer to the post. Any other shot keeps the way the player faces.
+priv fn aim_at_goal(mut s: State, idx: u32, charge: f32) {
+    let p = s.players[idx]
+    let d = s.dir[p.team]
+    let (forward, side) = look_along(p.face_x * d, p.face_y)
+    if forward != 1 || (target_goal_x(s, p.team) - s.ball.x) * d > AIM_RANGE { return }
+    let inset = AIM_INSET_TAP + (AIM_INSET_FULL - AIM_INSET_TAP) * charge + (rng_f(mut s) - 0.5) * AIM_SPREAD
+    let top = GOAL_Y0 + inset
+    let bottom = GOAL_Y1 - inset
+    let y = if side < 0 { top } else if side > 0 { bottom } else { std.num.clamp(s.ball.y, top, bottom) }
+    let (ux, uy) = ai_aim(s, p.team, y)
+    // Straight ahead must point within about 30 degrees of that spot. A diagonal is allowed 50, and 70 level
+    // with the goal mouth, because there it is the only way to ask for a corner.
+    let is_level = s.ball.y > GOAL_Y0 && s.ball.y < GOAL_Y1
+    let nearly = if side == 0 { 0.85 } else if is_level { 0.34 } else { 0.64 }
+    if ux * p.face_x + uy * p.face_y < nearly { return }
+    s.players[idx].face_x = ux
+    s.players[idx].face_y = uy
 }
 
 /// The held direction, scaled to length 1 on diagonals.
@@ -1529,18 +1770,28 @@ priv fn play_step(mut s: State, held: u32, pressed: u32, released: u32) {
     queue_presses(mut s, pressed, released)
     // Read who is controlled once: a switch mid-loop must not hand the same press to both players.
     let controlled = s.active
-    for i in 0..PLAYER_COUNT {
-        let p = s.players[i]
-        if p.stun > 0 {
-            if p.charging { s.players[i].clear_charge() }
-        } else if p.is_keeper() {
-            keeper_ai(mut s, i)
-        } else if is_human_team(s, p.team) && controlled[p.team] == p.slot {
-            human_control(mut s, i, held, pressed)
-        } else {
-            outfield_ai(mut s, i)
+    // People act first, so that in a two-player match neither side's teammate sees the other's move sooner.
+    for is_human_turn in [true, false] {
+        for i in 0..PLAYER_COUNT {
+            let p = s.players[i]
+            let is_controlled = is_human_team(s, p.team) && controlled[p.team] == p.slot
+            if p.is_keeper() || is_controlled != is_human_turn { continue }
+            if p.stun > 0 {
+                if p.charging { s.players[i].clear_charge() }
+                s.players[i].windup = 0
+                // A player who is down can still hand over to their teammate.
+                if is_controlled { human_pass(mut s, i) }
+            } else if is_controlled {
+                // A human who takes over a crouching teammate decides anew.
+                s.players[i].windup = 0
+                human_control(mut s, i, held, pressed)
+            } else {
+                outfield_ai(mut s, i)
+            }
         }
     }
+    // Keepers go last, so that both see a shot on the tick it is struck, whichever team shoots.
+    for team in 0u32..2 { keeper_ai(mut s, player_index(team, KEEPER)) }
     for p in mut s.players { p.integrate() }
     separate_players(mut s)
     for i in 0..PLAYER_COUNT {
@@ -1564,6 +1815,7 @@ priv fn tick_play_timers(mut s: State) {
         if s.ball.lock_ticks == 0 { s.ball.lock_player = .None }
     }
     tick_down(mut s.ball.rocket)
+    tick_down(mut s.ball.boards_quiet)
     for q in mut s.queued {
         tick_down(mut q.tackle)
         tick_down(mut q.pass)
@@ -1720,7 +1972,7 @@ priv fn hash_player(seed: u64, p: Player) -> u64 {
         p.stun,
         p.kick_anim,
         p.hold,
-        p.ai_timer,
+        p.windup,
         p.flash,
     ])
 }
@@ -1732,6 +1984,7 @@ priv fn hash_ball(seed: u64, b: Ball) -> u64 {
         b.lock_ticks,
         b.rocket,
         b.last_team ?? HASH_NO_TEAM,
+        b.boards_quiet,
     ])
 }
 

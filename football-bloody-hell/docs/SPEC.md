@@ -10,8 +10,8 @@ runtime. Everything is drawn and synthesized procedurally in Blood.
 
 - **Vampire FC** (crimson/black, capes, fangs) vs **Plasma FC** (bone-white / plasma-cyan blood
   cells). Team 0 = Vampire FC (human in 1P), team 1 = Plasma FC (CPU in 1P).
-- **Arterial Park**: dark crimson turf, plasma-coloured lines, vein/artery stands, crowd of
-  blinking red cells and bats. The ball is **the Heart** — it visibly beats faster near goal.
+- **Arterial Park**: dark crimson turf, plasma-coloured lines, vein/artery stands, bats, and
+  each team's fans behind the goal it defends. The ball is **the Heart** — it visibly beats faster near goal.
   Goals are fanged maws / beating-heart nets. Everything is blood-themed: teams, pitch, ball,
   crowd, commentary, power-ups, UI, sounds.
 
@@ -31,9 +31,12 @@ runtime. Everything is drawn and synthesized procedurally in Blood.
 
 P1: WASD or arrows move; hold Space/J to charge and release to shoot; Z/K pass to teammate /
 switch active player when defending; X/L slide/bite tackle; C/Enter trigger **Bloody Hell!** when
-meter is full; P/Esc pause; M mute. P2: arrows move + Numpad (0/NumpadEnter/5 shoot, 1 pass,
+meter is full; P/Esc pause; M mute. P2: arrows move + Numpad (0/NumpadEnter shoot, 1 pass,
 2 tackle, 3 rage). Controls shown on title and pause screens. Responsive touch controls
-(on-screen d-pad + SHOOT/PASS/TACKLE/RAGE, plus pause/mute) for coarse-pointer/mobile.
+(on-screen eight-way d-pad + SHOOT/PASS/TACKLE/RAGE, plus pause/mute, and START where it does
+something) for coarse-pointer/mobile. A thumb can slide between directions and past the d-pad's edge.
+In a match played by touch the game has the whole screen, with the controls beside or below the
+picture; only without room for that do they go over the pitch, and never over a goal or a meter.
 
 ## Core feel
 
@@ -41,6 +44,21 @@ meter is full; P/Esc pause; M mute. P2: arrows move + Numpad (0/NumpadEnter/5 sh
   dribbling/possession; hold-to-charge shots with aim from facing/movement; one-two passing;
   keeper AI (tracks, dives, saves, clears safely); simple but competitive teammate/opponent AI
   (chase, support, mark, pass, shoot, clear; avoid own goals).
+- A human facing goal from sensible range shoots inside the posts: up or down picks that corner, straight
+  ahead the nearest spot, and a longer charge goes closer to the post as well as faster. A full charge at an
+  open corner usually beats the keeper but not always. Any other shot goes exactly where the player faces.
+- CPU players crouch with a `!` over their head before they slide, for 0.4 seconds on Practice, a third of
+  a second or a little more on Normal and just under a quarter on Brutal. Turning away, passing or shooting in that time beats the slide; keeping the same course
+  toward it does not. A human's slide starts at once.
+- A human's CPU-run teammate defends actively. When it is better placed than the human, or the human is down
+  or beaten, it cuts the carrier off and slides; otherwise it stands between the Heart and its goal and slides
+  at a carrier who comes near. In attack it runs to open space. It crouches with a `!` before a slide only for
+  as long as a person needs to dodge it, so against the CPU the crouch is short and has no mark.
+- Normal is for somebody who is new to the game: a player who aims badly and reacts late should win more often
+  than not. Practice is clearly easier and Brutal clearly harder.
+- PASS switches players even while yours is on the ground or sliding.
+- A keeper's clearance starts out over the other team's heads: nobody can take it out of the keeper's hands.
+- Aiming for a corner is a better plan than running straight at goal, on every difficulty.
 - The **Haemoglobin / Blood Meter** per team (0..1000) fills from kicks, shots on target,
   tackles, saves, possession and goals. At full, trigger **BLOODY HELL!** for ~6 s (360 ticks):
   crimson aura, faster movement, shots become splattering **Blood Rockets** with trails, the
@@ -59,16 +77,28 @@ meter is full; P/Esc pause; M mute. P2: arrows move + Numpad (0/NumpadEnter/5 sh
   `THAT'S A CLOT!`, `PLASMA'S PULSING!`, `BLOODY HELL!`, `BLOOD MOON RISING!`,
   `WHAT A SAVE!`, `ARTERIAL PARK ERUPTS!`, `FANG-TASTIC FINISH!`, `BLOOD BAG!`.
 - Players face the way they aim in eight directions, and nearer players overlap farther ones. The
-  Heart, player markers and charge bars always stay on top.
+  Heart, player markers and charge bars always stay on top, over the splatter and the rage tint too.
+- Vampire FC wear a dull violet rim in every pose, because their cape, hair and legs are as dark as the turf.
+  Bone is the Heart's own color: nothing else on the pitch gets a bone outline.
+- Each end belongs to the team defending it, and changes hands at half-time: its fans, net and goal light are
+  crimson for Vampire FC and blue for Plasma FC. Fans are dim and stir one at a time, so the stands never flash
+  or pull the eye off the pitch. After a goal the scorers' fans light up and the others go quiet until kickoff.
+- In sudden death the pitch lines and the jaws and heart of each maw turn gold, but the fans, nets and light keep
+  their team's color. The Blood Moon is a large, faint, cratered light on the grass, under the lines and players.
 - Glowing things light the turf and stands around them in dithered steps: the goal maws, the Heart (with
   each beat), Blood Rockets and their trails, raging players, the Blood Bag and the Blood Moon. A goal
   flares in the scorers' colour. Light never covers players, the Heart or the HUD, and the Heart must
-  stay easy to see inside any glow.
+  stay easy to see inside any glow: its bone rim keeps a contrast of at least 4.5:1 with the turf around it
+  (4:1 for a blazing Blood Rocket), so the lights near it are weaker during a rage.
 - Bites and saves land with a short hit stop, screen shake and a white flash on the struck player.
+- Keepers of both teams throw themselves full length, gloves first, at a hard shot to either side of them.
 - Goal celebration: screen shake, splatter burst, crowd bats, big caption (`GOAL!`), hit-stop,
-  crowd swell. Ball trail, pulsing heart ball, particles, stains, rage aura.
+  crowd swell. The scorers run to the corner below that goal and hop with their arms up; the beaten side stands
+  with heads down. The Heart in the net and the caption stay the focus. Ball trail (unbroken however fast the
+  shot), pulsing heart ball, particles, stains, rage aura.
 - With the system "reduce motion" setting on, only the match itself moves: no screen shake, flashes,
-  blinking, pulsing or flying bats, and goals glow slowly instead of bursting. It plays exactly the same.
+  blinking, pulsing or flying bats, goals glow slowly instead of bursting, and scorers hold their arms up
+  without hopping. The crowd holds still, and a goal only changes its colors. It plays exactly the same.
 - Pause overlay with controls and mute indicator. Half-time overlay. Full-time/result screen with
   winner text, final score, rematch hint, best-streak note handled by shell DOM.
 - Pause/mute/half-time/golden-goal overlays all legible. Cohesive palette: blacks, deep crimson,
@@ -82,6 +112,18 @@ meter is full; P/Esc pause; M mute. P2: arrows move + Numpad (0/NumpadEnter/5 sh
   murmur and swell, splatter, goal stinger, UI blips, Bloody Hell power-up stinger. Heartbeat
   accelerates during rage (and can intensify near goal). Mute outputs silence (zeros), audio
   frames still returned. No JS samples/assets. Avoid clipping/DC clicks.
+- Sounds that happen on the pitch are panned to that side: right of the centre spot is louder on the right.
+- Hits must come through on phones and laptops: a short knock opens each thump, brighter for harder hits.
+  The heartbeat gets much less of it, because it plays all match.
+- The boards thud when the Heart bounces off them firmly, louder for harder bounces. Soft contacts are
+  silent and a corner thuds once.
+- A goal gets a fanfare and a crowd roar that lasts through the celebration. A win gets a cheer and, once the
+  whistle ends, a short victory tune: the title melody turned to a major key. It plays once, in time with
+  the heartbeat, and leaving the result screen cuts it short. When the CPU scores against a human or beats
+  one, a short dark falling sting plays instead and the crowd stays low.
+  With two humans every goal and win is celebrated. A tie at full time is not an ending: it brings
+  the Blood Moon stinger and sudden death.
+- Sound never affects play: effects must not draw on the match's random numbers.
 
 ## Architecture
 
@@ -89,9 +131,10 @@ meter is full; P/Esc pause; M mute. P2: arrows move + Numpad (0/NumpadEnter/5 sh
   `docs/ABI.md`; no imports, no host clock/random, deterministic PRNG inside Blood, fixed buffers,
   allocation-free per step. Handle via `std.hot` (see current `game/main.blood` stub).
 - JS shell: loads `web/football-bloody-hell.wasm`, allocates frame/audio buffers with
-  `blood_alloc`, fixed-timestep accumulator at 60 Hz (clamp catch-up), input mask, canvas blit via
+  `blood_alloc`, fixed timestep at 60 Hz paced evenly at any display rate (backlog dropped after a
+  stall), input mask, canvas blit via
   ImageData/Uint32 view, audio ring via AudioWorklet with ScriptProcessor fallback, gesture-gated
-  AudioContext, scaling, touch overlay, localStorage keys
+  AudioContext, scaling, touch layout, localStorage keys
   `lf_arcade_football_bloody_hell_*`, debug hook `window.__fbh`, zero console errors, no runtime
   network requests beyond serving the static files.
 - Committed wasm artifact at `web/football-bloody-hell.wasm`; build script; smoke and browser

@@ -41,12 +41,13 @@ priv const ORGAN_FADE: u32 = 1800
 priv const BAR_STEPS: u32 = 16
 priv const TUNE_STEPS: u32 = 128
 
-// One chord per bar, low note to high: Am F Dm E, then Am C Bb E.
-priv const CHORDS: [u32; 24] = [
+// One chord per bar, low note to high: Am F Dm E, then Am C Bb E. A and D major are for the victory tune.
+priv const CHORDS: [u32; 30] = [
     57, 60, 64, 57, 60, 65, 57, 62, 65, 56, 59, 64,
     57, 60, 64, 55, 60, 64, 58, 62, 65, 56, 59, 64,
+    57, 61, 64, 57, 62, 66,
 ]
-priv const ROOTS: [u32; 8] = [45, 41, 38, 40, 45, 48, 46, 40]
+priv const ROOTS: [u32; 10] = [45, 41, 38, 40, 45, 48, 46, 40, 45, 38]
 
 // Harpsichord figure within a bar: which chord note to play on each even step; 3 is the low note an octave up.
 priv const FIGURE: [u32; 8] = [0, 2, 1, 3, 2, 1, 3, 2]
@@ -67,17 +68,34 @@ priv const MELODY: [u32; 64] = [
     76, 0, 74, 0, 71, 0, 68, 0,
 ]
 
-// Stingers, eight notes each: goal, rage, blood bag, Blood Moon.
-priv const STINGERS: [u32; 32] = [
+// The victory tune: the melody's opening turned to A major at twice the speed, climbing to a held top A.
+// It waits for the final whistle to end, and its first two notes run into the first chord.
+priv const VICTORY: [u32; 32] = [
+    0, 0, 0, 0, 0, 0, 69, 73,
+    76, 0, 0, 74, 73, 0, 71, 69,
+    74, 0, 78, 0, 76, 0, 80, 0,
+    81, 0, 0, 0, 0, 0, 0, 0,
+]
+// Its chord on every fourth step, as an index into ROOTS; 99 is a rest.
+priv const VICTORY_CHORDS: [u32; 8] = [99, 99, 8, 8, 9, 3, 8, 8]
+/// The victory tune's place in `music_step`: a bar past the main tune, so looping never runs into it.
+priv const VICTORY_START: u32 = 144
+priv const VICTORY_END: u32 = 176
+
+// Stingers, eight notes each: goal, rage, blood bag, Blood Moon, goal conceded, match lost.
+priv const STINGERS: [u32; 48] = [
     69, 73, 76, 81, 76, 81, 85, 88,
     55, 58, 61, 64, 67, 70, 73, 76,
     79, 84, 88, 91, 88, 91, 96, 91,
     50, 53, 57, 60, 57, 62, 65, 69,
+    71, 68, 65, 62, 59, 56, 53, 53,
+    72, 69, 68, 64, 60, 59, 56, 57,
 ]
 
 @derive(Copy)
 priv enum UiSound { Select, Back, Confirm }
 
+/// The pan of a spot on the pitch.
 priv fn pan_x(x: f32) -> i32 {
     std.num.clamp(((x - MID_X) * 0.0234).to_i32(), -6, 6)
 }
@@ -145,12 +163,17 @@ priv fn sweep_next(mut v: Voice) -> (i32, i32) {
     (tone(mut v, step), scale(left, attack(v, 160)))
 }
 
-/// Soft thud: a sine that drops quickly from f0 and settles on f1.
+/// Soft thud: a sine that drops quickly from f0 and settles on f1. Overtones open it with a knock that
+/// small speakers can play; they die away well before the thud, so they never sound like a note. The
+/// harder the thump, the brighter its knock.
 priv fn thump_next(mut v: Voice) -> (i32, i32) {
     let left = fade(v)
     let square = scale(left, left)
     let step = glide(v, scale(square, left))
-    (tone(mut v, step), scale(square, attack(v, 60)))
+    let overtones = sine(v.phase.wrapping_mul(3)) + sine(v.phase.wrapping_mul(5))
+    let knock = scale(overtones, scale(square, v.amp))
+    let body = tone(mut v, step)
+    ((body * 13 + knock * 5) >> 4, scale(square, attack(v, 60)))
 }
 
 /// Noise through two low-pass filters; f0 sets their cutoff, about 20 Hz per unit.
@@ -183,7 +206,7 @@ priv fn stinger_next(mut v: Voice) -> (i32, i32) {
     } else {
         FULL - ((since - 90) * 2896 / per_note).to_i32()
     }
-    let step = note(STINGERS[(v.f0 & 3) * 8 + index])
+    let step = note(STINGERS[v.f0 * 8 + index])
     let bright = scale(sine(v.phase.wrapping_mul(2)), 1500) + scale(sine(v.phase.wrapping_mul(3)), 700)
     let body = tone(mut v, step)
     (((body + bright) * 5) >> 3, scale(ring, std.num.min(attack(v, 90), release(v, 2400))))
@@ -264,13 +287,13 @@ priv fn audio_ui(mut s: State, sound: UiSound) {
 
 priv fn audio_pass(mut s: State, x: f32) {
     let pan = pan_x(x)
-    voice_add(mut s, .Thump, Voice { len: 2400, amp: 4400, f0: hz(260), f1: hz(95), pan })
+    voice_add(mut s, .Thump, Voice { len: 2400, amp: 5200, f0: hz(260), f1: hz(95), pan })
     voice_add(mut s, .Noise, Voice { len: 500, amp: 5200, f0: 95, pan })
 }
 
 priv fn audio_kick(mut s: State, power: f32, rage: bool, x: f32) {
     let pan = pan_x(x)
-    let amp = 5200 + (power * 2400.0).to_i32()
+    let amp = 4900 + (power * 2300.0).to_i32()
     voice_add(mut s, .Thump, Voice { len: 4200, amp, f0: hz(if rage { 300 } else { 220 }), f1: hz(58), pan })
     voice_add(mut s, .Noise, Voice { len: 900, amp: 9000, f0: 85, pan })
     if rage {
@@ -279,14 +302,20 @@ priv fn audio_kick(mut s: State, power: f32, rage: bool, x: f32) {
     }
 }
 
+/// The Heart thudding off the boards; `jolt` is how much its speed changed, in pixels per tick.
+priv fn audio_bounce(mut s: State, jolt: f32, x: f32) {
+    let amp = std.num.min(2400 + (jolt * 220.0).to_i32(), 6400)
+    voice_add(mut s, .Thump, Voice { len: 2800, amp, f0: hz(360), f1: hz(140), pan: pan_x(x) })
+}
+
 priv fn audio_slide(mut s: State, x: f32) {
     voice_add(mut s, .Noise, Voice { len: 7200, amp: 5200, f0: 55, pan: pan_x(x) })
 }
 
 priv fn audio_splat(mut s: State, x: f32) {
     let pan = pan_x(x)
-    voice_add(mut s, .Noise, Voice { len: 5200, amp: 13000, f0: 30, pan })
-    voice_add(mut s, .Thump, Voice { len: 3600, amp: 4800, f0: hz(190), f1: hz(62), pan })
+    voice_add(mut s, .Noise, Voice { len: 5200, amp: 11000, f0: 44, pan })
+    voice_add(mut s, .Thump, Voice { len: 3600, amp: 6000, f0: hz(190), f1: hz(62), pan })
 }
 
 priv fn audio_save(mut s: State, x: f32) {
@@ -307,9 +336,28 @@ priv fn audio_stinger(mut s: State, seq: u32, len: u32, amp: i32) {
     voice_add(mut s, .Thump, Voice { len: 12000, amp: 5200, f0: hz(180), f1: hz(48) })
 }
 
-priv fn audio_goal(mut s: State) {
-    audio_stinger(mut s, 0, 34000, 4600)
-    audio_crowd_swell(mut s, 3200)
+/// A goal by `scorer`: a fanfare and a roar, or a dark falling sting when the CPU scores on a human.
+priv fn audio_goal(mut s: State, scorer: u32) {
+    if is_ai_team(s, scorer) {
+        audio_stinger(mut s, 4, 24000, 4600)
+        audio_crowd_swell(mut s, 1200)
+    } else {
+        audio_stinger(mut s, 0, 34000, 4600)
+        audio_crowd_swell(mut s, 3200)
+    }
+}
+
+/// The final whistle: a cheer and the victory tune for `winner`, or a slow dark sting when the CPU has
+/// beaten a human.
+priv fn audio_full_time(mut s: State, winner: u32) {
+    audio_whistle(mut s, true)
+    if is_ai_team(s, winner) {
+        audio_stinger(mut s, 5, 40000, 4600)
+        audio_crowd_swell(mut s, 800)
+    } else {
+        audio_crowd_swell(mut s, 2400)
+        s.music_step = VICTORY_START - 1
+    }
 }
 
 priv fn audio_rage(mut s: State) {
@@ -343,15 +391,20 @@ priv fn audio_tick(mut s: State) {
     if s.music_timer > 0 { return }
     // Sixteenth notes: 112 beats per minute, 150 during BLOODY HELL!
     s.music_timer = if raging { 6 } else { 8 }
-    s.music_step = (s.music_step + 1) % TUNE_STEPS
-    heartbeat(mut s, raging || near_goal)
+    s.music_step += 1
     if s.phase is .Title | .Kickoff | .Play | .GoldenGoal {
+        // Leaving the result screen cuts the victory tune short.
+        if s.music_step > TUNE_STEPS { hush_organ(mut s) }
+        if s.music_step >= TUNE_STEPS { s.music_step = 0 }
         band(mut s, raging)
+    } else if s.phase is .Result && s.music_step >= VICTORY_START && s.music_step < VICTORY_END {
+        victory(mut s, s.music_step - VICTORY_START)
     } else {
         // Leave room for the goal stinger, and start the tune afresh afterwards.
         s.music_step %= BAR_STEPS
         hush_organ(mut s)
     }
+    heartbeat(mut s, raging || near_goal)
 }
 
 /// Follows the action, with a slow random waver so the murmur sounds like people.
@@ -364,7 +417,8 @@ priv fn crowd_tick(mut s: State, raging: bool, near_goal: bool) {
     }
     if raging { base += 350 }
     let waver = noise_sample(s.noise_l) * (base >> 4) >> 11
-    s.crowd_swell -= s.crowd_swell >> 6
+    // A goal's roar carries through the celebration; any other swell dies away in about a second.
+    s.crowd_swell -= s.crowd_swell >> (if s.phase is .Goal { 8 } else { 6 })
     if s.crowd_swell < 64 { s.crowd_swell = 0 }
     s.crowd_amp += (base + waver + s.crowd_swell - s.crowd_amp) >> 3
 }
@@ -373,10 +427,10 @@ priv fn crowd_tick(mut s: State, raging: bool, near_goal: bool) {
 priv fn heartbeat(mut s: State, tense: bool) {
     let step = s.music_step % (if tense { 4 } else { 8 })
     if step == 0 {
-        let amp = if tense { 5000 } else { 4000 }
+        let amp = if tense { 4900 } else { 4400 }
         voice_add(mut s, .Thump, Voice { len: 6200, amp, f0: hz(140), f1: hz(55) })
     } else if step == (if tense { 1 } else { 2 }) {
-        voice_add(mut s, .Thump, Voice { len: 5000, amp: 2700, f0: hz(110), f1: hz(49) })
+        voice_add(mut s, .Thump, Voice { len: 5000, amp: 3000, f0: hz(110), f1: hz(49) })
     }
 }
 
@@ -385,7 +439,7 @@ priv fn band(mut s: State, raging: bool) {
     let bar = s.music_step / BAR_STEPS
     let step = s.music_step % BAR_STEPS
     let title = s.phase is .Title
-    if title && step == 0 { organ_chord(mut s, bar) }
+    if title && step == 0 { organ_chord(mut s, bar, BAR_STEPS, 800) }
     if step % 2 == 1 {
         // The harpsichord's echo answers three steps later from the other side.
         if s.music_step >= 3 { harpsichord(mut s, s.music_step - 3, 450, -4) }
@@ -404,6 +458,9 @@ priv fn band(mut s: State, raging: bool) {
     }
 }
 
+/// How many samples `steps` last at the calm tempo.
+priv fn step_samples(steps: u32) -> u32 { steps * 8 * AUDIO_RATE / 60 }
+
 /// Plays the harpsichord note that belongs to step `at` of the tune.
 priv fn harpsichord(mut s: State, at: u32, amp: i32, pan: i32) {
     let choice = FIGURE[at % BAR_STEPS / 2]
@@ -412,11 +469,28 @@ priv fn harpsichord(mut s: State, at: u32, amp: i32, pan: i32) {
     voice_add(mut s, .Pluck, Voice { len: 9000, amp, f0: note(midi), pan })
 }
 
-priv fn organ_chord(mut s: State, bar: u32) {
+/// Holds chord `chord` of CHORDS for `steps`.
+priv fn organ_chord(mut s: State, chord: u32, steps: u32, amp: i32) {
     for i in 0u32..3 {
-        let len = BAR_STEPS * 8 * AUDIO_RATE / 60 + ORGAN_FADE
-        voice_add(mut s, .Organ, Voice { len, amp: 800, f0: note(CHORDS[bar * 3 + i]), pan: i.to_i32() * 3 - 3 })
+        let len = step_samples(steps) + ORGAN_FADE
+        voice_add(mut s, .Organ, Voice { len, amp, f0: note(CHORDS[chord * 3 + i]), pan: i.to_i32() * 3 - 3 })
     }
+}
+
+/// Plays one step of the victory tune: organ and harpsichord on the melody, over organ chords and bass.
+priv fn victory(mut s: State, step: u32) {
+    let chord = VICTORY_CHORDS[step / 4]
+    if step % 4 == 0 && chord != 99 {
+        organ_chord(mut s, chord, 4, 1200)
+        voice_add(mut s, .Pluck, Voice { len: 13000, amp: 3600, f0: note(ROOTS[chord]) })
+    }
+    if VICTORY[step] == 0 { return }
+    // Each note is held until the next one.
+    let end = step + 1
+    while end < VICTORY_END - VICTORY_START && VICTORY[end] == 0 { end += 1 }
+    let f0 = note(VICTORY[step])
+    voice_add(mut s, .Organ, Voice { len: step_samples(end - step), amp: 3000, f0, pan: -1 })
+    voice_add(mut s, .Pluck, Voice { len: 9000, amp: 2600, f0, pan: 1 })
 }
 
 /// Lets held organ notes go.
@@ -457,8 +531,8 @@ priv fn mix_frame(mut s: State) -> (i16, i16) {
     for v in mut s.voices {
         if v.kind is .None { continue }
         let sample = voice_next(mut v)
-        left += (sample * (16 + v.pan)) >> 4
-        right += (sample * (16 - v.pan)) >> 4
+        left += (sample * (16 - v.pan)) >> 4
+        right += (sample * (16 + v.pan)) >> 4
     }
     (master(left), master(right))
 }

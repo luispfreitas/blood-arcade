@@ -95,11 +95,12 @@ const blood = (team) => ex.fbh_get_team_blood(handle, team) >>> 0;
 const flags = () => ex.fbh_get_flags(handle) >>> 0;
 const phase = () => ex.fbh_get_phase(handle) >>> 0;
 
-// Attacking input pattern: dribble toward goal, charge ~30 ticks, release, repeat.
+// Attacking input pattern: dribble toward goal, charge ~30 ticks, pick a corner, release, repeat.
 function attackMask(t, dir, period = 140, hold = 30) {
   let m = dir;
   const c = t % period;
   if (c >= period - hold) m |= BTN.SHOOT;
+  if (c >= period - 6) m |= t % (period * 2) < period ? BTN.UP : BTN.DOWN;
   return m;
 }
 
@@ -122,7 +123,7 @@ for (let t = 0; t < 12000 && !gotResult; t++) {
   let mask = 0;
   if (ph === PHASE.HALF_TIME) { secondHalf = true; if (t % 10 < 3) mask = BTN.SHOOT; }
   else if (ph === PHASE.PLAY || ph === PHASE.GOLDEN_GOAL) {
-    mask = attackMask(t, secondHalf ? BTN.LEFT : BTN.RIGHT, 135);
+    mask = attackMask(t, secondHalf ? BTN.LEFT : BTN.RIGHT, 100);
     if (blood(0) >= 1000 && (flags() & 2) === 0) mask |= BTN.RAGE;
   }
   step(mask);

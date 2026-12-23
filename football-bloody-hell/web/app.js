@@ -5,7 +5,7 @@
  * This shell only does plumbing:
  *   - fetch + validate + instantiate the zero-import wasm core (ABI v1)
  *   - allocate the frame + audio scratch buffers once via blood_alloc
- *   - fixed 60 Hz timestep on requestAnimationFrame with a clamped accumulator
+ *   - fixed 60 Hz timestep on requestAnimationFrame, paced by frame-pacer.js
  *   - blit the u32 framebuffer through a single ImageData
  *   - keyboard + touch input -> ABI button mask (sent every tick, even when 0)
  *   - audio transport: AudioWorklet "fbh-audio" with a ScriptProcessor fallback
@@ -19,6 +19,8 @@
  */
 
 import { AudioFifo } from './audio-fifo.js';
+import { FramePacer } from './frame-pacer.js';
+import { layOutTouch } from './touch-layout.js';
 
 const FRAME_W = 512;
 const FRAME_H = 288;
@@ -27,10 +29,7 @@ const FRAME_BYTES = FRAME_WORDS * 4; // 589824 bytes
 const AUDIO_RATE = 32768;
 const AUDIO_MAX_FRAMES = 1024; // stereo frames per fbh_step call
 const AUDIO_MAX_SAMPLES = AUDIO_MAX_FRAMES * 2; // 2048 i16 = 4096 bytes
-const STEP_MS = 1000 / 60;
-const MAX_STEPS_PER_FRAME = 5;
 const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
-const MAX_FRAME_DELTA_MS = 250;
 
 const WASM_URL = new URL('./football-bloody-hell.wasm', import.meta.url).href;
 const WORKLET_URL = new URL('./audio-worklet.js', import.meta.url).href;
@@ -38,6 +37,7 @@ const WORKLET_URL = new URL('./audio-worklet.js', import.meta.url).href;
 const PHASE = Object.freeze({ TITLE: 0, KICKOFF: 1, PLAY: 2, GOAL: 3, HALF_TIME: 4, RESULT: 5, PAUSED: 6, GOLDEN_GOAL: 7 });
 const PHASE_NAMES = ['TITLE', 'KICKOFF', 'PLAY', 'GOAL', 'HALF_TIME', 'RESULT', 'PAUSED', 'GOLDEN_GOAL'];
 const FLAG = Object.freeze({ MUTED: 1, RAGE: 2, GOLDEN: 4, PAUSED: 8, IN_MATCH: 16 });
+const START_PHASES = new Set([PHASE.TITLE, PHASE.HALF_TIME, PHASE.RESULT, PHASE.PAUSED]); // where touch START does something
 
 /* Input mask layout — docs/ABI.md. Bits 20..31 stay zero. */
 const BIT = Object.freeze({
@@ -52,6 +52,13 @@ const TOUCH_BITS = Object.freeze({
   up: BIT.P1_UP, down: BIT.P1_DOWN, left: BIT.P1_LEFT, right: BIT.P1_RIGHT,
   shoot: BIT.P1_SHOOT, pass: BIT.P1_PASS, tackle: BIT.P1_TACKLE, rage: BIT.P1_RAGE,
 });
+
+/* The d-pad's eight directions, clockwise from the right in 45 degree slices. */
+const DPAD_DIRECTIONS = Object.freeze([
+  BIT.P1_RIGHT, BIT.P1_RIGHT | BIT.P1_DOWN, BIT.P1_DOWN, BIT.P1_DOWN | BIT.P1_LEFT,
+  BIT.P1_LEFT, BIT.P1_LEFT | BIT.P1_UP, BIT.P1_UP, BIT.P1_UP | BIT.P1_RIGHT,
+]);
+const DPAD_DEAD_ZONE = 0.1; // radius around the centre that means "no direction", as a share of the pad's width
 
 /* Exports the shell cannot run without. Everything else in docs/ABI.md (getters for mode,
  * difficulty, flags, clock, frame_count, team_blood; fbh_set_muted, fbh_set_difficulty,
@@ -89,8 +96,8 @@ const els = {
   btnMute: $('btn-mute'),
   btnTouch: $('btn-touch'),
   btnTouchStart: $('touch-start'),
+  dpad: document.querySelector('.dpad'),
   masthead: document.querySelector('.masthead'),
-  legend: $('controls-legend'),
 };
 
 /* ── Persistence (localStorage failures are swallowed: private mode still plays) ─────────── */
@@ -291,8 +298,7 @@ let imageU32 = null;
 
 let running = false;
 let rafId = 0;
-let lastTime = 0;
-let acc = 0;
+const pacer = new FramePacer();
 let stepMsLast = 0;
 let stepMsAvg = 0;
 let lastAudioFrames = 0;
@@ -314,6 +320,9 @@ let lastResult = null;
 
 let uiPaused = null;
 let uiMuted = null;
+let uiPhase = -1;
+let usingTouch = false; // the player's last input was a touch on the game, not a key or the mouse
+let playingByTouch = false; // in a match and using touch: the game gets the whole screen
 let uiBadge = '';
 let touchMode = 'auto';
 let flashSeq = 0;
@@ -324,7 +333,11 @@ const touchTaps = new Set(); // touch buttons pressed since the last tick (same 
 const pulses = new Map(); // bit -> remaining ticks (one-shot presses from touch / DOM buttons)
 const touchPointers = new Map(); // pointerId -> { name, btn }
 const touchHeld = new Set(); // button names currently held by any pointer
-const touchButtons = Array.from(document.querySelectorAll('#touch-controls [data-btn]'));
+const touchButtons = Array.from(document.querySelectorAll('#touch-controls [data-btn]:not(.t-dir)'));
+const dpadArrows = Array.from(document.querySelectorAll('.dpad [data-btn]'));
+/* One thumb steers the whole d-pad. `held` and `tap` are direction bits; `tap` outlives a quick release until the
+ * next tick, like touchTaps. The centre is kept from the press, so the pad may move on screen without changing course. */
+const dpad = { pointer: null, x: 0, y: 0, deadZone: 0, held: 0, tap: 0 };
 const flashTimers = new Map();
 
 /* ── Debug hook (read-only) ─────────────────────────────────────────────────────────────── */
@@ -399,18 +412,24 @@ function syncChrome() {
     els.btnMute.setAttribute('aria-pressed', state.muted ? 'true' : 'false');
     els.btnMute.textContent = state.muted ? 'SOUND OFF' : 'SOUND ON';
   }
+  if (els.btnTouchStart && uiPhase !== state.phase) {
+    uiPhase = state.phase;
+    els.btnTouchStart.hidden = !START_PHASES.has(state.phase);
+  }
+  const touchPlay = usingTouch && (state.flags & FLAG.IN_MATCH) !== 0;
+  if (playingByTouch !== touchPlay) {
+    playingByTouch = touchPlay;
+    fitScreen();
+  }
 }
 
 function applyTouchMode(mode) {
   touchMode = TOUCH_MODES.includes(mode) ? mode : 'auto';
   persist.touch = touchMode;
-  const root = document.documentElement;
-  if (touchMode === 'auto') delete root.dataset.touch; else root.dataset.touch = touchMode;
   if (els.btnTouch) {
     els.btnTouch.textContent = 'TOUCH PAD: ' + touchMode.toUpperCase();
     els.btnTouch.setAttribute('aria-pressed', touchMode === 'on' ? 'true' : 'false');
   }
-  lastFitKey = '';
   fitScreen();
 }
 
@@ -557,6 +576,7 @@ function onKeyDown(e) {
   if (e.repeat) return; // state-based: a held key is tracked from its first press only
   heldKeys.add(e.code);
   keyTaps.add(e.code);
+  usingTouch = false;
   if (e.code === 'KeyM' && !opt('fbh_get_flags')) toggleLocalMuted();
 }
 
@@ -580,10 +600,52 @@ function recomputeTouch() {
   for (const btn of touchButtons) btn.classList.toggle('is-down', active.has(btn));
 }
 
+function dpadDirection(dx, dy, deadZone) {
+  if (Math.hypot(dx, dy) < deadZone) return 0;
+  return DPAD_DIRECTIONS[Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) & 7];
+}
+
+function steerDpad(direction) {
+  dpad.held = direction;
+  if (direction) dpad.tap = direction;
+  for (const arrow of dpadArrows) arrow.classList.toggle('is-down', (direction & TOUCH_BITS[arrow.dataset.btn]) !== 0);
+}
+
+function releaseDpad() {
+  const id = dpad.pointer;
+  if (id === null) return;
+  dpad.pointer = null; // first: releasing the capture reports back here
+  steerDpad(0);
+  try { if (els.dpad.hasPointerCapture(id)) els.dpad.releasePointerCapture(id); } catch (err) { /* ignore */ }
+}
+
+function onDpadDown(e) {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  e.preventDefault();
+  releaseDpad(); // the newest thumb takes over
+  const box = els.dpad.getBoundingClientRect();
+  dpad.x = box.left + box.width / 2;
+  dpad.y = box.top + box.height / 2;
+  dpad.deadZone = box.width * DPAD_DEAD_ZONE;
+  dpad.pointer = e.pointerId;
+  try { els.dpad.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } // the thumb may leave the pad
+  onDpadMove(e);
+}
+
+function onDpadMove(e) {
+  if (e.pointerId === dpad.pointer) steerDpad(dpadDirection(e.clientX - dpad.x, e.clientY - dpad.y, dpad.deadZone));
+}
+
+function onDpadUp(e) {
+  if (e.pointerId === dpad.pointer) releaseDpad();
+}
+
 function clearInputs() {
   heldKeys.clear();
   keyTaps.clear();
   touchTaps.clear();
+  releaseDpad();
+  dpad.tap = 0;
   pulses.clear();
   const entries = Array.from(touchPointers.entries());
   touchPointers.clear();
@@ -660,6 +722,7 @@ function computeMask() {
     const bit = TOUCH_BITS[name];
     if (bit) m |= bit;
   }
+  m |= dpad.held | dpad.tap;
 
   // One-shot pulses: OR in for this tick, then expire.
   if (pulses.size > 0) {
@@ -672,6 +735,7 @@ function computeMask() {
   // Taps have now been delivered for one tick; held state (if still pressed) keeps them going.
   keyTaps.clear();
   touchTaps.clear();
+  dpad.tap = 0;
 
   return m >>> 0;
 }
@@ -679,12 +743,76 @@ function computeMask() {
 /* ── Responsive pixel-perfect fit (integer device-pixel scale when close, else pixelated fill) ── */
 
 let lastFitKey = '';
+const padMedia = window.matchMedia('(pointer: coarse), (hover: none), (max-width: 760px)');
+
+const pixelRatio = () => Math.max(1, Number(window.devicePixelRatio) || 1);
 
 function fitScreen() {
   if (!els.wrap || !els.frame) return;
+  if (touchMode === 'on' || (touchMode === 'auto' && padMedia.matches)) {
+    fitTouchScreen();
+  } else {
+    leaveTouchLayout();
+    fitPage();
+  }
+}
+
+/** Room for the picture and the controls together, so that playing never needs a scroll (see touch-layout.js). */
+function fitTouchScreen() {
+  const root = document.documentElement;
+  const dpr = pixelRatio();
+  const onPixel = (x) => `${Math.round(x * dpr) / dpr}px`;
+  const layOut = (full) => {
+    root.toggleAttribute('data-full', full); // style.css: hides the page and gives the wrap the whole screen
+    const pageTop = els.wrap.getBoundingClientRect().top + window.scrollY;
+    const h = full ? els.wrap.clientHeight : window.innerHeight - pageTop - 8;
+    return layOutTouch(els.wrap.clientWidth, h, full, (width) => crispWidth(width, width, dpr));
+  };
+
+  root.dataset.pad = root.dataset.pad || 'below'; // the header is lower with a pad, so say so before measuring
+  let fit = layOut(EMBED || playingByTouch);
+  if (fit.place === 'over') fit = layOut(true); // the page would leave no room beside or below the picture
+
+  root.dataset.pad = fit.place;
+  root.style.setProperty('--tb', `${fit.button}px`);
+  root.style.setProperty('--arrow', `${fit.arrow}px`);
+  root.style.setProperty('--system', `${fit.system}px`);
+  root.style.setProperty('--side', `${fit.side}px`);
+  root.style.setProperty('--lift', `${fit.lift}px`);
+  root.style.setProperty('--texel', `${fit.width / FRAME_W}px`);
+  els.wrap.style.height = root.hasAttribute('data-full') ? '' : `${fit.height}px`;
+  els.frame.style.left = onPixel(fit.left);
+  els.frame.style.top = onPixel(fit.top);
+  els.frame.style.width = `${fit.width}px`;
+  els.frame.style.height = `${(fit.width * FRAME_H) / FRAME_W}px`;
+  if (els.shell) els.shell.style.removeProperty('max-width');
+}
+
+function leaveTouchLayout() {
+  const root = document.documentElement;
+  if (!root.dataset.pad) return;
+  delete root.dataset.pad;
+  root.removeAttribute('data-full');
+  els.wrap.style.height = '';
+  els.frame.style.left = '';
+  els.frame.style.top = '';
+  lastFitKey = '';
+}
+
+/* Pixel-perfect: snap to an integer device-pixel texel scale (k * 512 x k * 288 device px) when rounding to
+ * k either uses >= 88% of the available width or overflows it, up to maxW. Otherwise fill the available
+ * width and rely on nearest-neighbour `image-rendering: pixelated`. */
+function crispWidth(availW, maxW, dpr) {
+  const target = (availW * dpr) / FRAME_W;
+  const nearest = Math.round(target);
+  const width = (nearest * FRAME_W) / dpr;
+  return nearest >= 1 && nearest / target >= 0.88 && width <= maxW ? width : Math.floor(availW);
+}
+
+function fitPage() {
   const wrapW = els.wrap.clientWidth;
   if (!wrapW) return;
-  const dpr = Math.max(1, Number(window.devicePixelRatio) || 1);
+  const dpr = pixelRatio();
   const vw = window.innerWidth || 1280;
   const vh = window.innerHeight || 800;
   const headH = els.masthead ? els.masthead.offsetHeight : 0;
@@ -700,21 +828,7 @@ function fitScreen() {
   const maxH = Math.max(200, budget);
   const availW = Math.min(wrapW, (maxH * FRAME_W) / FRAME_H);
 
-  // Pixel-perfect: snap to an integer device-pixel texel scale (k * 512 x k * 288 device px)
-  // when rounding to k either uses >= 88% of the available width or overflows it by <= 3.5%.
-  // Otherwise fill the available width and rely on nearest-neighbour `image-rendering: pixelated`.
-  const target = (availW * dpr) / FRAME_W;
-  const nearest = Math.round(target);
-  let cssW = 0;
-  if (nearest >= 1) {
-    if (nearest <= target) {
-      if (nearest / target >= 0.88) cssW = (nearest * FRAME_W) / dpr;
-    } else if ((nearest * FRAME_W) / dpr <= availW * 1.035) {
-      cssW = (nearest * FRAME_W) / dpr;
-    }
-  }
-  if (!cssW) cssW = Math.floor(availW);
-  cssW = Math.max(200, cssW);
+  const cssW = Math.max(200, crispWidth(availW, availW * 1.035, dpr));
   const cssH = Math.round(((cssW * FRAME_H) / FRAME_W) * 1000) / 1000;
 
   const key = `${cssW}x${cssH}@${dpr}`;
@@ -812,8 +926,7 @@ function startLoop() {
   tick();
   blit();
   markReady();
-  lastTime = 0;
-  acc = 0;
+  pacer.restart();
   rafId = requestAnimationFrame(frame);
 }
 
@@ -822,27 +935,11 @@ function frame(now) {
   if (!running) return;
   try {
     if (document.hidden) {
-      lastTime = now;
-      acc = 0;
+      pacer.restart();
       return;
     }
-    if (!lastTime) {
-      lastTime = now;
-      return;
-    }
-    let dt = now - lastTime;
-    lastTime = now;
-    if (dt < 0) dt = 0;
-    if (dt > MAX_FRAME_DELTA_MS) dt = MAX_FRAME_DELTA_MS;
-    acc += dt;
-
-    let steps = 0;
-    while (acc >= STEP_MS && steps < MAX_STEPS_PER_FRAME && running) {
-      tick();
-      acc -= STEP_MS;
-      steps++;
-    }
-    if (steps >= MAX_STEPS_PER_FRAME && acc >= STEP_MS) acc = 0; // drop backlog: never spiral
+    const steps = pacer.steps(now);
+    for (let i = 0; i < steps && running; i++) tick();
     if (steps > 0 && running) blit();
   } catch (err) {
     fatal(err);
@@ -1007,7 +1104,7 @@ function initUi() {
     storeSet('touch', next);
   });
 
-  // Touch START / confirm button (separate from #touch-controls so its data-btn set stays canonical).
+  // Touch START / confirm button (no data-btn: that set stays canonical).
   if (els.btnTouchStart) {
     els.btnTouchStart.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -1018,7 +1115,16 @@ function initUi() {
     els.btnTouchStart.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
-  // On-screen gamepad: multi-touch via pointer capture, pointerId -> button map.
+  // On-screen d-pad: one control, so a thumb can roll between directions.
+  if (els.dpad) {
+    els.dpad.addEventListener('pointerdown', onDpadDown);
+    els.dpad.addEventListener('pointermove', onDpadMove);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) els.dpad.addEventListener(type, onDpadUp);
+    // Turning the screen moves the pad away from under the thumb.
+    window.matchMedia('(orientation: portrait)').addEventListener('change', releaseDpad);
+  }
+
+  // On-screen buttons: multi-touch via pointer capture, pointerId -> button map.
   for (const btn of touchButtons) {
     const name = btn.dataset.btn;
     if (!name) continue;
@@ -1060,25 +1166,28 @@ function initUi() {
   window.addEventListener('blur', clearInputs);
   window.addEventListener('pagehide', clearInputs);
 
+  // Touching the game or its controls means playing by touch; moving or clicking a mouse ends that, like a key does.
+  if (els.wrap) els.wrap.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') usingTouch = true; });
+  for (const type of ['pointerdown', 'pointermove']) {
+    window.addEventListener(type, (e) => {
+      if (e.pointerType === 'mouse' && (type === 'pointerdown' || e.movementX || e.movementY)) usingTouch = false;
+    }, { passive: true });
+  }
+
   // Autoplay policy: only touch the AudioContext from inside a real user gesture.
   for (const type of ['pointerdown', 'keydown', 'touchstart']) {
     window.addEventListener(type, () => { audio.unlock(); }, { capture: true, passive: true });
   }
 
-  // Visibility: reset the accumulator so returning to the tab never fast-forwards.
+  // Visibility: restart the pacer so returning to the tab never fast-forwards.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      clearInputs();
-      acc = 0;
-      lastTime = 0;
-    } else {
-      acc = 0;
-      lastTime = 0;
-      if (audio.unlocked) audio.resume();
-    }
+    pacer.restart();
+    if (document.hidden) clearInputs();
+    else if (audio.unlocked) audio.resume();
   });
 
   // Responsive canvas fit.
+  padMedia.addEventListener('change', fitScreen);
   window.addEventListener('resize', fitScreen, { passive: true });
   window.addEventListener('orientationchange', () => fitScreen(), { passive: true });
   if (window.visualViewport) {

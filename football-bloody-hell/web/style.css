@@ -22,8 +22,6 @@
   --plasma-dim: #1c8ea3;
   --amber: #ffb454;
   --font: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Segoe UI Mono", "Roboto Mono", "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace;
-  --tb: clamp(44px, 8.6vmin, 52px); /* touch button size (>= 44px target) */
-  --touch-h: calc(var(--tb) * 3 + 70px); /* d-pad rows + system strip + padding */
 }
 
 *,
@@ -301,6 +299,7 @@ body {
 }
 
 .screen-wrap {
+  position: relative;
   display: flex;
   justify-content: center;
   width: 100%;
@@ -452,19 +451,35 @@ body {
   to { transform: scale(1.15); }
 }
 
-/* ── Touch overlay: hidden on fine-pointer desktops unless enabled ────────── */
+/* ── Touch controls ───────────────────────────────────────────────────────── */
 
-#touch-controls,
-.touch-start { display: none; }
+/* app.js shows them by setting html[data-pad] to where they go: beside, below, below-wide or over the
+ * picture. It also sizes the picture and sets, from touch-layout.js, --tb (button size), --arrow (d-pad
+ * arrow size), --system (width of a system button), --side and --lift (distance from the side and bottom)
+ * and --texel (one game pixel). */
+#touch-controls { display: none; }
+
+html[data-pad] .screen-frame { position: absolute; }
+
+html[data-pad] #touch-controls {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 
 .touch-start {
   position: absolute;
   top: 8px;
-  left: 8px;
-  z-index: 7;
-  align-items: center;
-  height: 38px;
-  padding: 0 15px;
+  right: 8px;
+  width: var(--system);
+  height: 44px;
+  padding: 0;
   font: 800 10.5px/1 var(--font);
   letter-spacing: 0.12em;
   color: #0a0407;
@@ -485,111 +500,6 @@ body {
   transform: translateY(1px) scale(0.97);
   background: var(--plasma);
   border-color: #d6fbff;
-}
-
-#touch-controls {
-  position: absolute;
-  inset: 0;
-  z-index: 6;
-  pointer-events: none;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-}
-
-html[data-touch="on"] #touch-controls { display: block; }
-html[data-touch="on"] .touch-start { display: inline-flex; }
-
-@media (pointer: coarse), (hover: none), (max-width: 760px) {
-  html:not([data-touch="off"]) #touch-controls { display: block; }
-  html:not([data-touch="off"]) .touch-start { display: inline-flex; }
-}
-
-/* On touch layouts the pad lives in a panel BELOW the canvas so it never covers the title
- * menu, HUD or pitch. Short landscape phones keep the overlay (see the media query below);
- * embedded mobile pages scroll to the panel (the embed auto-height override lives after the
- * embed block near the end of this file). */
-html[data-touch="on"] .screen-frame {
-  overflow: visible;
-  border-radius: 5px 5px 0 0;
-}
-html[data-touch="on"] #touch-controls {
-  top: 100%;
-  left: 0;
-  right: 0;
-  bottom: auto;
-  height: var(--touch-h);
-  margin-top: 8px;
-  border: 1px solid rgba(255, 214, 196, 0.14);
-  border-radius: 12px;
-  background: linear-gradient(180deg, rgba(22, 8, 15, 0.94), rgba(8, 3, 8, 0.96));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
-html[data-touch="on"] .touch-start {
-  top: calc(100% + 14px);
-  left: 10px;
-}
-html[data-touch="on"] .screen-wrap {
-  margin-bottom: calc(var(--touch-h) + 12px);
-}
-
-@media (pointer: coarse), (hover: none), (max-width: 760px) {
-  html:not([data-touch="off"]) .screen-frame {
-    overflow: visible;
-    border-radius: 5px 5px 0 0;
-  }
-  html:not([data-touch="off"]) #touch-controls {
-    top: 100%;
-    left: 0;
-    right: 0;
-    bottom: auto;
-    height: var(--touch-h);
-    margin-top: 8px;
-    border: 1px solid rgba(255, 214, 196, 0.14);
-    border-radius: 12px;
-    background: linear-gradient(180deg, rgba(22, 8, 15, 0.94), rgba(8, 3, 8, 0.96));
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  }
-  html:not([data-touch="off"]) .touch-start {
-    top: calc(100% + 14px);
-    left: 10px;
-  }
-  html:not([data-touch="off"]) .screen-wrap {
-    margin-bottom: calc(var(--touch-h) + 12px);
-  }
-}
-
-/* Short landscape phones: overlay inside the screen so canvas + pad fit one viewport.
- * Must come after the panel rules with at least equal specificity so the override wins. */
-@media (max-height: 520px) and (orientation: landscape) {
-  html[data-touch="on"] .screen-frame,
-  html:not([data-touch="off"]) .screen-frame {
-    overflow: hidden;
-    border-radius: 5px;
-  }
-  html[data-touch="on"] #touch-controls,
-  html:not([data-touch="off"]) #touch-controls {
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: auto;
-    margin-top: 0;
-    border: 0;
-    border-radius: 0;
-    background: none;
-    box-shadow: none;
-  }
-  html[data-touch="on"] .touch-start,
-  html:not([data-touch="off"]) .touch-start {
-    top: 8px;
-    left: 8px;
-  }
-  html[data-touch="on"] .screen-wrap,
-  html:not([data-touch="off"]) .screen-wrap {
-    margin-bottom: 0;
-  }
 }
 
 .tbtn {
@@ -618,8 +528,9 @@ html[data-touch="on"] .screen-wrap {
   transition: background-color 0.07s ease, border-color 0.07s ease, transform 0.06s ease, box-shadow 0.07s ease, opacity 0.07s ease;
 }
 
+/* The arrows only light up for the direction held, which can change while the finger stays down. */
 .tbtn.is-down,
-.tbtn:active {
+.tbtn:not(.t-dir):active {
   background: rgba(224, 36, 71, 0.66);
   border-color: var(--crimson-hot);
   color: #fff;
@@ -630,16 +541,14 @@ html[data-touch="on"] .screen-wrap {
 .t-system {
   position: absolute;
   top: 8px;
-  right: 8px;
+  left: 8px;
   display: flex;
-  gap: 5px;
-  pointer-events: none;
+  gap: 4px;
 }
 
 .t-sys {
-  width: auto;
-  height: 40px;
-  padding: 0 14px;
+  width: var(--system);
+  height: 44px;
   border-radius: 999px;
   font-size: 10px;
   background: rgba(9, 4, 8, 0.7);
@@ -647,13 +556,14 @@ html[data-touch="on"] .screen-wrap {
 
 .dpad {
   position: absolute;
-  left: 9px;
-  bottom: 9px;
+  left: var(--side);
+  bottom: var(--lift);
   display: grid;
-  grid-template-columns: repeat(3, var(--tb));
-  grid-template-rows: repeat(3, var(--tb));
-  gap: 3px;
-  pointer-events: none;
+  grid-template-columns: repeat(3, var(--arrow));
+  grid-template-rows: repeat(3, var(--arrow));
+  gap: 4px;
+  pointer-events: auto; /* one control: the gaps and corners count too */
+  touch-action: none;
 }
 
 .d-up { grid-area: 1 / 2; }
@@ -670,23 +580,57 @@ html[data-touch="on"] .screen-wrap {
   background: rgba(245, 234, 214, 0.2);
 }
 
-.t-dir { font-size: 12px; border-radius: 10px; background: rgba(9, 4, 8, 0.58); }
+.t-dir { width: var(--arrow); height: var(--arrow); font-size: calc(var(--arrow) * 0.27); border-radius: 10px; background: rgba(9, 4, 8, 0.58); }
 
 .t-actions {
   position: absolute;
-  right: 9px;
-  bottom: 9px;
+  right: var(--side);
+  bottom: var(--lift);
   display: grid;
   grid-template-columns: repeat(2, var(--tb));
   gap: 4px;
-  pointer-events: none;
 }
 
-.t-act { border-radius: 14px; font-size: clamp(8.5px, 2.2vmin, 10.5px); letter-spacing: 0.02em; }
+.t-act { border-radius: 14px; font-size: calc(var(--tb) * 0.215); letter-spacing: 0.02em; }
 .a-shoot { background: rgba(178, 22, 52, 0.76); border-color: rgba(255, 130, 150, 0.75); }
 .a-pass { background: rgba(10, 44, 52, 0.66); border-color: rgba(92, 241, 255, 0.6); color: #d9fbff; }
 .a-tackle { background: rgba(52, 34, 10, 0.64); border-color: rgba(255, 180, 84, 0.6); color: #ffe6c2; }
-.a-rage { background: rgba(84, 12, 60, 0.72); border-color: rgba(255, 130, 214, 0.6); font-size: clamp(8px, 2vmin, 9.5px); }
+.a-rage { background: rgba(84, 12, 60, 0.72); border-color: rgba(255, 130, 214, 0.6); }
+
+/* Below an upright picture the system buttons form a row on top of the d-pad and the action buttons. */
+html[data-pad="below"] :is(.t-system, .touch-start) {
+  top: auto;
+  bottom: calc(var(--lift) + var(--tb) * 3 + 16px);
+}
+
+/* On a tablet they fit between the two. */
+html[data-pad="below-wide"] :is(.t-system, .touch-start) {
+  top: auto;
+  right: auto;
+  bottom: var(--lift);
+  left: 50%;
+  translate: -50% 0;
+}
+html[data-pad="below-wide"] .touch-start {
+  bottom: calc(var(--lift) + 52px);
+  width: calc(var(--system) * 2 + 4px);
+}
+
+/* Over the picture: PAUSE and MUTE sit between the blood meters and the score. In menus only SHOOT does
+ * anything, so START replaces the other buttons and leaves the menu readable. */
+html[data-pad="over"] .t-system {
+  top: 0;
+  left: 50%;
+  gap: calc(var(--texel) * 132 - var(--system));
+  translate: -50% 0;
+}
+html[data-pad="over"] .touch-start {
+  top: auto;
+  right: calc(var(--side) + var(--tb) + 4px);
+  bottom: var(--lift);
+}
+html[data-pad="over"] .tbtn:not(.is-down) { opacity: 0.6; } /* the match goes on underneath */
+html[data-pad="over"] .touch-start:not([hidden]) ~ .t-actions > :not(.a-shoot) { visibility: hidden; }
 
 /* ── Cabinet base ─────────────────────────────────────────────────────────── */
 
@@ -870,16 +814,31 @@ html[data-embed="1"] .cabinet {
 }
 html[data-embed="1"] .screen-frame::before { display: none; }
 
-/* Embedded pages on touch layouts: let the iframe scroll so the below-canvas pad stays
- * reachable (short landscape phones still use the in-screen overlay from the media query). */
-@media (pointer: coarse), (hover: none), (max-width: 760px) {
-  html[data-embed="1"] { height: auto; overflow: auto; }
-  html[data-embed="1"] body { height: auto; min-height: 100dvh; overflow: auto; }
-  html[data-embed="1"] .page { height: auto; min-height: 100dvh; padding: 4px; }
+/* ── Full screen for the game: playing by touch, or an embedded page with touch controls ── */
+
+html[data-full],
+html[data-full] body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+  background: #050206;
 }
-html[data-embed="1"][data-touch="on"] { height: auto; overflow: auto; }
-html[data-embed="1"][data-touch="on"] body { height: auto; min-height: 100dvh; overflow: auto; }
-html[data-embed="1"][data-touch="on"] .page { height: auto; min-height: 100dvh; padding: 4px; }
+html[data-full] :is(.backdrop, .masthead, .legend, .cabinet-marquee, .drips, .cabinet-base) { display: none; }
+html[data-full] .cabinet { border: 0; background: none; box-shadow: none; }
+html[data-full] .screen-wrap {
+  position: fixed;
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  width: auto;
+}
+
+/* A phone held sideways has little height: a one-line header leaves it to the picture and the controls. */
+@media (max-height: 520px) and (orientation: landscape) {
+  html[data-pad] :is(.eyebrow, .cabinet-marquee, .drips) { display: none; }
+  html[data-pad] .masthead { align-items: center; }
+  html[data-pad] .chrome { flex-direction: row; align-items: center; }
+  html[data-pad] .cabinet { padding-top: 8px; }
+}
 
 /* ── Reduced motion ───────────────────────────────────────────────────────── */
 

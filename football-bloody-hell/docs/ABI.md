@@ -68,10 +68,10 @@ Clarification for `fbh_set_difficulty`: returns `1` when applied (TITLE, difficu
 otherwise without changing state. The shell reads `fbh_get_difficulty` after calling it.
 
 Reduced motion: nothing on screen moves, blinks or pulses unless the match itself does. There is no
-screen shake, white hit flash, crowd flicker, heartbeat pulse or flying bats, and a goal glows slowly
-instead of flashing. Players, the Heart, its trail, particles, timers and the rage tint are drawn as
-usual, and the game plays exactly the same. The shell sets it from `prefers-reduced-motion` on load and
-whenever that setting changes; there is no button bit for it.
+screen shake, white hit flash, crowd flicker, heartbeat pulse or flying bats, a goal glows slowly
+instead of flashing, and the scorers hold their arms up instead of hopping. Players, the Heart, its trail,
+particles, timers and the rage tint are drawn as usual, and the game plays exactly the same. The shell sets
+it from `prefers-reduced-motion` on load and whenever that setting changes; there is no button bit for it.
 
 `fbh_step` slice rules:
 - The handle is claimed first, so an invalid/stale handle traps even if the frame slice is also
@@ -92,7 +92,7 @@ whenever that setting changes; there is no button bit for it.
 | 0 | `TITLE` | title screen + menu; simulation idle, ambient animation/audio runs |
 | 1 | `KICKOFF` | `KICKOFF_TICKS` set-piece countdown after a goal / start of half / golden goal |
 | 2 | `PLAY` | normal play |
-| 3 | `GOAL` | goal celebration (`GOAL_TICKS`); score already incremented; then kickoff, or RESULT if a team reached 5 |
+| 3 | `GOAL` | goal celebration (`GOAL_TICKS`): after the hit stop the scoring outfielders run to the corner below that goal by themselves and everyone else stops, whatever is held; score already incremented; then kickoff, or RESULT if a team reached 5 |
 | 4 | `HALF_TIME` | half-time breather overlay, then second-half kickoff with sides swapped |
 | 5 | `RESULT` | full-time / golden-goal result screen; confirm = rematch, PAUSE = title |
 | 6 | `PAUSED` | paused during KICKOFF/PLAY/GOLDEN_GOAL; simulation, clock, rage, charge, timers frozen; overlay drawn; audio still returns 546/547 frames (heartbeat/crowd bed continues; exact-zero audio is guaranteed only when muted) |
@@ -159,9 +159,25 @@ Queued presses: in play, a SHOOT, PASS or TACKLE edge that cannot act yet waits 
 (133 ms), not counting a hit stop.
 - SHOOT released before the Heart arrives is shot first time by whichever of that human's outfielders
   receives it. A charge still held goes with control to the receiver.
-- PASS without the Heart switches player at once, unless the loose Heart is about to reach the active
-  player; then it waits and plays a one-touch pass, or switches as soon as the Heart will not arrive.
+- PASS without the Heart switches player at once, even while the active player is stunned or sliding, unless
+  the loose Heart is about to reach that player and they can take it; then it waits and plays a one-touch
+  pass, or switches as soon as the Heart will not arrive.
 - TACKLE during the cooldown or a stun slides as soon as it can, unless the player has won the Heart.
+
+Aimed shots: releasing SHOOT aims for the player when they face the goal they attack, within 170 px of its
+line. Directions held set the facing as always: forward plus UP or DOWN picks that corner, forward alone the
+nearest spot between the posts. The aim point is 20 px inside the post for a tap and 13 px for a full charge, give
+or take 3.5 px. It is left alone, and the shot goes exactly where the player faces, when that spot is more
+than about 30 degrees off a straight facing or 50 off a diagonal one (70 level with the goal mouth). CPU shots,
+and those of a human's CPU-run teammate, are not touched by this.
+
+CPU slides: a CPU player that decides to slide first crouches for 24, 22 or 14 ticks (Practice, Normal, Brutal),
+heading for where the carrier will be by then, and drops the idea if the carrier gets 34 px away or loses the
+Heart, or if it is stunned or wins the Heart itself. Its slide bites within 12.5 px of the carrier, a human's
+within 17. A human's CPU-run teammate does the same, with the human reach, after 15 ticks in 2P and 6 in 1P, where
+no `!` is drawn over it. The crouch ends at once when a human takes that player over.
+
+Order within a tick: controlled players first, then CPU-run outfielders, then keepers, each P1's side first.
 
 Menus (`TITLE`): direction edges from **either** P1 or P2 are accepted. Confirm edges for
 TITLE/HALF_TIME/RESULT are P1 START, P1 SHOOT, or P2 START (P1 SHOOT lets touch SHOOT start,
@@ -178,8 +194,10 @@ Shell key mapping:
   title menu stays navigable with arrows.
 - 2P controls in match: Numpad 0 / Numpad Enter = P2 shoot, Numpad 1 = pass, Numpad 2 = tackle,
   Numpad 3 = rage, Numpad 7 = P2 start/confirm. Do not map Numpad 5 to direction or shoot.
-- Touch overlay sends P1 bits; SHOOT also confirms outside active play (TITLE, HALF_TIME, RESULT),
-  so touch can start/rematch/skip.
+- Touch controls send P1 bits. The d-pad is one control: the angle from its centre gives one or two
+  direction bits, never opposite ones, and none in the middle. A tap shorter than a tick is still sent
+  for one. SHOOT also confirms outside active play (TITLE, HALF_TIME, RESULT), so touch can
+  start/rematch/skip; START (bit 8) is shown there and in PAUSED only.
 - Shell must OR held keys per bit (W + ArrowUp then releasing W leaves UP held), ignore repeat
   events, clear all held keys on blur/visibilitychange, and call `fbh_set_buttons` before every
   step even when the mask is 0.
@@ -189,7 +207,7 @@ Shell key mapping:
 `fbh_state_hash` is a deterministic FNV-1a-style 64-bit mixing hash (`@overflow(wrap)` on every word
 fold: `h = (h ^ word) * 0x100000001b3`) over canonical deterministic state: PRNG state, reset seed,
 match serial, `frame_count`, phase and timers, scores, half, clock, mode, difficulty, menu
-selection, queued presses, all player/ball/pickup/tackle/charge/rage/blood fields, full particle
+selection, queued presses, all player/ball/pickup/tackle/wind-up/charge/rage/blood fields, full particle
 fields (x, y, vx, vy, life, max_life, color, size), full stain fields (x, y, r, life, max_life,
 seed), trail ring and counters, commentary buffers/counters, shake/hit-stop, deterministic
 audio-synth state (cadence carry, voices, noise, crowd, music timer and step) and the input latches

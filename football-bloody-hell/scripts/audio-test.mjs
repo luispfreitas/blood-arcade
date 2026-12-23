@@ -4,6 +4,7 @@
 // Usage: node scripts/audio-test.mjs
 
 import { AudioFifo, SOURCE_RATE } from '../web/audio-fifo.js';
+import { FramePacer } from '../web/frame-pacer.js';
 
 const TONE = 220;
 const SECONDS = 30;
@@ -15,6 +16,7 @@ const SETTLE = 1; // the first second includes the initial fade-in
  */
 function play({ block, deviceRate = SOURCE_RATE, fps = 60, jitter = 0.003, stall = 0, stallEvery = 0, drift = 0 }) {
   const fifo = new AudioFifo(deviceRate);
+  const pacer = new FramePacer();
   let seed = 1;
   const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff - 0.5;
   let sent = 0;
@@ -33,14 +35,10 @@ function play({ block, deviceRate = SOURCE_RATE, fps = 60, jitter = 0.003, stall
   const out = [];
   const fills = [];
   let nextFrame = 0;
-  let lastFrame = 0;
-  let owed = 0;
   let count = 0;
   for (let now = 0; now < SECONDS; now += (block / deviceRate) * (1 + drift)) {
     while (nextFrame <= now) {
-      owed += nextFrame - lastFrame;
-      lastFrame = nextFrame;
-      for (; owed >= 1 / 60 - 1e-9; owed -= 1 / 60) tick();
+      for (let steps = pacer.steps(nextFrame * 1000); steps > 0; steps--) tick();
       const late = stallEvery && ++count % stallEvery === 0 ? stall : 0;
       nextFrame += Math.max(0.001, 1 / fps + late + random() * 2 * jitter);
     }
@@ -72,6 +70,9 @@ const CASES = [
   ['large blocks (2048 at 48 kHz)', { block: 1408 }, 0],
   ['48 kHz device', { block: 1024, deviceRate: 48000 }, 0],
   ['144 Hz display', { block: 704, fps: 144, jitter: 0.002 }, 0],
+  // The pacer keeps one step per frame here, so the game runs 0.1% slow or fast on top of the device's error.
+  ['59.94 Hz, device 0.1% fast', { block: 704, fps: 59.94, jitter: 0, drift: -0.001 }, 0],
+  ['60.06 Hz, device 0.1% slow', { block: 704, fps: 60.06, jitter: 0, drift: 0.001 }, 0],
   ['device clock 0.1% fast', { block: 704, drift: -0.001 }, 0],
   ['device clock 0.1% slow', { block: 704, drift: 0.001 }, 0],
   ['40 ms stall every 5 s', { block: 704, stall: 0.04, stallEvery: 300 }, 3],

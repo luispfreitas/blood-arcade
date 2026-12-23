@@ -35,12 +35,16 @@ priv const COL_SKIN: u32 = 0xffc0d2e8
 priv const COL_HAIR: u32 = 0xff100a16
 priv const COL_CAPE: u32 = 0xff12081c
 priv const COL_SHADOW: u32 = 0xff09050e
+// Dull violet edge of Vampire FC: clear of the turf, but far below the Heart's bone rim.
+priv const COL_RIM: u32 = 0xff8a5a8c
 priv const COL_NET_BG: u32 = 0xff0c061e
 priv const COL_STAIN_A: u32 = 0xff1e107e
 priv const COL_STAIN_B: u32 = 0xff180e5e
 priv const COL_STAIN_C: u32 = 0xff180f45
 priv const COL_DARK_TICK: u32 = 0xff30181c
-priv const COL_LIT: [u32; 6] = [0xff3018d0, 0xff5544ff, 0xfff0e04c, 0xff30104a, 0xff4ac2ff, 0xff8a6aff]
+priv const COL_CYAN_DEEP: u32 = 0xff4b3d0e
+// The light of Plasma FC's maw. A true cyan bright enough to see would hide the Heart's bone rim in it.
+priv const COL_PLASMA_GLOW: u32 = 0xffff9400
 
 // The 9x8 Heart, one row per entry with the leftmost cell in bit 0.
 priv const HEART_ROWS: [u32; 8] = [0x0c6, 0x1ff, 0x1ff, 0x1ff, 0x0fe, 0x07c, 0x038, 0x010]
@@ -50,6 +54,10 @@ priv const BAT_WING_DOWN: [i32; 4] = [2, 3, 3, 2]
 
 // 4x4 ordered dither: how early each pixel of a tile steps up to the next brightness.
 priv const BAYER: [u32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+// The Blood Moon on the grass, and its craters as (x, y, radius) from its middle.
+priv const MOON_R: i32 = 78
+priv const MOON_CRATERS: [(i32, i32, i32); 4] = [(-34, -30, 15), (30, 24, 19), (-14, 46, 11), (36, -34, 8)]
 
 // What the ticker says while the commentator is quiet.
 priv const IDLE_LINES: [str; 3] = [
@@ -200,6 +208,10 @@ priv fn lit_channel(under: u32, c: u32, level: u32, shift: u32) -> u32 {
     base + (((255 - base) * light) >> 8)
 }
 
+priv fn lit_color(under: u32, c: u32, level: u32) -> u32 {
+    pack_rgb(lit_channel(under, c, level, 0), lit_channel(under, c, level, 8), lit_channel(under, c, level, 16))
+}
+
 /// Shines `c` on what is already drawn: `power` / 256 at the centre, fading to nothing at radius `r`.
 /// Light only ever adds, and it fades in dithered steps to match the pixel art.
 @inline(never)
@@ -215,8 +227,7 @@ priv fn draw_light(mut frame: [u32], cx: i32, cy: i32, r: i32, c: u32, power: u3
             let level = (smooth + BAYER[((y & 3) * 4 + (x & 3)).to_u32()] * 2) & ~31
             let idx = (y.to_u32() * FRAME_W + x.to_u32()).to_u64()
             if level == 0 || idx >= len { continue }
-            let under = frame[idx]
-            frame[idx] = pack_rgb(lit_channel(under, c, level, 0), lit_channel(under, c, level, 8), lit_channel(under, c, level, 16))
+            frame[idx] = lit_color(frame[idx], c, level)
         }
     }
 }
@@ -377,35 +388,47 @@ priv fn draw_clock_c(mut frame: [u32], s: State, cx: i32, y: i32, col: u32) {
 // World: stands, pitch, goals, entities
 // ---------------------------------------------------------------------------
 
-priv fn stand_cell(s: State, id: u32) -> u32 {
-    let h = rng_step((s.decor_tick() / 9) ^ id.wrapping_mul(2654435761))
-    if h % 5 == 0 {
-        COL_LIT[(h >> 8) % 6]
-    } else if h % 11 == 0 {
-        COL_STAND_B
-    } else {
-        COL_STAND_A
-    }
+/// The team whose goal and fans are at one end of the pitch.
+priv fn defending_team(s: State, left: bool) -> u32 {
+    if left == (s.dir[VAMPIRE] > 0.0) { VAMPIRE } else { PLASMA }
 }
 
-/// Four columns of blinking fans down each side of the screen.
+/// The color of seat `id`: a fan in the dimmed kit of the team defending that end, or nobody. Fans stay in
+/// their seats and stir one at a time, so the stands never pull the eye off the pitch.
+@inline(never)
+priv fn stand_cell(s: State, id: u32, left: bool) -> u32 {
+    let fan = rng_step(rng_step(id.wrapping_mul(2654435761)))
+    if fan % 4 == 0 { return if fan % 11 == 0 { COL_STAND_B } else { COL_STAND_A } }
+    let team = defending_team(s, left)
+    let kit = if team == VAMPIRE { COL_CRIMSON } else { COL_CYAN_DARK }
+    // Everyone keeps their own time: 24 ticks up, 24 down, so no stand ever flashes as one.
+    let beat = s.decor_tick().wrapping_add(fan >> 12) / 24
+    if s.phase is .Goal && s.goal_team is .Some(scorer) {
+        if scorer != team { return scale_color(kit, 1, 5) }
+        if beat & 1 == 0 { return if team == VAMPIRE { COL_BLOOD_BRIGHT } else { COL_CYAN } }
+        return kit
+    }
+    if beat % 16 == 0 { scale_color(kit, 7, 10) } else { scale_color(kit, 3 + (fan >> 8) % 3, 10) }
+}
+
+/// Four columns of fans down each side of the screen.
 priv fn draw_side_stands(mut frame: [u32], s: State) {
     for side in 0u32..2 {
         let base_x = if side == 0 { 3 } else { 479 }
         for col in 0u32..4 {
             for row in 0u32..35 {
                 let id = side * 4096 + row * 4 + col
-                fill_rect(mut frame, base_x + col.to_i32() * 8, 4 + row.to_i32() * 8, 5, 5, stand_cell(s, id))
+                fill_rect(mut frame, base_x + col.to_i32() * 8, 4 + row.to_i32() * 8, 5, 5, stand_cell(s, id, side == 0))
             }
         }
     }
 }
 
-/// One row of fans across the whole screen.
+/// One row of fans across the whole screen, changing sides at the halfway line.
 priv fn draw_strip_cells(mut frame: [u32], s: State, y: i32, row_id: u32) {
     for col in 0u32..63 {
         let id = 8192 + row_id * 128 + col
-        fill_rect(mut frame, 4 + col.to_i32() * 8, y, 5, 5, stand_cell(s, id))
+        fill_rect(mut frame, 4 + col.to_i32() * 8, y, 5, 5, stand_cell(s, id, col < 32))
     }
 }
 
@@ -419,6 +442,16 @@ priv fn draw_stands(mut frame: [u32], s: State) {
     let bat_col = if s.golden { COL_MOON } else { COL_CRIMSON_DARK }
     draw_bat(mut frame, 8 + cycle(t.wrapping_add(5), 1, 30), 62 + cycle(t, 7, 5), blink(t, 6), bat_col)
     draw_bat(mut frame, 496 - cycle(t.wrapping_add(17), 1, 30), 204 - cycle(t, 6, 6), blink(t, 5), bat_col)
+}
+
+/// The quarter circle at a corner of the pitch, inside the lines; `sx` and `sy` point into the field.
+priv fn draw_corner_arc(mut frame: [u32], x: i32, y: i32, sx: i32, sy: i32, col: u32) {
+    for dy in 2i32..10 {
+        for dx in 2i32..10 {
+            let d2 = dx * dx + dy * dy
+            if d2 <= 90 && d2 > 56 { put_px(mut frame, x + dx * sx, y + dy * sy, col) }
+        }
+    }
 }
 
 /// Wavy artery down the stripe seam at `x`; `seam` shifts the wave.
@@ -435,6 +468,40 @@ priv fn draw_vein(mut frame: [u32], x: i32, top: i32, bottom: i32, seam: i32, co
             fill_rect(mut frame, vx + 2, y + 5, 4, 1, col)
         }
     }
+}
+
+priv fn in_disc(x: i32, y: i32, cx: i32, cy: i32, r: i32) -> bool {
+    (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r
+}
+
+/// How strongly the Blood Moon lights the turf (dx, dy) away from its middle. The sun strikes it from the
+/// upper right, catching that limb and the far wall of each crater.
+priv fn moon_level(dx: i32, dy: i32) -> u32 {
+    if !in_disc(dx, dy, 0, 0, MOON_R) { return 0 }
+    if !in_disc(dx, dy, -4, 4, MOON_R) { return 84 }
+    for (cx, cy, r) in MOON_CRATERS {
+        if in_disc(dx, dy, cx, cy, r) { return if in_disc(dx, dy, cx + 2, cy - 2, r) { 20 } else { 72 } }
+    }
+    48
+}
+
+/// The Blood Moon as light on the grass, under the lines and players: nothing to hide the Heart, however
+/// big it is. Bats cross its face as shadows.
+priv fn draw_moonlight(mut frame: [u32], s: State, ox: i32, oy: i32) {
+    let mx = MID_X.to_i32() + ox
+    let my = MID_Y.to_i32() + oy
+    let len = frame.len()
+    for dy in -MOON_R..=MOON_R {
+        for dx in -MOON_R..=MOON_R {
+            let level = moon_level(dx, dy)
+            let idx = ((my + dy).to_u32() * FRAME_W + (mx + dx).to_u32()).to_u64()
+            if level > 0 && idx < len { frame[idx] = lit_color(frame[idx], COL_MOON, level) }
+        }
+    }
+    let t = s.decor_tick()
+    let flight = t.wrapping_mul(2)
+    draw_bat(mut frame, mx - 80 + cycle(flight, 1, 160), my - 50 + cycle(t, 5, 9), blink(t, 4), COL_BLACK)
+    draw_bat(mut frame, mx + 80 - cycle(flight.wrapping_add(60), 1, 160), my + 40 + cycle(t, 6, 11), blink(t, 5), COL_BLACK)
 }
 
 priv fn draw_pitch(mut frame: [u32], s: State, ox: i32, oy: i32) {
@@ -456,6 +523,7 @@ priv fn draw_pitch(mut frame: [u32], s: State, ox: i32, oy: i32) {
         let seam = pair * 2 + 1
         draw_vein(mut frame, pl + seam * 44, pt, pb, seam, vein)
     }
+    if s.golden { draw_moonlight(mut frame, s, ox, oy) }
     // plasma lines
     draw_rect_outline(mut frame, pl, pt, pr - pl, ph, line, 2)
     let midx = MID_X.to_i32() + ox
@@ -470,11 +538,10 @@ priv fn draw_pitch(mut frame: [u32], s: State, ox: i32, oy: i32) {
     draw_rect_outline(mut frame, pr - 24, midy - 26, 22, 52, dim, 2)
     fill_circle(mut frame, pl + 46, midy, 2, line)
     fill_circle(mut frame, pr - 46, midy, 2, line)
-    // corner arcs
-    ring_circle(mut frame, pl, pt, 9, 2, dim)
-    ring_circle(mut frame, pr, pt, 9, 2, dim)
-    ring_circle(mut frame, pl, pb, 9, 2, dim)
-    ring_circle(mut frame, pr, pb, 9, 2, dim)
+    draw_corner_arc(mut frame, pl, pt, 1, 1, dim)
+    draw_corner_arc(mut frame, pr - 1, pt, -1, 1, dim)
+    draw_corner_arc(mut frame, pl, pb - 1, 1, -1, dim)
+    draw_corner_arc(mut frame, pr - 1, pb - 1, -1, -1, dim)
 }
 
 priv fn draw_stains(mut frame: [u32], s: State, ox: i32, oy: i32) {
@@ -502,21 +569,30 @@ priv fn draw_stains(mut frame: [u32], s: State, ox: i32, oy: i32) {
     }
 }
 
+/// The fanged maw at one end, in the colors of the team defending it. In sudden death its jaws and heart
+/// turn gold, while the net, the light and the fans still say whose goal it is.
 priv fn draw_goal(mut frame: [u32], s: State, ox: i32, oy: i32, left: bool) {
     let gy0 = GOAL_Y0.to_i32() + oy
     let gy1 = GOAL_Y1.to_i32() + oy
     let x0 = ox + if left { PITCH_L.to_i32() - 14 } else { PITCH_R.to_i32() }
     // maw interior
     fill_rect(mut frame, x0, gy0, 14, gy1 - gy0, COL_NET_BG)
+    let (bright, kit, dark) = if defending_team(s, left) == VAMPIRE {
+        (COL_PINK, COL_CRIMSON, COL_CRIMSON_DARK)
+    } else {
+        (COL_CYAN, COL_CYAN_DARK, COL_CYAN_DEEP)
+    }
     let pulse = blink(s.decor_tick(), 8)
+    let beat = !s.reduced_motion && s.tick % 36 < 5
     let glow = if s.golden {
         if pulse { COL_GOLD } else { COL_LINE_GOLD }
-    } else if pulse {
-        COL_PINK
+    } else if pulse || beat {
+        bright
     } else {
-        COL_CRIMSON
+        kit
     }
-    let net = if pulse && !s.golden { COL_CRIMSON } else { COL_CRIMSON_DARK }
+    let net = if pulse && !s.golden { kit } else { dark }
+    let jaw = if s.golden { COL_LINE_GOLD } else { dark }
     // net grid
     for i in 0i32..3 {
         fill_rect(mut frame, x0 + 2 + i * 4, gy0 + 2, 1, gy1 - gy0 - 4, net)
@@ -527,14 +603,13 @@ priv fn draw_goal(mut frame: [u32], s: State, ox: i32, oy: i32, left: bool) {
     // heart in the net
     let heart_x = x0 + 7
     let heart_y = (gy0 + gy1) / 2
-    let beat = !s.reduced_motion && s.tick % 36 < 5
-    draw_heart(mut frame, heart_x, heart_y, 1, if beat { COL_BLOOD_BRIGHT } else { glow }, COL_PINK, COL_CRIMSON_DARK)
+    draw_heart(mut frame, heart_x, heart_y, 1, glow, bright, dark)
     if beat {
         ring_circle(mut frame, heart_x, heart_y, 7, 1, glow)
     }
     // fanged jaws
-    fill_rect(mut frame, x0 - 2, gy0 - 2, 17, 2, COL_CRIMSON_DARK)
-    fill_rect(mut frame, x0 - 2, gy1, 17, 2, COL_CRIMSON_DARK)
+    fill_rect(mut frame, x0 - 2, gy0 - 2, 17, 2, jaw)
+    fill_rect(mut frame, x0 - 2, gy1, 17, 2, jaw)
     fill_fang_down(mut frame, x0, gy0, 4, 6, COL_BONE)
     fill_fang_down(mut frame, x0 + 5, gy0, 4, 9, COL_BONE)
     fill_fang_down(mut frame, x0 + 10, gy0, 4, 5, COL_BONE)
@@ -546,37 +621,34 @@ priv fn draw_goal(mut frame: [u32], s: State, ox: i32, oy: i32, left: bool) {
     put_px(mut frame, x0 + 6, gy1 - 7, COL_WHITE)
 }
 
-priv fn draw_blood_moon(mut frame: [u32], s: State, ox: i32, oy: i32) {
-    let mx = MID_X.to_i32() + ox
-    let my = PITCH_T.to_i32() + 42 + oy
-    fill_circle(mut frame, mx, my, 28, COL_MOON_DARK)
-    fill_circle(mut frame, mx, my, 23, COL_MOON)
-    ring_circle(mut frame, mx, my, 23, 2, COL_BLOOD_BRIGHT)
-    fill_circle(mut frame, mx - 9, my - 7, 4, COL_MOON_DARK)
-    fill_circle(mut frame, mx + 8, my + 5, 5, COL_MOON_DARK)
-    fill_circle(mut frame, mx - 3, my + 11, 3, COL_MOON_DARK)
-    put_px(mut frame, mx - 12, my - 10, COL_PINK)
-    put_px(mut frame, mx - 11, my - 11, COL_PINK)
-    // bats circling the moon
-    let t = s.decor_tick()
-    let flight = t.wrapping_mul(2)
-    let right_bat = cycle(flight, 1, 80) - 40
-    let left_bat = 40 - cycle(flight.wrapping_add(30), 1, 80)
-    draw_bat(mut frame, mx + right_bat, my - 22 + cycle(t, 5, 9), blink(t, 4), COL_BLACK)
-    draw_bat(mut frame, mx + left_bat, my - 13 + cycle(t, 6, 11), blink(t, 5), COL_BLACK)
+/// Where the Heart was, from the oldest remembered tick (0) to the newest; past that, where it is now.
+priv fn trail_spot(s: State, k: u32) -> (f32, f32) {
+    if k >= s.trail_count { return (s.ball.x, s.ball.y) }
+    let dot = s.trail[(s.trail_head + TRAIL_COUNT - s.trail_count + k) % TRAIL_COUNT]
+    (dot.x, dot.y)
 }
 
-/// The streak behind a moving Heart: thin and dark at the tail, thick at the head.
+/// The streak behind a moving Heart: thin and dark at the tail, thick at the head. A fast shot covers more
+/// than its own width in a tick, so the gap from each spot to the next is filled in.
 priv fn draw_trail(mut frame: [u32], s: State, ox: i32, oy: i32) {
     let rocket = s.ball.rocket > 0
     let n = s.trail_count
     if n < 2 || (len_xy(s.ball.vx, s.ball.vy) < 1.6 && !rocket) { return }
     for k in 0..n {
-        let dot = s.trail[(s.trail_head + TRAIL_COUNT - n + k) % TRAIL_COUNT]
         let growth = k.to_i32() * (if rocket { 6 } else { 3 }) / n.to_i32()
         let bright = if rocket && !s.reduced_motion { k & 1 == 0 } else { k * 2 >= n }
         let col = if bright { COL_BLOOD_B } else { COL_CRIMSON_DARK }
-        fill_circle(mut frame, dot.x.to_i32() + ox, dot.y.to_i32() + oy, 1 + growth, col)
+        let (x, y) = trail_spot(s, k)
+        let (next_x, next_y) = trail_spot(s, k + 1)
+        let gap = dist_xy(x, y, next_x, next_y)
+        let along = 0.0f32
+        while along <= gap {
+            let part = if gap > 0.0 { along / gap } else { 0.0 }
+            let spot_x = (x + (next_x - x) * part).to_i32() + ox
+            let spot_y = (y + (next_y - y) * part).to_i32() + oy
+            fill_circle(mut frame, spot_x, spot_y, 1 + growth, col)
+            along += 2.0
+        }
     }
 }
 
@@ -605,26 +677,37 @@ priv fn draw_bag(mut frame: [u32], s: State, ox: i32, oy: i32) {
     put_px(mut frame, bx - 9, by - 2, COL_GOLD)
 }
 
-/// Draws one sprite around (x, y). Sprites are written facing right: `flip` mirrors them, and
-/// `flat` paints every part in one color.
+/// Draws one sprite around (x, y). Sprites are written facing right: `flip` mirrors them, `flat` paints
+/// every part in one color, and `rim` grows every part that many pixels, though not below its feet.
 @derive(Copy)
 priv struct Pen {
     x: i32
     y: i32
     flip: bool = false
     flat: Option<u32> = .None
+    rim: i32 = 0
 }
 
 @inline(never)
 priv fn Pen.rect(pen: Pen, mut frame: [u32], dx: i32, dy: i32, w: i32, h: i32, c: u32) {
     let x = if pen.flip { pen.x - dx - w + 1 } else { pen.x + dx }
-    fill_rect(mut frame, x, pen.y + dy, w, h, pen.flat ?? c)
+    fill_rect(mut frame, x - pen.rim, pen.y + dy - pen.rim, w + 2 * pen.rim, h + pen.rim, pen.flat ?? c)
 }
 
 @inline(never)
 priv fn Pen.ellipse(pen: Pen, mut frame: [u32], dx: i32, dy: i32, rx: i32, ry: i32, c: u32) {
     let x = if pen.flip { pen.x - dx } else { pen.x + dx }
-    fill_ellipse(mut frame, x, pen.y + dy, rx, ry, pen.flat ?? c)
+    fill_ellipse(mut frame, x, pen.y + dy, rx + pen.rim, ry + pen.rim, pen.flat ?? c)
+}
+
+/// A speed line. It trails the player rather than being part of them, so it gets no rim.
+priv fn Pen.streak(pen: Pen, mut frame: [u32], dx: i32, dy: i32, w: i32, h: i32, c: u32) {
+    if pen.rim == 0 { pen.rect(mut frame, dx, dy, w, h, c) }
+}
+
+/// A bar lying along a dive: it starts `from` pixels toward `side` (-1 up the screen, 1 down) and runs on.
+priv fn Pen.bar(pen: Pen, mut frame: [u32], side: i32, dx: i32, from: i32, w: i32, length: i32, c: u32) {
+    pen.rect(mut frame, dx, if side < 0 { 1 - from - length } else { from }, w, length, c)
 }
 
 priv fn Pen.dot(pen: Pen, mut frame: [u32], dx: i32, dy: i32, c: u32) { pen.rect(mut frame, dx, dy, 1, 1, c) }
@@ -649,37 +732,117 @@ priv fn depth_order(s: State) -> [u32; 6] {
     order
 }
 
+/// How a player carries themselves.
+@derive(Copy, Eq)
+priv enum Mood {
+    Playing
+    /// Their side has just scored: arms up.
+    Cheering
+    /// Their side has just been scored against: head down.
+    Beaten
+}
+
+/// The mood after a goal sets in when the hit stop ends.
+priv fn mood_of(s: State, p: Player) -> Mood {
+    if s.phase is .Goal && s.hitstop == 0 && s.goal_team is .Some(scorer) {
+        if p.team == scorer { .Cheering } else { .Beaten }
+    } else {
+        .Playing
+    }
+}
+
+/// How high cheering player `i` is off the ground: a hop every 16 ticks, or none with reduced motion.
+priv fn hop_height(s: State, i: u32) -> i32 {
+    let t = (s.step_in_phase.wrapping_add(i * 5) % 16).to_i32()
+    if s.reduced_motion || t >= 8 { 0 } else { t * (8 - t) / 3 }
+}
+
+/// Which way a keeper is throwing itself, -1 up the screen or 1 down: at a hard shot about to reach it or
+/// just past it, for a moment after a save, and as it slides to rest when beaten.
+priv fn dive_side(s: State, p: Player) -> Option<i32> {
+    if !p.is_keeper() { return .None }
+    let d = s.dir[p.team]
+    let closing = -s.ball.vx * d
+    let away = (s.ball.x - p.x) * d
+    let min_speed = if s.phase is .Goal && s.goal_team is .Some(scorer) && scorer != p.team {
+        0.05
+    } else if p.flash > 0 {
+        0.35
+    } else if s.ball.owner is .None && closing > 5.0 && away > -40.0 && away < closing * 9.0 {
+        0.7
+    } else {
+        return .None
+    }
+    if p.vy.abs() < min_speed { .None } else if p.vy < 0.0 { .Some(-1) } else { .Some(1) }
+}
+
 priv fn draw_player(mut frame: [u32], s: State, i: u32, ox: i32, oy: i32) {
     let p = s.players[i]
     let px = p.x.to_i32() + ox
     let py = p.y.to_i32() + oy
-    fill_ellipse(mut frame, px, py + 8, 6, 2, COL_SHADOW)
+    if dive_side(s, p) is .Some(_) {
+        fill_ellipse(mut frame, px, py + 7, 5, 9, COL_SHADOW)
+    } else {
+        fill_ellipse(mut frame, px, py + 8, 6, 2, COL_SHADOW)
+    }
     if s.rage[p.team] > 0 {
         draw_rage_aura(mut frame, s.decor_tick(), i, px, py)
     }
-    let pen = Pen { x: px, y: py, flat: if p.flash > 0 && !s.reduced_motion { .Some(COL_WHITE) } else { .None } }
+    let flashing = p.flash > 0 && !s.reduced_motion
+    if p.team == VAMPIRE && !flashing {
+        // The cape, hair and legs are as dark as the turf, so the whole pose first goes down a pixel larger.
+        draw_pose(mut frame, s, i, Pen { x: px, y: py, flat: .Some(COL_RIM), rim: 1 })
+    }
+    draw_pose(mut frame, s, i, Pen { x: px, y: py, flat: if flashing { .Some(COL_WHITE) } else { .None } })
+}
+
+/// Player `i` in whatever pose the moment calls for, drawn with `start` turned the way the player looks.
+priv fn draw_pose(mut frame: [u32], s: State, i: u32, start: Pen) {
+    let p = s.players[i]
+    let pen = start
     if p.stun > 0 {
         draw_knocked_down(mut frame, s.decor_tick(), p.team, pen)
     } else if p.tackle_ticks > 0 {
         let (look_x, look_y) = look_along(p.tackle_dx, p.tackle_dy)
         pen.flip = look_x < 0
         draw_sliding(mut frame, s.decor_tick(), p.team, pen, look_x != 0, look_y)
+    } else if dive_side(s, p) is .Some(side) {
+        pen.flip = s.dir[p.team] < 0.0
+        if p.team == VAMPIRE { draw_vampire_dive(mut frame, pen, side) } else { draw_plasma_dive(mut frame, pen, side) }
     } else {
+        let mood = mood_of(s, p)
+        let is_running = p.vx * p.vx + p.vy * p.vy > 0.04
         let (look_x, look_y) = look_along(p.face_x, p.face_y)
+        if mood is .Cheering | .Beaten && !is_running {
+            // Turned to the crowd in front.
+            look_x = 0
+            look_y = 1
+            if mood is .Cheering { pen.y -= hop_height(s, i) }
+        }
         pen.flip = look_x < 0
         if p.team == VAMPIRE {
-            draw_vampire(mut frame, p, pen, look_x.abs(), look_y)
+            draw_vampire(mut frame, p, pen, look_x.abs(), look_y, mood)
         } else {
-            draw_plasma(mut frame, p, pen, look_x.abs(), look_y, cycle(s.decor_tick() / 8 + i, 1, 2))
+            draw_plasma(mut frame, p, pen, look_x.abs(), look_y, mood, cycle(s.decor_tick() / 8 + i, 1, 2))
         }
         if p.kick_anim > 0 {
-            let kx = px + (p.face_x * 8.0).to_i32()
-            let ky = py + (p.face_y * 6.0).to_i32()
+            let kx = pen.x + (p.face_x * 8.0).to_i32()
+            let ky = pen.y + (p.face_y * 6.0).to_i32()
             put_px(mut frame, kx, ky, COL_WHITE)
             put_px(mut frame, kx + 1, ky - 1, COL_AMBER)
             put_px(mut frame, kx - 1, ky + 1, COL_AMBER)
         }
     }
+}
+
+/// The warning over a CPU player about to slide.
+priv fn draw_windup_mark(mut frame: [u32], p: Player, ox: i32, oy: i32) {
+    if p.windup == 0 { return }
+    let x = p.x.to_i32() + ox
+    let y = p.y.to_i32() + oy - 20
+    fill_rect(mut frame, x - 2, y - 1, 5, 11, COL_BLACK)
+    fill_rect(mut frame, x - 1, y, 3, 5, COL_AMBER)
+    fill_rect(mut frame, x - 1, y + 6, 3, 3, COL_AMBER)
 }
 
 /// The marker and charge bar over a player, drawn after every sprite so nobody covers them.
@@ -741,8 +904,8 @@ priv fn draw_sliding(mut frame: [u32], t: u32, team: u32, pen: Pen, sideways: bo
     }
     // On a diagonal the head leads and the legs trail by a couple of pixels.
     let lead = look_y * 2
-    pen.rect(mut frame, -16, 1 - lead * 2, 7, 1, streak)
-    pen.rect(mut frame, -14, 4 - lead * 2, 6, 1, COL_CRIMSON_DARK)
+    pen.streak(mut frame, -16, 1 - lead * 2, 7, 1, streak)
+    pen.streak(mut frame, -14, 4 - lead * 2, 6, 1, COL_CRIMSON_DARK)
     if team == VAMPIRE {
         pen.rect(mut frame, -16, -3 - lead, 12, 6, COL_CAPE)
         pen.rect(mut frame, -5, -2, 10, 6, COL_CRIMSON)
@@ -766,8 +929,8 @@ priv fn draw_sliding(mut frame: [u32], t: u32, team: u32, pen: Pen, sideways: bo
 priv fn draw_sliding_upright(mut frame: [u32], streak: u32, team: u32, pen: Pen, look_y: i32) {
     let down = look_y > 0
     let streak_y = if down { -16 } else { 10 }
-    pen.rect(mut frame, -2, streak_y, 1, 7, streak)
-    pen.rect(mut frame, 2, streak_y, 1, 6, COL_CRIMSON_DARK)
+    pen.streak(mut frame, -2, streak_y, 1, 7, streak)
+    pen.streak(mut frame, 2, streak_y, 1, 6, COL_CRIMSON_DARK)
     if team == VAMPIRE {
         pen.rect(mut frame, -5, if down { -10 } else { 2 }, 11, 9, COL_CAPE)
         pen.rect(mut frame, -4, -4, 9, 8, COL_CRIMSON)
@@ -796,41 +959,93 @@ priv fn stride(p: Player, rate: f32) -> i32 {
     if moving { (p.anim * rate).to_i32() & 1 } else { 0 }
 }
 
+/// How far a CPU player sinks into a crouch while it winds up a slide, in pixels.
+priv fn crouch_depth(p: Player) -> i32 { if p.windup > 0 { 3 } else { 0 } }
+
 /// Vampire FC: crimson jersey, black cape, pale face, fangs. `side` is 1 when facing right at all;
 /// `look_y` is -1 with the back to us and 1 facing us.
-priv fn draw_vampire(mut frame: [u32], p: Player, pen: Pen, side: i32, look_y: i32) {
+priv fn draw_vampire(mut frame: [u32], p: Player, pen: Pen, side: i32, look_y: i32, mood: Mood) {
     let step = stride(p, 0.5)
     let flutter = stride(p, 0.6)
     let profile = side == 1 && look_y == 0
     let away = look_y < 0
-    if !away { draw_cape(mut frame, pen, side, look_y, flutter) }
-    // legs + boots, striding fore and aft in profile
+    let crouch = crouch_depth(p)
+    let body = pen
+    body.y += crouch
+    if !away { draw_cape(mut frame, body, side, look_y, flutter) }
+    // legs + boots, striding fore and aft in profile, and bent and spread in a crouch
     let (rear, front) = if profile { (-3 - step * 2, 1 + step * 2) } else { (-4 - step, 1 + step) }
-    pen.rect(mut frame, rear, 3, 3, 5, COL_CAPE)
-    pen.rect(mut frame, front, 3, 3, 5, COL_CAPE)
-    pen.rect(mut frame, rear, 8, 3, 2, COL_CRIMSON_DARK)
-    pen.rect(mut frame, front, 8, 3 + side, 2, COL_CRIMSON_DARK)
+    pen.rect(mut frame, rear - crouch, 3 + crouch, 3, 5 - crouch, COL_CAPE)
+    pen.rect(mut frame, front + crouch, 3 + crouch, 3, 5 - crouch, COL_CAPE)
+    pen.rect(mut frame, rear - crouch, 8, 3, 2, COL_CRIMSON_DARK)
+    pen.rect(mut frame, front + crouch, 8, 3 + side, 2, COL_CRIMSON_DARK)
     // torso
-    pen.rect(mut frame, -4, -4, 9, 8, COL_CRIMSON)
-    pen.rect(mut frame, -4, -4, 2, 8, COL_CRIMSON_DARK)
+    body.rect(mut frame, -4, -4, 9, 8, COL_CRIMSON)
+    body.rect(mut frame, -4, -4, 2, 8, COL_CRIMSON_DARK)
     if !away {
-        pen.dot(mut frame, side * 2, -3, COL_BONE)
-        pen.dot(mut frame, 2 + side, -2, COL_BLACK)
+        body.dot(mut frame, side * 2, -3, COL_BONE)
+        body.dot(mut frame, 2 + side, -2, COL_BLACK)
     }
-    if away { draw_cape(mut frame, pen, side, look_y, flutter) }
-    // arms, the leading one raised to strike; the cape hides them from behind
-    let raised: i32 = if p.kick_anim > 0 || p.charging { 3 } else { 0 }
-    if !away { pen.rect(mut frame, -6, -3, 2, 5, COL_CRIMSON_DARK) }
-    if !away || raised > 0 { pen.rect(mut frame, 5, -3 - raised, 2, 5, COL_CRIMSON_DARK) }
+    if away { draw_cape(mut frame, body, side, look_y, flutter) }
+    draw_vampire_arms(mut frame, p, body, away, mood)
     if p.kick_anim > 0 {
         pen.rect(mut frame, 2 + side * 3, 5 + look_y * 3, 4, 2, COL_BONE)
     }
-    draw_vampire_head(mut frame, pen, side, look_y)
-    if p.is_keeper() {
+    if mood is .Beaten {
+        // chin on chest: mostly hair
+        body.rect(mut frame, -3 + side, -8, 7, 6, COL_SKIN)
+        body.rect(mut frame, -4 + side, -9, 9, 5, COL_HAIR)
+    } else {
+        draw_vampire_head(mut frame, body, side, look_y)
+    }
+    if p.is_keeper() && mood is .Playing {
         // gloves, reaching the way the keeper faces
         pen.rect(mut frame, -8 + side * 2, 1, 3, 3, COL_AMBER)
         pen.rect(mut frame, 6 + side, 1 - side * 2, 3, 3, COL_AMBER)
     }
+}
+
+/// Arms at the sides, the leading one raised to strike; both go up to cheer and hang limp when beaten.
+priv fn draw_vampire_arms(mut frame: [u32], p: Player, pen: Pen, away: bool, mood: Mood) {
+    let hand = if p.is_keeper() { COL_AMBER } else { COL_SKIN }
+    if mood is .Cheering {
+        for x in [-7i32, 6] {
+            pen.rect(mut frame, x, -11, 2, 9, COL_CRIMSON)
+            pen.rect(mut frame, x, -13, 2, 3, hand)
+        }
+    } else if mood is .Beaten {
+        for x in [-6i32, 5] {
+            pen.rect(mut frame, x, -2, 2, 6, COL_CRIMSON_DARK)
+            pen.rect(mut frame, x, 4, 2, 2, hand)
+        }
+    } else {
+        // The cape hides them from behind.
+        let raised: i32 = if p.kick_anim > 0 || p.charging { 3 } else { 0 }
+        if !away { pen.rect(mut frame, -6, -3, 2, 5, COL_CRIMSON_DARK) }
+        if !away || raised > 0 { pen.rect(mut frame, 5, -3 - raised, 2, 5, COL_CRIMSON_DARK) }
+    }
+}
+
+/// A Vampire keeper at full stretch toward `side`, leaning out into the pitch, with the cape streaming behind.
+priv fn draw_vampire_dive(mut frame: [u32], pen: Pen, side: i32) {
+    pen.bar(mut frame, side, -7, -13, 8, 12, COL_CAPE)
+    pen.bar(mut frame, side, -7, -14, 8, 1, COL_CRIMSON_DARK)
+    // legs + boots
+    pen.bar(mut frame, side, -4, -12, 3, 8, COL_CAPE)
+    pen.bar(mut frame, side, 1, -11, 3, 7, COL_CAPE)
+    pen.bar(mut frame, side, -5, -15, 3, 3, COL_CRIMSON)
+    pen.bar(mut frame, side, 1, -14, 3, 3, COL_CRIMSON)
+    // torso
+    pen.bar(mut frame, side, -3, -5, 7, 9, COL_CRIMSON)
+    pen.bar(mut frame, side, -3, -5, 2, 9, COL_CRIMSON_DARK)
+    // arms, then the head between them, then the gloves
+    pen.bar(mut frame, side, -3, 3, 2, 9, COL_CRIMSON)
+    pen.bar(mut frame, side, 5, 2, 2, 9, COL_CRIMSON)
+    pen.bar(mut frame, side, -1, 3, 6, 6, COL_SKIN)
+    pen.bar(mut frame, side, -1, 3, 3, 7, COL_HAIR)
+    pen.bar(mut frame, side, 3, 6, 1, 1, COL_BLOOD_BRIGHT)
+    pen.bar(mut frame, side, -4, 12, 4, 4, COL_AMBER)
+    pen.bar(mut frame, side, 4, 11, 4, 4, COL_AMBER)
 }
 
 /// The cape hangs behind the shoulders: streaming back in profile, over the whole back when facing away.
@@ -875,31 +1090,74 @@ priv fn draw_vampire_head(mut frame: [u32], pen: Pen, side: i32, look_y: i32) {
 }
 
 /// Plasma FC: bone-white blood cell whose cyan nucleus rolls the way it looks, with wiggling arms.
-priv fn draw_plasma(mut frame: [u32], p: Player, pen: Pen, side: i32, look_y: i32, wiggle: i32) {
+priv fn draw_plasma(mut frame: [u32], p: Player, pen: Pen, side: i32, look_y: i32, mood: Mood, wiggle: i32) {
     let step = stride(p, 0.5)
-    pen.rect(mut frame, -4 + step, 5, 3, 4, COL_CYAN_DARK)
-    pen.rect(mut frame, 1 - step, 5, 3, 4, COL_CYAN_DARK)
-    pen.rect(mut frame, -4 + step, 8, 3 + side, 2, COL_CYAN)
-    pen.rect(mut frame, 1 - step, 8, 3 + side, 2, COL_CYAN)
-    pen.ellipse(mut frame, 0, -2, 7, 8, COL_CYAN_DARK)
-    pen.ellipse(mut frame, 0, -2, 6, 7, COL_BONE)
+    let crouch = crouch_depth(p)
+    for x in [-4i32 + step - crouch, 1 - step + crouch] {
+        pen.rect(mut frame, x, 5, 3, 4, COL_CYAN_DARK)
+        pen.rect(mut frame, x, 8, 3 + side, 2, COL_CYAN)
+    }
+    let body = pen
+    body.y += crouch
+    body.ellipse(mut frame, 0, -2, 7, 8, COL_CYAN_DARK)
+    body.ellipse(mut frame, 0, -2, 6, 7, COL_BONE)
     let eye_x = side * 2
     let eye_y = -2 + look_y * 2
-    pen.ellipse(mut frame, eye_x, eye_y, 4, 5, COL_CYAN)
-    pen.ellipse(mut frame, eye_x + side, eye_y + look_y, 2, 3, COL_BONE_DIM)
-    pen.dot(mut frame, -3, -5, COL_WHITE)
-    pen.dot(mut frame, -2, -6, COL_WHITE)
+    body.ellipse(mut frame, eye_x, eye_y, 4, 5, COL_CYAN)
+    body.ellipse(mut frame, eye_x + side, eye_y + look_y, 2, 3, COL_BONE_DIM)
+    body.dot(mut frame, -3, -5, COL_WHITE)
+    body.dot(mut frame, -2, -6, COL_WHITE)
     if look_y >= 0 {
-        pen.dot(mut frame, -2 + side * 3, -4 + look_y, COL_CYAN_DARK)
-        pen.dot(mut frame, 2 + side * 3, -4 + look_y, COL_CYAN_DARK)
+        body.dot(mut frame, -2 + side * 3, -4 + look_y, COL_CYAN_DARK)
+        body.dot(mut frame, 2 + side * 3, -4 + look_y, COL_CYAN_DARK)
     }
-    pen.rect(mut frame, -9, -2 - wiggle, 2, 3, COL_CYAN_DARK)
-    pen.rect(mut frame, 7, -3 + wiggle, 2, 3, COL_CYAN_DARK)
-    if p.is_keeper() {
-        // gloves, reaching the way the keeper faces
-        pen.rect(mut frame, -10 + side * 2, 0, 3, 3, COL_AMBER)
-        pen.rect(mut frame, 7 + side, -side * 2, 3, 3, COL_AMBER)
+    draw_plasma_arms(mut frame, p, body, side, mood, wiggle)
+}
+
+/// Wiggling arms with the keeper's gloves; both go up to cheer and hang limp when beaten.
+priv fn draw_plasma_arms(mut frame: [u32], p: Player, pen: Pen, side: i32, mood: Mood, wiggle: i32) {
+    let hand = if p.is_keeper() { COL_AMBER } else { COL_CYAN }
+    if mood is .Cheering {
+        for x in [-9i32, 8] {
+            pen.rect(mut frame, x, -11, 2, 9, COL_CYAN_DARK)
+            pen.rect(mut frame, x, -13, 2, 3, hand)
+        }
+    } else if mood is .Beaten {
+        // heavy eyelids over a nucleus that has sunk to the floor
+        pen.rect(mut frame, -5, -6, 11, 5, COL_BONE)
+        pen.rect(mut frame, -4, -1, 9, 1, COL_CYAN_DARK)
+        for x in [-9i32, 8] {
+            pen.rect(mut frame, x, 0, 2, 5, COL_CYAN_DARK)
+            pen.rect(mut frame, x, 5, 2, 2, hand)
+        }
+    } else {
+        pen.rect(mut frame, -9, -2 - wiggle, 2, 3, COL_CYAN_DARK)
+        pen.rect(mut frame, 7, -3 + wiggle, 2, 3, COL_CYAN_DARK)
+        if p.is_keeper() {
+            // gloves, reaching the way the keeper faces
+            pen.rect(mut frame, -10 + side * 2, 0, 3, 3, COL_AMBER)
+            pen.rect(mut frame, 7 + side, -side * 2, 3, 3, COL_AMBER)
+        }
     }
+}
+
+/// A Plasma keeper at full stretch toward `side`: the cell pulled long, its nucleus at the front.
+priv fn draw_plasma_dive(mut frame: [u32], pen: Pen, side: i32) {
+    // legs + feet
+    pen.bar(mut frame, side, -4, -13, 3, 7, COL_CYAN_DARK)
+    pen.bar(mut frame, side, 1, -12, 3, 7, COL_CYAN_DARK)
+    pen.bar(mut frame, side, -5, -15, 3, 3, COL_CYAN)
+    pen.bar(mut frame, side, 1, -14, 3, 3, COL_CYAN)
+    // arms and gloves
+    pen.bar(mut frame, side, -4, 3, 2, 9, COL_CYAN_DARK)
+    pen.bar(mut frame, side, 5, 2, 2, 9, COL_CYAN_DARK)
+    pen.bar(mut frame, side, -5, 12, 4, 4, COL_AMBER)
+    pen.bar(mut frame, side, 4, 11, 4, 4, COL_AMBER)
+    pen.ellipse(mut frame, 0, 0, 5, 10, COL_CYAN_DARK)
+    pen.ellipse(mut frame, 0, 0, 4, 9, COL_BONE)
+    pen.ellipse(mut frame, 1, side * 4, 3, 4, COL_CYAN)
+    pen.ellipse(mut frame, 1, side * 5, 1, 2, COL_BONE_DIM)
+    pen.dot(mut frame, 3, side * 6, COL_CYAN_DARK)
 }
 
 priv fn draw_charge_bar(mut frame: [u32], t: u32, charge: f32, px: i32, y: i32) {
@@ -995,9 +1253,6 @@ priv fn draw_goal_bats(mut frame: [u32], s: State) {
 priv fn draw_lights(mut frame: [u32], s: State, ox: i32, oy: i32) {
     draw_goal_light(mut frame, s, ox, oy, true)
     draw_goal_light(mut frame, s, ox, oy, false)
-    if s.golden {
-        draw_light(mut frame, MID_X.to_i32() + ox, PITCH_T.to_i32() + 42 + oy, 110, COL_MOON, 120)
-    }
     if s.bag_active {
         draw_light(mut frame, s.bag_x.to_i32() + ox, s.bag_y.to_i32() + oy, 30, COL_BLOOD_BRIGHT, 90 + swell(s.decor_tick(), 60) / 2)
     }
@@ -1009,12 +1264,19 @@ priv fn draw_lights(mut frame: [u32], s: State, ox: i32, oy: i32) {
     draw_ball_light(mut frame, s, ox, oy)
 }
 
-/// A maw breathes slowly, and flares in the scorers' color when it swallows the Heart. With reduced
-/// motion that light rises and falls gently instead of bursting out.
+/// The power of a light the Heart is often seen against. The rage tint brightens the turf by itself, so
+/// these step back under it to keep the Heart's rim clear.
+priv fn State.glow_power(s: State, power: u32) -> u32 {
+    if s.is_raging() { power / 2 } else { power }
+}
+
+/// A maw breathes slowly in its team's color, and flares in the scorers' color when it swallows the Heart.
+/// With reduced motion that light rises and falls gently instead of bursting out.
 priv fn draw_goal_light(mut frame: [u32], s: State, ox: i32, oy: i32, left: bool) {
     let x = ox + if left { PITCH_L.to_i32() - 4 } else { PITCH_R.to_i32() + 4 }
     let y = MID_Y.to_i32() + oy
-    draw_light(mut frame, x, y, 54, if s.golden { COL_GOLD } else { COL_BLOOD_BRIGHT }, 80 + swell(s.decor_tick(), 72) / 3)
+    let own = if defending_team(s, left) == VAMPIRE { COL_BLOOD_BRIGHT } else { COL_PLASMA_GLOW }
+    draw_light(mut frame, x, y, 54, own, s.glow_power(80 + swell(s.decor_tick(), 72) / 3))
     if s.phase is .Goal && s.goal_team is .Some(scorer) && (s.ball.x < MID_X) == left {
         let left_over = GOAL_TICKS - std.num.min(s.step_in_phase, GOAL_TICKS)
         let color = if scorer == VAMPIRE { COL_BLOOD_BRIGHT } else { COL_PLASMA_A }
@@ -1032,16 +1294,16 @@ priv fn draw_ball_light(mut frame: [u32], s: State, ox: i32, oy: i32) {
     let y = s.ball.y.to_i32() + oy
     if s.ball.rocket == 0 {
         let since_beat = std.num.min(since_heartbeat(s), 12)
-        draw_light(mut frame, x, y + 2, 32, COL_BLOOD_BRIGHT, 60 + (12 - since_beat) * 3)
+        draw_light(mut frame, x, y + 2, 32, COL_BLOOD_BRIGHT, s.glow_power(60 + (12 - since_beat) * 3))
         return
     }
     let n = s.trail_count
     for k in 0..n {
         if k % 3 != 0 { continue }
-        let dot = s.trail[(s.trail_head + TRAIL_COUNT - n + k) % TRAIL_COUNT]
-        draw_light(mut frame, dot.x.to_i32() + ox, dot.y.to_i32() + oy, 14 + k.to_i32(), COL_BLOOD_BRIGHT, 48 + k * 4)
+        let (dot_x, dot_y) = trail_spot(s, k)
+        draw_light(mut frame, dot_x.to_i32() + ox, dot_y.to_i32() + oy, 14 + k.to_i32(), COL_BLOOD_BRIGHT, 48 + k * 4)
     }
-    draw_light(mut frame, x, y, 46, COL_BLOOD_A, 84)
+    draw_light(mut frame, x, y, 46, COL_BLOOD_A, s.glow_power(84))
 }
 
 priv fn draw_world(mut frame: [u32], s: State, ox: i32, oy: i32) {
@@ -1051,15 +1313,9 @@ priv fn draw_world(mut frame: [u32], s: State, ox: i32, oy: i32) {
     draw_lights(mut frame, s, ox, oy)
     draw_goal(mut frame, s, ox, oy, true)
     draw_goal(mut frame, s, ox, oy, false)
-    if s.golden {
-        draw_blood_moon(mut frame, s, ox, oy)
-    }
     draw_trail(mut frame, s, ox, oy)
     draw_bag(mut frame, s, ox, oy)
     for i in depth_order(s) { draw_player(mut frame, s, i, ox, oy) }
-    // The Heart goes over every player: losing sight of it is worse than a wrong overlap.
-    draw_ball(mut frame, s, ox, oy)
-    for i in 0..PLAYER_COUNT { draw_player_status(mut frame, s, i, ox, oy) }
     draw_particles(mut frame, s, ox, oy)
 }
 
@@ -1201,8 +1457,8 @@ priv fn draw_sound_status(mut frame: [u32], s: State, y: i32) {
 }
 
 priv fn draw_kickoff_overlay(mut frame: [u32], s: State) {
-    // Kept clear of the Heart and both formations: above them, or below when the moon is up there.
-    let y = if s.golden { 210 } else { 48 }
+    // Kept above the Heart and both formations.
+    let y = 48
     draw_panel(mut frame, 126, y, 260, 45)
     if s.golden {
         draw_text_outline_c(mut frame, 256, y + 8, "BLOOD MOON", COL_GOLD, COL_BLACK, 3)
@@ -1300,13 +1556,13 @@ priv fn draw_result_overlay(mut frame: [u32], s: State) {
 // Title screen
 // ---------------------------------------------------------------------------
 
-/// Height of the ECG trace at a point of its 128-pixel beat.
+/// Height of the ECG trace at a point of its 128-pixel beat. Its spikes fit between the tagline and the menu.
 priv fn ecg_height(ph: u32) -> i32 {
     match ph / 4 {
-        15 | 19 => -2,
-        16 => 4,
-        17 => -10,
-        18 => 5,
+        15 | 19 => -1,
+        16 => 3,
+        17 => -6,
+        18 => 4,
         _ => 0,
     }
 }
@@ -1356,9 +1612,10 @@ priv fn difficulty_label(d: Difficulty, selected: bool) -> str {
 priv fn draw_menu_row(mut frame: [u32], s: State, item: MenuItem, y: i32) {
     let selected = s.menu_item == item
     if selected {
-        fill_rect(mut frame, 108, y - 5, 296, 20, COL_DEEP)
-        draw_rect_outline(mut frame, 108, y - 5, 296, 20, COL_AMBER, 1)
-        fill_fang_right(mut frame, 116 + cycle(s.decor_tick(), 6, 2), y, 6, 9, COL_GOLD)
+        // Three pixels clear above and below the 14-pixel text.
+        fill_rect(mut frame, 108, y - 4, 296, 22, COL_DEEP)
+        draw_rect_outline(mut frame, 108, y - 4, 296, 22, COL_AMBER, 1)
+        fill_fang_right(mut frame, 116 + cycle(s.decor_tick(), 6, 2), y + 2, 6, 9, COL_GOLD)
     }
     let label = match item {
         .OnePlayer => "KICK OFF - 1 PLAYER",
@@ -1388,9 +1645,9 @@ priv fn draw_title(mut frame: [u32], s: State) {
     draw_logo(mut frame, s)
     draw_text_c(mut frame, 256, 100, "THE BEAUTIFUL GAME NEEDS A TRANSFUSION.", COL_BONE, 1)
     draw_panel(mut frame, 92, 120, 328, 76)
-    draw_menu_row(mut frame, s, .OnePlayer, 132)
-    draw_menu_row(mut frame, s, .TwoPlayers, 154)
-    draw_menu_row(mut frame, s, .Difficulty, 176)
+    draw_menu_row(mut frame, s, .OnePlayer, 129)
+    draw_menu_row(mut frame, s, .TwoPlayers, 151)
+    draw_menu_row(mut frame, s, .Difficulty, 173)
     let col = if blink(t, 20) { COL_GOLD } else { COL_BONE_DIM }
     draw_text_outline_c(mut frame, 256, 204, "PRESS ENTER TO KICK OFF", col, COL_BLACK, 2)
     // controls summary
@@ -1416,10 +1673,17 @@ priv fn draw_match_screen(mut frame: [u32], s: State) {
     if s.phase is .Goal && !s.reduced_motion {
         draw_goal_bats(mut frame, s)
     }
-    // BLOODY HELL! screen tint over the world (HUD and ticker stay crisp)
+    // BLOODY HELL! screen tint over the world (the Heart, HUD and ticker stay crisp)
     if s.is_raging() && s.phase is .Play | .GoldenGoal | .Kickoff | .Goal {
         tint_crimson(mut frame)
     }
+    // The Heart goes over every player, the splatter and the tint: losing sight of it is worse than a wrong overlap.
+    for p in s.players {
+        // It warns a person to dodge, so nobody needs it over a teammate who is after the CPU.
+        if is_human_team(s, other_team(p.team)) { draw_windup_mark(mut frame, p, ox, oy) }
+    }
+    draw_ball(mut frame, s, ox, oy)
+    for i in 0..PLAYER_COUNT { draw_player_status(mut frame, s, i, ox, oy) }
     draw_hud(mut frame, s)
     draw_ticker(mut frame, s)
     match s.phase {

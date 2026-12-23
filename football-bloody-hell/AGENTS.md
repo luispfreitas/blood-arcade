@@ -10,10 +10,12 @@ procedural in Blood.
 
 - `game/` — Blood core: `main.blood` (ABI v1 exports), `sim.blood` (fixed-step 60 Hz
   simulation), `render.blood` (framebuffer), `audio.blood` (32768 Hz stereo synth),
-  `types.blood`, `package.blood`, and `game_tests.blood` (75 Blood tests: `test "..." { ... }`,
+  `types.blood`, `package.blood`, and `game_tests.blood` (120 Blood tests: `test "..." { ... }`,
   run with `blood test`).
 - `web/` — static shell: `index.html`, `app.js`, `style.css`, `audio-worklet.js`,
   `audio-fifo.js` (jitter buffer shared by the worklet and the ScriptProcessor fallback),
+  `frame-pacer.js` (game steps per display frame), `touch-layout.js` (place and size of the picture and
+  the touch controls; `style.css` positions them from the values `app.js` sets on `<html>`),
   `site-adapter.js`, plus the committed build artifact `football-bloody-hell.wasm`.
 - `docs/SPEC.md` — game/presentation requirements. `docs/ABI.md` — authoritative wasm ABI v1
   (exports, slice rules, constants, phases, input bits, match flow, state hash). READ IT before
@@ -25,6 +27,8 @@ procedural in Blood.
   Playwright; no npm deps).
 - `scripts/audio-test.mjs` — Node playback test of `web/audio-fifo.js` under realistic timing
   (no npm deps, no sound).
+- `scripts/pacing-test.mjs` — Node test of `web/frame-pacer.js` across display rates and timers
+  (no npm deps).
 - `scripts/capture-frames.mjs` — deterministic direct-framebuffer 512x288 PNG captures
   (`docs/screenshots/frame-*.png`) using only the public wasm ABI.
 - `workspace.blood` — pins the single-package workspace to toolchain `0.0.19`.
@@ -49,6 +53,7 @@ blood check && blood lint && blood test
 node scripts/smoke.mjs                # ABI, 600 tick loop, determinism, goal reachability, mute, set_muted/set_difficulty, perf, sizes
 node scripts/browser-test.mjs         # static server + headless Chromium, console/network checks, screenshots
 node scripts/audio-test.mjs           # playback glitches under realistic display/device timing
+node scripts/pacing-test.mjs          # even steps per frame at the right speed, 30 to 240 Hz
 ```
 
 - `scripts/build.sh` prints raw/gzip-9 artifact size, verifies zero imports, all required ABI
@@ -80,7 +85,10 @@ node scripts/audio-test.mjs           # playback glitches under realistic displa
   `frameCount`, pause via P (PAUSED phase 6 + frozen clock), mute via M toggles `flags` bit0,
   and a second coarse-pointer context (390x844, touch) shows `#touch-controls`, taps
   `[data-btn="shoot"]` (starts the match via core confirm) and `[data-btn="up"]`; a third context
-  checks that `prefers-reduced-motion` reaches the core on load and live. It saves
+  checks that `prefers-reduced-motion` reaches the core on load and live. The `layout.*` checks measure
+  the page in play on the `TOUCH_SCREENS` sizes (controls on screen and >= 44 px, nothing over goals or
+  meters, picture size, page away) and what brings it back; the `dpad.*` checks steer with real CDP
+  touches and read the mask per tick. It saves
   screenshots into `docs/screenshots/` even on failures. On a partial/stub wasm ABI the strict
   real-game transition/mute/Numpad5/touch-start checks are skipped with an explicit note
   (derived from missing wasm exports, not stub quirks). Timing is not asserted (no flaky
@@ -108,7 +116,25 @@ node scripts/audio-test.mjs           # playback glitches under realistic displa
   advance simulation. Unbounded uptime counters use wrapping arithmetic so near-2^32 ticks never
   trap.
 - **Reduced motion:** decorations in `render.blood` animate from `s.decor_tick()`, never `s.tick`, so
-  they stand still when it is on. Anything driven by another timer must check `s.reduced_motion`.
+  they stand still when it is on. Anything driven by another timer must check `s.reduced_motion`
+  (the hop in a goal celebration does). Players may still run then: the simulation never reads the flag.
+- **Sound never affects play:** effects must not draw on `s.rng`. A state field that only sound uses still
+  goes into the state hash (`ball.boards_quiet`, for example).
+- **Seeing the Heart comes first:** `draw_match_screen` draws it after the players, splatter and rage tint. Keep
+  its bone rim at 4.5:1 or better against the turf (a test checks both ends, the middle and the moon).
+- **New player poses** go in `draw_pose` and draw through its `Pen`; Vampire FC's rim and the white hit flash
+  then come for free. Use `Pen.streak` for speed lines, which get no rim.
+- **Human help stays human:** aim help belongs in `human_shot`, never in `do_shoot`, which CPU players and a
+  human's CPU-run teammate share. CPU slides must wind up first (`Player.windup`); human slides start at once.
+- **The teammate is not the CPU opponent:** a human's CPU-run outfielder defends and runs through the `mate_*`
+  functions; `ai_support` and `ai_is_chaser` are the CPU side's. People act before CPU-run players
+  in `play_step`; otherwise player 2's teammate gets an edge in 2P. After tuning either, check 1P win rates on all
+  three difficulties and that 2P stays even.
+- **Touch:** the d-pad is one control: its arrows are pictures, and the angle from its centre picks
+  one of eight directions. Controls never cover a goal or a meter in play, and START shows only where it
+  does something. The desktop page (no pad) must not change when the touch layout does.
+- **Frame pacing:** steps per display frame come only from `web/frame-pacer.js`. It may run the game at
+  most 0.2% off real time, because `audio-fifo.js` has to follow; run both timing tests after a change.
 - Audio cadence: 546/547 frames every tick; any 60 consecutive ticks within a reset epoch sum to
   32,768. `fbh_reset` restarts the cadence at carry 0, so a window straddling reset is exempt.
 - **Commit the wasm artifact** (`web/football-bloody-hell.wasm`) whenever the core changes;

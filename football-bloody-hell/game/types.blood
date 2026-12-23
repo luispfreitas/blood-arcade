@@ -32,6 +32,11 @@ priv const HIT_FLASH_TICKS: u32 = 4
 /// How long a press waits for the moment it can act (133 ms).
 priv const INPUT_QUEUE_TICKS: u32 = 8
 
+/// The smallest sudden change in the Heart's speed (pixels per tick) that makes the boards thud.
+priv const FIRM_BOUNCE: f32 = 3.5
+/// Ticks the boards then stay quiet, so a corner thuds once and not once per wall.
+priv const BOARDS_QUIET_TICKS: u32 = 10
+
 // Teams index every `[_; 2]` in State. Player `team * TEAM_SIZE + slot` is that team's `slot`:
 // the keeper, then outfielders 1 and 2.
 priv const VAMPIRE: u32 = 0
@@ -74,6 +79,10 @@ priv const GOAL_Y1: f32 = 184.0
 priv const GOAL_DEPTH: f32 = 14.0
 priv const BALL_R: f32 = 4.2
 priv const PLAYER_R: f32 = 6.0
+// After a clearance the keeper leaves the Heart alone for this many ticks, and for the first few of them it
+// is over the heads of the other team, or whoever stands on the keeper would take it out of its hands.
+priv const CLEARANCE_LOCK: u32 = 14
+priv const CLEARANCE_OVERHEAD: u32 = 6
 // How close the Heart must be for a keeper to catch it or smother a dribbler.
 priv const KEEPER_REACH: f32 = 9.5
 // How close a loose Heart must be for an outfielder to take it.
@@ -109,7 +118,6 @@ priv const COL_GOLD: u32 = 0xff6ad8ff
 priv const COL_WHITE: u32 = 0xffffffff
 priv const COL_PINK: u32 = 0xff8a6aff
 priv const COL_MOON: u32 = 0xff3a3ac8
-priv const COL_MOON_DARK: u32 = 0xff20145a
 priv const COL_STAND_A: u32 = 0xff100a1a
 priv const COL_STAND_B: u32 = 0xff181024
 
@@ -284,7 +292,8 @@ pub struct Player {
     stun: u32 = 0
     kick_anim: u32 = 0
     hold: u32 = 0
-    ai_timer: u32 = 0
+    /// Ticks a CPU player stays crouched before the slide it is about to make.
+    windup: u32 = 0
     flash: u32 = 0
 }
 
@@ -307,6 +316,7 @@ pub fn Player.halt(mut p: Player) {
     p.vx = 0.0
     p.vy = 0.0
     p.tackle_ticks = 0
+    p.windup = 0
     p.clear_charge()
 }
 
@@ -330,15 +340,21 @@ pub struct Ball {
     vy: f32 = 0.0
     /// Index of the player in possession.
     owner: Option<u32> = .None
-    /// The player who cannot touch the Heart for `lock_ticks`, because they just played it.
+    /// The player who cannot touch the Heart for `lock_ticks`, because they just played it. A keeper's
+    /// clearance starts out over the opponents' heads too.
     lock_player: Option<u32> = .None
     lock_ticks: u32 = 0
     rocket: u32 = 0
     last_team: Option<u32> = .None
+    /// Ticks until a bounce can be heard again.
+    boards_quiet: u32 = 0
 }
 
 pub fn Ball.is_locked_for(b: Ball, player: u32) -> bool {
-    b.lock_ticks > 0 && b.lock_player == .Some(player)
+    let .Some(kicker) = b.lock_player else { return false }
+    if kicker == player { return b.lock_ticks > 0 }
+    let is_clearance = kicker % TEAM_SIZE == KEEPER && kicker / TEAM_SIZE != player / TEAM_SIZE
+    is_clearance && b.lock_ticks > CLEARANCE_LOCK - CLEARANCE_OVERHEAD
 }
 
 @derive(Copy)
@@ -386,7 +402,7 @@ pub fn Voice.Kind.id(k: Voice.Kind) -> u32 {
 }
 
 /// One synth voice; a voice with no kind is free. `t` counts samples up to `len`; f0 and f1 are
-/// phase steps per sample unless the kind says otherwise; `pan` runs from -6 (right) to 6 (left).
+/// phase steps per sample unless the kind says otherwise; `pan` runs from -6 (left) to 6 (right).
 @derive(Copy)
 pub struct Voice {
     kind: Option<Voice.Kind> = .None

@@ -151,12 +151,14 @@ function scriptMask(i) {
 
 // Attacking heuristic for the 1P Practice goal-reachability check.
 // 160-tick cycle: dribble straight toward the opponent goal, charge SHOOT from tick 80..109
-// (30 ticks), release at tick 110 to shoot from near the goal mouth. `dir` is RIGHT in the first
+// (30 ticks), holding UP or DOWN as well for the last 6 of them to pick a corner, and release at tick 110
+// to shoot from near the goal mouth. The corner changes every cycle. `dir` is RIGHT in the first
 // half and LEFT after the half-time side swap.
 function attackMask(t, dir = BTN.RIGHT) {
   let m = dir;
   const c = t % 160;
   if (c >= 80 && c < 110) m |= BTN.SHOOT;
+  if (c >= 104 && c < 110) m |= t % 320 < 160 ? BTN.UP : BTN.DOWN;
   return m;
 }
 

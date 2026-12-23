@@ -458,6 +458,336 @@ function phaseLabel(p) {
 }
 
 // ---------------------------------------------------------------------------
+// Touch: real touches through the DevTools protocol, and where the controls sit
+// ---------------------------------------------------------------------------
+
+const PAUSED = 6;
+const RESULT = 5;
+const DIRECTION_NAMES = ['UP', 'DOWN', 'LEFT', 'RIGHT', 'SHOOT', 'PASS', 'TACKLE', 'RAGE', 'START', 'PAUSE', 'MUTE'];
+const maskName = (mask) => DIRECTION_NAMES.filter((_, bit) => mask & (1 << bit)).join('+') || 'none';
+
+/* What the controls must leave visible, in game pixels: x0, y0, x1, y1. */
+const KEEP_CLEAR = [
+  ['left goal', 22, 118, 36, 186],
+  ['right goal', 476, 118, 490, 186],
+  ['Vampire meter', 6, 2, 149, 35],
+  ['Plasma meter', 363, 2, 506, 35],
+];
+const PITCH = ['pitch', 36, 46, 476, 258];
+
+/* minWidth: the picture may not get narrower than this in a match. overPitch: there is no room beside or below it. */
+const TOUCH_SCREENS = [
+  { name: 'phone sideways', width: 844, height: 390, minWidth: 600 },
+  { name: 'phone sideways with toolbar', width: 844, height: 340, minWidth: 590 },
+  { name: 'small phone sideways', width: 667, height: 375, minWidth: 430 },
+  { name: 'phone upright', width: 390, height: 844, minWidth: 390 },
+  { name: 'tablet sideways', width: 1024, height: 768, minWidth: 1024 },
+  { name: 'tablet upright', width: 768, height: 1024, minWidth: 768 },
+  { name: 'embedded, phone sideways', width: 844, height: 390, minWidth: 600, embed: true },
+  { name: 'embedded, phone upright', width: 360, height: 203, minWidth: 340, embed: true, overPitch: true },
+];
+
+async function openTouchPage(browser, origin, bucket, { width, height, embed = false }, prepare = null) {
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  const page = await context.newPage();
+  instrument(page, origin, bucket);
+  if (prepare) await page.addInitScript(prepare);
+  await page.goto(`${origin}/${embed ? '?embed=1' : ''}`, { waitUntil: 'load', timeout: 15000 });
+  await page.waitForFunction(() => document.documentElement.dataset.fbhReady === 'true', undefined, { timeout: 15000 });
+  const cdp = await context.newCDPSession(page);
+  /** type: touchStart, touchMove, touchEnd or touchCancel; points: every finger that is down (when lifting, the ones that lift). */
+  const touch = (type, points = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  const centre = async (selector) => {
+    const box = await page.locator(selector).boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: box.width };
+  };
+  const tap = async (selector) => {
+    const { x, y } = await centre(selector);
+    await touch('touchStart', [{ x, y }]);
+    await page.waitForTimeout(60);
+    await touch('touchEnd');
+  };
+  return { context, page, touch, centre, tap };
+}
+
+/** The visible controls, the picture and the page around them, in CSS px. */
+async function touchGeometry(page) {
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  return await page.evaluate(() => {
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    };
+    const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+    const controls = [...document.querySelectorAll('#touch-controls [data-btn], #touch-start')].filter(shown);
+    return {
+      picture: box(document.getElementById('game')),
+      controls: controls.map((el) => ({ name: el.dataset.btn || 'start', size: Math.min(el.offsetWidth, el.offsetHeight), ...box(el) })),
+      header: shown(document.querySelector('.masthead')),
+      scrolls: document.documentElement.scrollHeight > innerHeight || document.documentElement.scrollWidth > innerWidth,
+      width: innerWidth,
+      height: innerHeight,
+    };
+  });
+}
+
+/** Controls that are missing, partly off screen or too small to hit. */
+function controlProblems(view, expected) {
+  const names = view.controls.map((c) => c.name);
+  const problems = expected.filter((name) => !names.includes(name)).map((name) => `${name} is not shown`);
+  for (const c of view.controls) {
+    if (c.left < -0.5 || c.top < -0.5 || c.right > view.width + 0.5 || c.bottom > view.height + 0.5) problems.push(`${c.name} is off screen`);
+    if (c.size < 44) problems.push(`${c.name} is smaller than 44px`);
+  }
+  return problems;
+}
+
+/** Controls lying over any of the given parts of the picture. */
+function coverProblems(view, areas) {
+  const { left, top } = view.picture;
+  const texel = (view.picture.right - left) / 512;
+  const problems = [];
+  for (const [name, x0, y0, x1, y1] of areas) {
+    for (const c of view.controls) {
+      const apart = c.right <= left + x0 * texel || c.left >= left + x1 * texel || c.bottom <= top + y0 * texel || c.top >= top + y1 * texel;
+      if (!apart) problems.push(`${c.name} covers the ${name}`);
+    }
+  }
+  return problems;
+}
+
+function check(name, problems, detail) {
+  if (problems.length) fail(name, problems.slice(0, 6).join('; '));
+  else pass(name, detail);
+}
+
+const PLAY_CONTROLS = ['pause', 'mute', 'up', 'down', 'left', 'right', 'shoot', 'pass', 'tackle', 'rage'];
+
+async function checkTouchScreen(browser, origin, bucket, screen) {
+  const { context, page, tap } = await openTouchPage(browser, origin, bucket, screen);
+  try {
+    const label = `layout.${screen.width}x${screen.height}${screen.embed ? '.embed' : ''}`;
+    const title = await touchGeometry(page);
+    check(`${label}.title`, controlProblems(title, ['up', 'down', 'shoot', 'start']), `${screen.name}: every control needed on the title is on screen`);
+
+    await tap('#touch-start');
+    if ((await waitHookNumber(page, 'phase', (v) => v === 2, 6000)) === null) {
+      fail(`${label}.start`, 'touching START on the title did not lead to PLAY');
+      return;
+    }
+    const play = await touchGeometry(page);
+    const width = play.picture.right - play.picture.left;
+    const problems = [...controlProblems(play, PLAY_CONTROLS), ...coverProblems(play, screen.overPitch ? KEEP_CLEAR : [...KEEP_CLEAR, PITCH])];
+    if (play.controls.some((c) => c.name === 'start')) problems.push('START is shown during play');
+    if (play.header) problems.push('the page header is shown during play');
+    if (play.scrolls) problems.push('the page scrolls');
+    if (width < screen.minWidth) problems.push(`the picture is only ${width.toFixed(0)}px wide`);
+    check(`${label}.play`, problems, `${screen.name}: ${width.toFixed(0)}px picture, all controls on screen and clear of the ${screen.overPitch ? 'goals and meters' : 'pitch, goals and meters'}`);
+  } finally {
+    await context.close();
+  }
+}
+
+/** Page script: logs the mask the core gets on every tick in window.__masks, also when one frame runs two ticks. */
+function logMasks() {
+  window.__masks = [];
+  const instantiate = WebAssembly.instantiateStreaming;
+  WebAssembly.instantiateStreaming = async (...args) => {
+    const { module, instance } = await instantiate(...args);
+    const setButtons = (handle, mask) => {
+      window.__masks.push(mask);
+      return instance.exports.fbh_set_buttons(handle, mask);
+    };
+    return { module, instance: { exports: { ...instance.exports, fbh_set_buttons: setButtons } } };
+  };
+}
+
+async function checkDpad(browser, origin, bucket) {
+  const { context, page, touch, centre, tap } = await openTouchPage(browser, origin, bucket, { width: 390, height: 844 }, logMasks);
+  try {
+    await tap('#touch-start');
+    await waitHookNumber(page, 'phase', (v) => v === 2, 6000);
+    await touchGeometry(page);
+    const pad = await centre('.dpad');
+    const shoot = { ...(await centre('[data-btn="shoot"]')), id: 2 };
+    /** A thumb in the given direction (degrees, clockwise from the right), `far` pad radii from the centre. */
+    const thumb = (degrees, far = 0.7) => ({
+      x: pad.x + (Math.cos((degrees * Math.PI) / 180) * far * pad.width) / 2,
+      y: pad.y + (Math.sin((degrees * Math.PI) / 180) * far * pad.width) / 2,
+      id: 1,
+    });
+    const expectMask = async (problems, label, expected) => {
+      await page.waitForTimeout(60);
+      const [mask, lit] = await page.evaluate(() => [
+        window.__fbh.buttons(),
+        [...document.querySelectorAll('.dpad .is-down')].reduce((sum, el) => sum + { up: 1, down: 2, left: 4, right: 8 }[el.dataset.btn], 0),
+      ]);
+      if (mask !== expected) problems.push(`${label}: ${maskName(mask)}, expected ${maskName(expected)}`);
+      else if (lit !== (expected & 15)) problems.push(`${label}: arrows lit for ${maskName(lit)}`);
+    };
+    const eight = [[0, 8], [45, 10], [90, 2], [135, 6], [180, 4], [225, 5], [270, 1], [315, 9]];
+
+    const roll = [];
+    await touch('touchStart', [thumb(0)]);
+    for (const [degrees, expected] of eight) {
+      await touch('touchMove', [thumb(degrees - 20)]);
+      await touch('touchMove', [thumb(degrees)]);
+      await expectMask(roll, `rolled to ${degrees} degrees`, expected);
+    }
+    await touch('touchEnd');
+    await expectMask(roll, 'lifted', 0);
+    check('dpad.roll', roll, 'one thumb rolled through all eight directions, and the arrows lit up for each');
+
+    const between = [];
+    for (const [degrees, expected] of eight.filter(([degrees]) => degrees % 90)) {
+      await touch('touchStart', [thumb(degrees, 1.1)]);
+      await expectMask(between, `pressed at ${degrees} degrees`, expected);
+      await touch('touchEnd');
+    }
+    await touch('touchStart', [thumb(0, 0.05)]);
+    await expectMask(between, 'pressed the centre', 0);
+    await touch('touchEnd');
+    check('dpad.press', between, 'pressing between two arrows moves diagonally; the centre does nothing');
+
+    const hold = [];
+    await touch('touchStart', [thumb(-45)]);
+    await touch('touchMove', [thumb(-45, 3)]);
+    await expectMask(hold, 'slid off the pad', 9);
+    await touch('touchStart', [thumb(-45, 3), shoot]);
+    await expectMask(hold, 'SHOOT pressed as well', 9 | 16);
+    await touch('touchMove', [thumb(180), shoot]);
+    await expectMask(hold, 'rolled left with SHOOT held', 4 | 16);
+    await touch('touchEnd', [shoot]);
+    await expectMask(hold, 'SHOOT lifted', 4);
+    await touch('touchEnd');
+    await expectMask(hold, 'thumb lifted', 0);
+    check('dpad.hold', hold, 'a direction survives leaving the pad and works together with SHOOT');
+
+    // Down and up again before the next tick can look: the tap must still reach one.
+    const masks = await page.evaluate(async ({ x, y }) => {
+      const pad = document.querySelector('.dpad');
+      const options = { pointerId: 77, pointerType: 'touch', bubbles: true, clientX: x, clientY: y };
+      window.__masks.length = 0;
+      pad.dispatchEvent(new PointerEvent('pointerdown', options));
+      pad.dispatchEvent(new PointerEvent('pointerup', options));
+      await new Promise((done) => setTimeout(done, 150));
+      return window.__masks;
+    }, thumb(-90));
+    const ups = masks.filter((mask) => mask === 1).length;
+    if (ups === 1 && masks[0] === 1) pass('dpad.quick_tap', 'a tap shorter than one tick moved UP for exactly one');
+    else fail('dpad.quick_tap', `a very quick UP tap reached ${ups} of ${masks.length} ticks, expected exactly the first`);
+
+    const release = [];
+    for (const event of ['blur', 'pagehide', 'visibilitychange']) {
+      await touch('touchStart', [thumb(0)]);
+      await page.evaluate((type) => {
+        if (type !== 'visibilitychange') return window.dispatchEvent(new Event(type));
+        Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+        document.dispatchEvent(new Event(type));
+        delete document.hidden;
+        return document.dispatchEvent(new Event(type));
+      }, event);
+      await expectMask(release, `after ${event}`, 0);
+      await touch('touchMove', [thumb(20)]);
+      await expectMask(release, `thumb moved after ${event}`, 0);
+      await touch('touchEnd');
+    }
+    await touch('touchStart', [thumb(0)]);
+    await touch('touchCancel');
+    await expectMask(release, 'after a cancelled touch', 0);
+    check('dpad.release', release, 'blur, page hide, a hidden tab and a cancelled touch let go of the direction');
+  } finally {
+    await context.close();
+  }
+}
+
+/** Every way in and out of the full-screen touch layout. */
+async function checkTouchSwitches(browser, origin, bucket) {
+  const { context, page, touch, centre, tap } = await openTouchPage(browser, origin, bucket, { width: 844, height: 390 });
+  try {
+    await tap('#touch-start');
+    await waitHookNumber(page, 'phase', (v) => v === 2, 6000);
+    const hasStart = (view) => view.controls.some((c) => c.name === 'start');
+
+    await tap('[data-btn="pause"]');
+    await waitHookNumber(page, 'phase', (v) => v === PAUSED, 2000);
+    const paused = await touchGeometry(page);
+    const pausedProblems = controlProblems(paused, ['start', 'pause']);
+    await tap('#touch-start');
+    const resumed = await waitHookNumber(page, 'phase', (v) => v !== PAUSED, 2000);
+    if (resumed === null) pausedProblems.push('START did not resume');
+    if (hasStart(await touchGeometry(page))) pausedProblems.push('START stayed after resuming');
+    check('layout.paused', pausedProblems, 'START appears with the pause, resumes the match and goes away again');
+
+    await touch('touchStart', [await centre('[data-btn="right"]')]);
+    await page.waitForTimeout(60);
+    const before = await page.evaluate(() => window.__fbh.buttons());
+    await page.setViewportSize({ width: 390, height: 844 });
+    const upright = await touchGeometry(page);
+    await page.waitForTimeout(60);
+    const after = await page.evaluate(() => window.__fbh.buttons());
+    await touch('touchEnd');
+    await page.setViewportSize({ width: 844, height: 390 });
+    const sideways = await touchGeometry(page);
+    const rotateProblems = [upright, sideways]
+      .flatMap((view) => [...controlProblems(view, PLAY_CONTROLS), ...coverProblems(view, [...KEEP_CLEAR, PITCH])]);
+    if (before !== 8 || after !== 0) rotateProblems.push(`holding RIGHT while turning: ${maskName(before)}, then ${maskName(after)}`);
+    check('layout.rotate', rotateProblems, 'turning the phone upright and back in a match keeps every control on screen and off the pitch, and lets go of the d-pad');
+
+    const switches = [];
+    const expectHeader = async (label, expected) => {
+      await page.waitForTimeout(60);
+      if ((await touchGeometry(page)).header !== expected) switches.push(`${label}: header ${expected ? 'missing' : 'still shown'}`);
+    };
+    const touchPicture = async () => {
+      await touch('touchStart', [{ x: 420, y: 200 }]);
+      await touch('touchEnd');
+    };
+    await holdKey(page, 'd', 60);
+    await expectHeader('after a key', true);
+    await touchPicture();
+    await expectHeader('after a touch', false);
+    await page.mouse.move(400, 200);
+    await page.mouse.move(420, 210);
+    await expectHeader('after moving the mouse', true);
+    check('layout.switch', switches, 'a key or the mouse brings the page back during a match; a touch gives the game the screen again');
+  } finally {
+    await context.close();
+  }
+}
+
+/** Lets an idle match run out on a fast clock: leaving the match brings the page back. */
+async function checkTouchResult(browser, origin, bucket) {
+  const fastClock = () => {
+    let now = 1000;
+    window.requestAnimationFrame = (callback) => {
+      now += 80;
+      return setTimeout(() => callback(now), 0);
+    };
+  };
+  const { context, page, tap } = await openTouchPage(browser, origin, bucket, { width: 844, height: 390 }, fastClock);
+  try {
+    await tap('#touch-start');
+    const phase = await waitHookNumber(page, 'phase', (v) => v === RESULT, 25000);
+    const view = await touchGeometry(page);
+    const problems = controlProblems(view, ['start', 'pause', 'shoot']);
+    if (phase !== RESULT) problems.push('the match did not finish');
+    if (!view.header) problems.push('the page header, with the streak, did not come back');
+    check('layout.result', problems, 'the result brings back the page with the streak, and START for a rematch');
+  } finally {
+    await context.close();
+  }
+}
+
+/** Runs the jobs at most four at a time. */
+async function runTogether(jobs) {
+  const queue = jobs.slice();
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (queue.length) await queue.shift()();
+  }));
+}
+
+// ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
@@ -532,7 +862,7 @@ async function main() {
   let mobilePage = null;
   let desktopLoaded = false;
   const savedShots = new Set();
-  const buckets = { desktop: newBucket(), mobile: newBucket(), motion: newBucket() };
+  const buckets = { desktop: newBucket(), mobile: newBucket(), touch: newBucket(), motion: newBucket() };
 
   const saveShot = async (page, name) => {
     if (!page) return null;
@@ -1047,6 +1377,20 @@ async function main() {
     }
 
     // -----------------------------------------------------------------------
+    // Touch play: d-pad, layout per screen size, and switching in and out of it
+    // -----------------------------------------------------------------------
+    if (!abiComplete) {
+      skip('touch.play', 'partial/stub ABI build: no match to play');
+    } else {
+      await runTogether([
+        () => checkDpad(browser, srv.url, buckets.touch),
+        () => checkTouchSwitches(browser, srv.url, buckets.touch),
+        () => checkTouchResult(browser, srv.url, buckets.touch),
+        ...TOUCH_SCREENS.map((screen) => () => checkTouchScreen(browser, srv.url, buckets.touch, screen)),
+      ]);
+    }
+
+    // -----------------------------------------------------------------------
     // Reduced motion: the system setting reaches the core on load and live
     // -----------------------------------------------------------------------
     if (!abiComplete) {
@@ -1114,6 +1458,7 @@ async function main() {
   // Console / network assertions (all events delivered by now).
   checkBucket('desktop', buckets.desktop);
   checkBucket('mobile', buckets.mobile);
+  checkBucket('touch', buckets.touch);
   checkBucket('motion', buckets.motion);
 
   const total = (key) => Object.values(buckets).reduce((n, bucket) => n + bucket[key].length, 0);

@@ -204,11 +204,15 @@ test "audio cadence sums to 32768 per 60 ticks and never clips" {
 
 test "the band is in tune and every bass note belongs to its chord" {
     assert note(69) == hz(440) && note(57) == hz(220) && note(45) == hz(110)
-    for bar in 0u32..8 {
-        let root = ROOTS[bar] % 12
-        let chord = [CHORDS[bar * 3] % 12, CHORDS[bar * 3 + 1] % 12, CHORDS[bar * 3 + 2] % 12]
-        assert chord[0] == root || chord[1] == root || chord[2] == root
+    for chord in 0..ROOTS.len().to_u32() { assert check_in_chord(chord, ROOTS[chord]) }
+}
+
+// Whether a note, in any octave, belongs to a chord of CHORDS.
+priv fn check_in_chord(chord: u32, midi: u32) -> bool {
+    for i in 0u32..3 {
+        if CHORDS[chord * 3 + i] % 12 == midi % 12 { return true }
     }
+    false
 }
 
 test "heartbeat and band start together on the first beat" {
@@ -244,6 +248,7 @@ test "a rage scramble leaves voices to spare" {
     for t in 0u32..300 {
         if t % 30 == 0 { audio_kick(mut s, 1.0, true, MID_X) }
         if t % 30 == 10 { audio_splat(mut s, MID_X) }
+        if t % 10 == 5 { audio_bounce(mut s, 18.0, PITCH_L) }
         check_tick(mut s, 0)
         let _ = audio_fill(mut s, mut buf.view_of_mut())
         let used: u32 = 0
@@ -253,6 +258,300 @@ test "a rage scramble leaves voices to spare" {
         busiest = std.num.max(busiest, used)
     }
     assert busiest > 5 && busiest < VOICE_COUNT
+}
+
+// Mixes the voices already playing and returns the energy in the left and right channels.
+priv fn check_ears(mut s: State, frames: u32) -> (f32, f32) {
+    let left = 0.0f32
+    let right = 0.0f32
+    s.crowd_amp = 0
+    for _ in 0..frames {
+        let (l, r) = mix_frame(mut s)
+        left += l.to_f32() * l.to_f32()
+        right += r.to_f32() * r.to_f32()
+    }
+    (left, right)
+}
+
+// Whether the left and right channels are within 1.5 dB of each other.
+priv fn check_balanced(left: f32, right: f32) -> bool {
+    left > 0.0 && left < right * 1.4 && right < left * 1.4
+}
+
+test "a sound is louder on the side of the pitch where it happens" {
+    let s = state_init(1)
+    audio_kick(mut s, 0.7, false, PITCH_R)
+    let (far, near) = check_ears(mut s, 5000)
+    assert near > far * 2.0
+    audio_kick(mut s, 0.7, false, PITCH_L)
+    let (near, far) = check_ears(mut s, 5000)
+    assert near > far * 2.0
+    audio_kick(mut s, 0.7, false, MID_X)
+    let (left, right) = check_ears(mut s, 5000)
+    assert left > 0.0 && left == right
+}
+
+test "whistle, menu and band sit evenly between the ears" {
+    let s = state_init(1)
+    audio_whistle(mut s, false)
+    let (left, right) = check_ears(mut s, 9000)
+    assert check_balanced(left, right)
+    audio_ui(mut s, .Confirm)
+    let (left, right) = check_ears(mut s, 6000)
+    assert check_balanced(left, right)
+    let band_l = 0.0f32
+    let band_r = 0.0f32
+    s.phase = .Play
+    for step in 0..BAR_STEPS {
+        s.music_step = step
+        band(mut s, false)
+        let (left, right) = check_ears(mut s, 4369)
+        band_l += left
+        band_r += right
+    }
+    assert check_balanced(band_l, band_r)
+}
+
+// The share of the energy in the next `frames` that a small speaker plays: what two gentle high-pass
+// filters at about 160 Hz let through.
+priv fn check_small_speaker(mut s: State, frames: u32) -> f32 {
+    let low = 0.0f32
+    let lower = 0.0f32
+    let all = 0.0f32
+    let kept = 0.0f32
+    s.crowd_amp = 0
+    for _ in 0..frames {
+        let (sample, _) = mix_frame(mut s)
+        let x = sample.to_f32()
+        low += (x - low) / 32.0
+        lower += (x - low - lower) / 32.0
+        let high = x - low - lower
+        all += x * x
+        kept += high * high
+    }
+    kept / all
+}
+
+test "hits and the heartbeat reach small speakers and still thump" {
+    let s = state_init(1)
+    audio_kick(mut s, 0.7, false, MID_X)
+    let kick = check_small_speaker(mut s, 5000)
+    assert kick > 0.32 && kick < 0.6
+    audio_splat(mut s, MID_X)
+    let bite = check_small_speaker(mut s, 6000)
+    assert bite > 0.28 && bite < 0.6
+    // The heartbeat plays all match, so it stays much duller than a hit.
+    s.music_step = 0
+    heartbeat(mut s, false)
+    let heart = check_small_speaker(mut s, 7000)
+    assert heart > 0.10 && heart < kick / 2.0
+}
+
+test "a harder kick is brighter as well as louder" {
+    let s = state_init(1)
+    voice_add(mut s, .Thump, Voice { len: 4200, amp: 3000, f0: hz(220), f1: hz(58) })
+    let soft = check_small_speaker(mut s, 5000)
+    voice_add(mut s, .Thump, Voice { len: 4200, amp: 7000, f0: hz(220), f1: hz(58) })
+    assert check_small_speaker(mut s, 5000) > soft * 1.3
+}
+
+// Rolls the Heart into the boards from (x, y) for `ticks` and returns the thuds it made: how many, and
+// the loudness and pan of the last one.
+priv fn check_bounce(x: f32, y: f32, vx: f32, vy: f32, ticks: u32) -> (u32, i32, i32) {
+    let s = check_play_state(32, .TwoPlayer, .Normal)
+    // Nobody can touch the Heart while stunned.
+    for p in mut s.players { p.stun = 60 }
+    s.voices = [Voice {}; 20]
+    s.ball = Ball { x, y, vx, vy }
+    for _ in 0..ticks { check_tick(mut s, 0) }
+    assert s.phase is .Play && s.ball.owner is .None
+    let thuds: u32 = 0
+    let last = Voice {}
+    for v in s.voices {
+        if v.kind == .Some(.Thump) {
+            thuds += 1
+            last = v
+        }
+    }
+    (thuds, last.amp, last.pan)
+}
+
+test "the boards thud where the Heart hits them, louder for a harder hit" {
+    let (thuds, soft, left) = check_bounce(PITCH_L + 6.0, 80.0, -4.0, 0.0, 4)
+    assert thuds == 1 && left < 0
+    let (thuds, hard, right) = check_bounce(PITCH_R - 6.0, 80.0, 12.0, 0.0, 4)
+    assert thuds == 1 && right > 0
+    assert hard > soft
+    let (thuds, _, middle) = check_bounce(MID_X, PITCH_B - 6.0, 0.0, 8.0, 4)
+    assert thuds == 1 && middle == 0
+}
+
+test "soft contacts are silent and a corner thuds once" {
+    let (thuds, _, _) = check_bounce(150.0, PITCH_T + 5.0, 6.0, -1.5, 20)
+    assert thuds == 0
+    // Into a corner: both walls on the same tick, then one a few ticks after the other.
+    let (thuds, _, _) = check_bounce(PITCH_L + 6.0, PITCH_T + 6.0, -8.0, -8.0, 20)
+    assert thuds == 1
+    let (thuds, _, _) = check_bounce(PITCH_L + 40.0, PITCH_T + 6.0, -8.0, -8.0, 20)
+    assert thuds == 1
+    // Two walls far apart are two bounces.
+    let (thuds, _, _) = check_bounce(PITCH_L + 130.0, PITCH_T + 6.0, -8.0, -4.0, 24)
+    assert thuds == 2
+}
+
+test "the hash covers how long the boards stay quiet" {
+    let a = check_play_state(33, .OnePlayer, .Normal)
+    let b = check_play_state(33, .OnePlayer, .Normal)
+    b.ball.boards_quiet = 3
+    assert state_hash(a) != state_hash(b)
+}
+
+// The stinger that is playing: 0 is the goal fanfare, 4 a goal conceded, 5 a match lost.
+priv fn check_stinger(s: State) -> Option<u32> {
+    for v in s.voices {
+        if v.kind == .Some(.Stinger) { return .Some(v.f0) }
+    }
+    .None
+}
+
+// Ends a second half with this score and returns the final whistle's stinger and crowd swell.
+priv fn check_full_time(mode: Mode, vampire: u32, plasma: u32) -> (Option<u32>, i32) {
+    let s = check_play_state(34, mode, .Normal)
+    s.voices = [Voice {}; 20]
+    s.crowd_swell = 0
+    s.half = 2
+    s.clock = HALF_TICKS - 1
+    s.score = [vampire, plasma]
+    s.ball = Ball {}
+    check_tick(mut s, 0)
+    assert s.phase is .Result
+    (check_stinger(s), s.crowd_swell)
+}
+
+test "only a goal by the CPU gets the dark sting" {
+    let ours = check_play_state(35, .OnePlayer, .Normal)
+    check_score_right(mut ours)
+    assert ours.score[VAMPIRE] == 1 && check_stinger(ours) == .Some(0)
+    let theirs = check_play_state(35, .OnePlayer, .Normal)
+    check_score_left(mut theirs)
+    assert theirs.score[PLASMA] == 1 && check_stinger(theirs) == .Some(4)
+    assert theirs.crowd_swell < ours.crowd_swell
+    let friend = check_play_state(35, .TwoPlayer, .Normal)
+    check_score_left(mut friend)
+    assert friend.score[PLASMA] == 1 && check_stinger(friend) == .Some(0)
+}
+
+test "only losing to the CPU gets the dark ending" {
+    let (win, cheer) = check_full_time(.OnePlayer, 2, 1)
+    assert win == .None
+    let (loss, murmur) = check_full_time(.OnePlayer, 1, 2)
+    assert loss == .Some(5) && murmur < cheer
+    let (friend, friend_cheer) = check_full_time(.TwoPlayer, 1, 2)
+    assert friend == .None && friend_cheer == cheer
+}
+
+priv fn check_playing(s: State, kind: Voice.Kind) -> bool {
+    for v in s.voices {
+        if v.kind == .Some(kind) { return true }
+    }
+    false
+}
+
+// Plays on from a result screen for `ticks` and returns how many of them had an organ note sounding.
+priv fn check_organ_ticks(mut s: State, ticks: u32) -> u32 {
+    let buf = check_audio()
+    let heard: u32 = 0
+    for _ in 0..ticks {
+        check_tick(mut s, 0)
+        let _ = audio_fill(mut s, mut buf.view_of_mut())
+        if check_playing(s, .Organ) {
+            assert !check_playing(s, .Whistle)
+            heard += 1
+        }
+    }
+    heard
+}
+
+// The result screen after a full match that this side wins, from any step of the main tune.
+priv fn check_won(mode: Mode, winner: u32, step: u32) -> State {
+    let s = check_play_state(38, mode, .Normal)
+    s.score[winner] = 1
+    s.music_step = step
+    end_match(mut s)
+    s
+}
+
+test "a win gets the victory tune once, after the whistle" {
+    for step in [0u32, 60, TUNE_STEPS - 1] {
+        let won = check_won(.OnePlayer, VAMPIRE, step)
+        let heard = check_organ_ticks(mut won, 300)
+        assert heard > 200 && heard < 230
+        assert check_organ_ticks(mut won, 1800) == 0
+        let friend = check_won(.TwoPlayer, PLASMA, step)
+        assert check_organ_ticks(mut friend, 300) == heard
+        let lost = check_won(.OnePlayer, PLASMA, step)
+        assert check_organ_ticks(mut lost, 1800) == 0
+    }
+}
+
+test "the victory tune starts every beat on a note of its chord" {
+    for beat in 0..VICTORY_CHORDS.len().to_u32() {
+        let chord = VICTORY_CHORDS[beat]
+        let melody = VICTORY[beat * 4]
+        assert melody == 0 || check_in_chord(chord, melody)
+    }
+    assert VICTORY_START > TUNE_STEPS && VICTORY_START % BAR_STEPS == 0
+    assert VICTORY_END - VICTORY_START == VICTORY.len().to_u32()
+}
+
+test "a rematch cuts the victory tune short and starts the band afresh" {
+    let s = check_won(.OnePlayer, VAMPIRE, 0)
+    // Into the last chord, which has half a second left and would clash with the band.
+    assert check_organ_ticks(mut s, 195) > 100
+    let buf = check_audio()
+    let left: u32 = 0
+    check_tick(mut s, BTN_START)
+    while check_playing(s, .Organ) {
+        let _ = audio_fill(mut s, mut buf.view_of_mut())
+        check_tick(mut s, 0)
+        left += 1
+    }
+    assert s.phase is .Kickoff && s.music_step == 0
+    assert left > 0 && left < 14
+}
+
+test "the crowd roars all through a goal celebration, then settles" {
+    let s = check_play_state(36, .OnePlayer, .Normal)
+    let buf = check_audio()
+    check_score_right(mut s)
+    let peak: i32 = 0
+    while s.phase is .Goal {
+        let _ = audio_fill(mut s, mut buf.view_of_mut())
+        peak = std.num.max(peak, s.crowd_amp)
+        check_tick(mut s, 0)
+    }
+    assert peak > 3000 && s.crowd_amp * 3 > peak * 2
+    for _ in 0..KICKOFF_TICKS {
+        let _ = audio_fill(mut s, mut buf.view_of_mut())
+        check_tick(mut s, 0)
+    }
+    assert s.crowd_amp * 2 < peak
+}
+
+test "sounds never draw on the match's random numbers" {
+    let s = check_play_state(37, .OnePlayer, .Normal)
+    let before = s.rng
+    let buf = check_audio()
+    audio_pass(mut s, MID_X)
+    audio_kick(mut s, 1.0, true, MID_X)
+    audio_bounce(mut s, 9.0, MID_X)
+    audio_splat(mut s, MID_X)
+    audio_goal(mut s, VAMPIRE)
+    audio_goal(mut s, PLASMA)
+    audio_full_time(mut s, VAMPIRE)
+    audio_full_time(mut s, PLASMA)
+    for _ in 0..90 { let _ = audio_fill(mut s, mut buf.view_of_mut()) }
+    assert s.rng == before
 }
 
 // ---------------------------------------------------------------------------
@@ -1781,7 +2080,7 @@ test "difficulty parameters scale monotonically from Practice to Brutal" {
     assert keeper_speed(s, 1) > ks1 && keeper_range(s, 1) > kr1 && shoot_range(s, 1) > sr1
     // Human-team teammates use fixed club-level values regardless of CPU difficulty.
     s.difficulty = .Practice
-    assert ai_skill(s, 0) == 0.92 && keeper_speed(s, 0) == 1.55
+    assert ai_skill(s, 0) == 0.96 && keeper_speed(s, 0) == 1.55
 }
 
 test "title menu directions cancel across both players" {
@@ -2295,6 +2594,910 @@ test "the Heart's glow beats, and a Blood Rocket's burns steadily" {
         let away = s
         away.ball.x = 100.0
         assert first > check_glow(away, 272, 206)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The Heart on top, the two ends, the rim, the moon and the title screen
+// ---------------------------------------------------------------------------
+
+test "splatter and the rage tint never cover the Heart, a marker or a charge bar" {
+    let clean = check_solo_state(.TwoPlayer)
+    clean.tick = 5
+    clean.ball = Ball { x: 300.0, y: 170.0 }
+    clean.players[1].charging = true
+    clean.players[1].charge = 0.5
+    clean.players[4].x = 340.0
+    clean.players[4].y = 152.0
+    let messy = clean
+    for k in 0..PARTICLE_COUNT {
+        // Thirds over the Heart, over the bar above outfielder 1 and over the shirt of outfielder 4.
+        let x: f32 = if k % 3 == 0 { 300.0 } else if k % 3 == 1 { 200.0 } else { 340.0 }
+        let y: f32 = if k % 3 == 0 { 170.0 } else if k % 3 == 1 { 136.0 } else { 152.0 }
+        let spread = (k / 3).to_f32() - 12.0
+        messy.particles[k] = Particle { x: x + spread / 2.0, y, life: 20, max_life: 20, color: COL_AMBER, size: 2 }
+    }
+    let fa = check_frame()
+    let fb = check_frame()
+    render_frame(clean, mut fa.view_of_mut())
+    render_frame(messy, mut fb.view_of_mut())
+    for spot in [170 * FRAME_W + 300, 167 * FRAME_W + 295, 167 * FRAME_W + 305, 136 * FRAME_W + 195, 136 * FRAME_W + 205] {
+        assert fa.view_of()[spot] == fb.view_of()[spot]
+    }
+    assert fb.view_of()[152 * FRAME_W + 340] == COL_AMBER
+    // In a rage the turf turns crimson, but the Heart's rim stays bone.
+    clean.rage = [200, 0]
+    render_frame(clean, mut fb.view_of_mut())
+    assert fb.view_of()[200 * FRAME_W + 300] != fa.view_of()[200 * FRAME_W + 300]
+    assert fa.view_of()[167 * FRAME_W + 295] == COL_BONE && fb.view_of()[167 * FRAME_W + 295] == COL_BONE
+}
+
+// Red and blue in a patch of the picture.
+priv fn check_red_blue(s: State, x: u32, y: u32, w: u32, h: u32) -> (u32, u32) {
+    let frame = check_frame()
+    render_frame(s, mut frame.view_of_mut())
+    let red: u32 = 0
+    let blue: u32 = 0
+    for row in y..y + h {
+        for i in row * FRAME_W + x..row * FRAME_W + x + w {
+            red += frame.view_of()[i] & 255
+            blue += (frame.view_of()[i] >> 16) & 255
+        }
+    }
+    (red, blue)
+}
+
+// The fans along the bottom at one end, clear of every light and of the crowd bats.
+priv fn check_fans(s: State, left: bool) -> (u32, u32) {
+    check_red_blue(s, if left { 100 } else { 260 }, 260, 152, 5)
+}
+
+test "each end wears the colors of the team defending it, in sudden death too" {
+    for golden in [false, true] {
+        for dir in [1.0f32, -1.0] {
+            let s = check_solo_state(.TwoPlayer)
+            check_park_players(mut s, false)
+            s.golden = golden
+            s.phase = if golden { .GoldenGoal } else { .Play }
+            s.dir = [dir, -dir]
+            for left in [false, true] {
+                let vampire = left == (dir > 0.0)
+                assert defending_team(s, left) == (if vampire { VAMPIRE } else { PLASMA })
+                let (fan_red, fan_blue) = check_fans(s, left)
+                assert (fan_red > fan_blue) == vampire
+                // The net, and the light on the turf in front of it against the same turf at the other end.
+                let (net_red, net_blue) = check_red_blue(s, if left { 23 } else { 477 }, 134, 12, 8)
+                assert (net_red > net_blue) == vampire
+                let (_, near_blue) = check_red_blue(s, if left { 42 } else { 462 }, 148, 8, 8)
+                let (_, far_blue) = check_red_blue(s, if left { 462 } else { 42 }, 148, 8, 8)
+                assert (near_blue < far_blue) == vampire
+            }
+        }
+    }
+}
+
+test "fans keep their seats and stir one at a time" {
+    let s = check_solo_state(.TwoPlayer)
+    let first = check_frame()
+    let later = check_frame()
+    for t in 0u32..40 {
+        s.tick = t * 9
+        render_frame(s, mut first.view_of_mut())
+        s.tick = t * 9 + 9
+        render_frame(s, mut later.view_of_mut())
+        let changed: u32 = 0
+        for col in 0u32..63 {
+            let i = 262 * FRAME_W + 6 + col * 8
+            if first.view_of()[i] != later.view_of()[i] { changed += 1 }
+        }
+        assert changed <= 12
+    }
+}
+
+test "a goal lights up the scorers' fans, hushes the others and never flashes" {
+    for reduced in [false, true] {
+        for team in 0u32..2 {
+            let open = check_solo_state(.TwoPlayer)
+            open.reduced_motion = reduced
+            let home = defending_team(open, true) == team
+            let goal = open
+            goal.phase = .Goal
+            goal.goal_team = .Some(team)
+            let (open_red, open_blue) = check_fans(open, home)
+            let (quiet_red, quiet_blue) = check_fans(open, !home)
+            let least: u32 = 0xffffffff
+            let most: u32 = 0
+            for t in 0u32..GOAL_TICKS / 4 {
+                goal.tick = open.tick + t * 4
+                goal.step_in_phase = t * 4
+                let (red, blue) = check_fans(goal, home)
+                assert (red + blue) * 2 > (open_red + open_blue) * 3
+                least = std.num.min(least, red + blue)
+                most = std.num.max(most, red + blue)
+                let (other_red, other_blue) = check_fans(goal, !home)
+                assert other_red + other_blue < quiet_red + quiet_blue
+            }
+            // Fans jump up and down out of step, so the stand as a whole holds its brightness.
+            assert most * 3 < least * 4
+            if reduced { assert most == least }
+        }
+    }
+}
+
+test "the Heart's rim stands clear of the turf at both ends, in the middle and under the moon" {
+    let frame = check_frame()
+    for golden in [false, true] {
+        for rage in [0u32, 200] {
+            for (x, y) in [(49u32, 152u32), (463, 152), (244, 152), (312, 98), (130, 90)] {
+                let s = check_solo_state(.TwoPlayer)
+                for i in 0..PLAYER_COUNT { s.players[i].x = 160.0 + i.to_f32() * 40.0 }
+                for i in 0..PLAYER_COUNT { s.players[i].y = 236.0 }
+                s.ball = Ball { x: x.to_f32(), y: y.to_f32() }
+                s.golden = golden
+                s.phase = if golden { .GoldenGoal } else { .Play }
+                s.rage = [rage, 0]
+                // The maws breathe almost their brightest, and the Heart is between the rings of its beats.
+                s.tick = 40
+                render_frame(s, mut frame.view_of_mut())
+                // Turf either side of the Heart, clear of the lines.
+                let turf: f32 = 0.0
+                for dy in 0u32..3 {
+                    for dx in [6u32, 8] {
+                        for x_at in [x - dx, x + dx] {
+                            turf += check_luminance(frame.view_of()[(y - dy) * FRAME_W + x_at]) / 12.0
+                        }
+                    }
+                }
+                assert (check_luminance(COL_BONE) + 0.05) / (turf + 0.05) >= 4.5
+            }
+        }
+    }
+}
+
+// Relative luminance from 0 to 1, taking the display's gamma as 2.2.
+priv fn check_luminance(c: u32) -> f32 {
+    let r = ((c & 255).to_f32() / 255.0).pow(2.2)
+    let g = (((c >> 8) & 255).to_f32() / 255.0).pow(2.2)
+    let b = (((c >> 16) & 255).to_f32() / 255.0).pow(2.2)
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+// Pixels of the rim color around outfielder 1, in whatever pose `s` has them.
+priv fn check_rim(s: State) -> u32 {
+    let frame = check_frame()
+    render_frame(s, mut frame.view_of_mut())
+    let count: u32 = 0
+    for y in 130u32..172 {
+        for x in 178u32..223 {
+            if frame.view_of()[y * FRAME_W + x] == COL_RIM { count += 1 }
+        }
+    }
+    count
+}
+
+test "every Vampire FC pose has a violet rim, and nothing else does" {
+    for turn in 0u32..8 {
+        let angle = turn.to_f32() * 0.78539816
+        let still = check_solo_state(.TwoPlayer)
+        still.active = [2, 2]
+        still.players[1] = Player { x: 200.0, y: 152.0, team: VAMPIRE, slot: 1, face_x: angle.cos(), face_y: angle.sin() }
+        let sliding = still
+        sliding.players[1].tackle_ticks = 6
+        sliding.players[1].tackle_dx = angle.cos()
+        sliding.players[1].tackle_dy = angle.sin()
+        let kicking = still
+        kicking.players[1].kick_anim = 5
+        let stunned = still
+        stunned.players[1].stun = 20
+        let empty = still
+        empty.players[1].x = 100.0
+        let fa = check_frame()
+        let fb = check_frame()
+        render_frame(still, mut fa.view_of_mut())
+        render_frame(empty, mut fb.view_of_mut())
+        for pose in [still, sliding, kicking, stunned] {
+            assert check_rim(pose) > 25
+            let plasma = pose
+            plasma.players[1].team = PLASMA
+            assert check_rim(plasma) == 0
+            let struck = pose
+            struck.players[1].flash = 1
+            assert check_rim(struck) == 0
+        }
+        // Standing, the rim closes both sides of every row above the boots.
+        for y in 141u32..157 {
+            let left: u32 = 178
+            let right: u32 = 222
+            while fa.view_of()[y * FRAME_W + left] == fb.view_of()[y * FRAME_W + left] { left += 1 }
+            while fa.view_of()[y * FRAME_W + right] == fb.view_of()[y * FRAME_W + right] { right -= 1 }
+            assert fa.view_of()[y * FRAME_W + left] == COL_RIM && fa.view_of()[y * FRAME_W + right] == COL_RIM
+        }
+    }
+    // Bone belongs to the Heart: the rim is far darker.
+    assert check_luminance(COL_RIM) * 4.0 < check_luminance(COL_BONE)
+}
+
+test "the Blood Moon lights the grass under the lines" {
+    let s = check_still_state(.GoldenGoal, true, VAMPIRE)
+    s.ball = Ball { x: 100.0, y: 240.0 }
+    for i in 0..PLAYER_COUNT { s.players[i].x = 100.0 }
+    let frame = check_frame()
+    render_frame(s, mut frame.view_of_mut())
+    let view = frame.view_of()
+    // The halfway line runs unbroken across it, down to the center circle.
+    for y in 48u32..126 { assert view[y * FRAME_W + 255] == view[250 * FRAME_W + 255] }
+    // One stripe: the crater, the moon's face, and the turf beyond.
+    let crater = check_luminance(view[176 * FRAME_W + 286])
+    let face = check_luminance(view[138 * FRAME_W + 286])
+    let turf = check_luminance(view[245 * FRAME_W + 286])
+    assert turf < crater && crater < face
+    s.golden = false
+    render_frame(s, mut frame.view_of_mut())
+    assert frame.view_of()[138 * FRAME_W + 286] == frame.view_of()[245 * FRAME_W + 286]
+}
+
+test "the corner arcs stay inside the pitch" {
+    let frame = check_frame()
+    render_frame(check_solo_state(.TwoPlayer), mut frame.view_of_mut())
+    for corner_x in [PITCH_L.to_u32(), PITCH_R.to_u32()] {
+        for corner_y in [PITCH_T.to_u32(), PITCH_B.to_u32()] {
+            let inside: u32 = 0
+            for y in corner_y - 10..corner_y + 10 {
+                for x in corner_x - 10..corner_x + 10 {
+                    if frame.view_of()[y * FRAME_W + x] != COL_LINE_DIM { continue }
+                    assert x >= PITCH_L.to_u32() && x < PITCH_R.to_u32() && y >= PITCH_T.to_u32() && y < PITCH_B.to_u32()
+                    inside += 1
+                }
+            }
+            assert inside >= 10
+        }
+    }
+}
+
+test "the title's heartbeat stays clear of the tagline" {
+    let s = state_init(1)
+    let frame = check_frame()
+    let beats = false
+    for t in 0u32..128 {
+        s.tick = t
+        render_frame(s, mut frame.view_of_mut())
+        for i in 98 * FRAME_W..108 * FRAME_W { assert frame.view_of()[i] != COL_CRIMSON }
+        if frame.view_of()[110 * FRAME_W + 256] == COL_CRIMSON { beats = true }
+    }
+    assert beats
+}
+
+test "the menu highlight sits evenly around its text" {
+    for item in [MenuItem.OnePlayer, .TwoPlayers, .Difficulty] {
+        let s = state_init(1)
+        s.menu_item = item
+        let frame = check_frame()
+        render_frame(s, mut frame.view_of_mut())
+        let box_rows: [u32; 2] = [0, 0]
+        let text_rows: [u32; 2] = [0, 0]
+        for y in 121u32..195 {
+            let edge = false
+            let text = false
+            for i in y * FRAME_W + 150..y * FRAME_W + 380 {
+                if frame.view_of()[i] == COL_AMBER { edge = true }
+                if frame.view_of()[i] == COL_GOLD { text = true }
+            }
+            if edge { box_rows = [if box_rows[0] == 0 { y } else { box_rows[0] }, y] }
+            if text { text_rows = [if text_rows[0] == 0 { y } else { text_rows[0] }, y] }
+        }
+        assert text_rows[1] - text_rows[0] == 13
+        assert text_rows[0] - box_rows[0] == box_rows[1] - text_rows[1]
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Aimed shots, readable tackles, celebrations and keeper dives
+// ---------------------------------------------------------------------------
+
+test "PASS switches player at once while yours is down or sliding" {
+    for team in 0u32..2 {
+        let pass = if team == VAMPIRE { BTN_PASS } else { BTN_PASS << P2_SHIFT }
+        let mine = player_index(team, 1)
+        for down in [26u32, 9, 2] {
+            for sliding in [false, true] {
+                let s = check_solo_state(.TwoPlayer)
+                if sliding { s.players[mine].tackle_ticks = down } else { s.players[mine].stun = down }
+                check_tick(mut s, pass)
+                assert s.active[team] == 2
+            }
+        }
+    }
+    // The Heart rolling up is no reason to wait for a player who will not be up in time to take it.
+    let s = check_solo_state(.TwoPlayer)
+    s.players[1].stun = 20
+    s.ball = Ball { x: 226.0, y: 152.0, vx: -4.0 }
+    check_tick(mut s, BTN_PASS)
+    assert s.active[VAMPIRE] == 2
+}
+
+// `team`'s outfielder 1 stands `range` pixels from the goal it attacks, at height `y` with the Heart, and
+// holds SHOOT for `ticks`. The other players are parked at the far end.
+priv fn check_shot(team: u32, seed: u32, range: f32, y: f32, face: (f32, f32), ticks: u32) -> State {
+    let s = check_play_state(seed, .TwoPlayer, .Normal)
+    let d = s.dir[team]
+    check_park_players(mut s, d > 0.0)
+    let i = player_index(team, 1)
+    s.players[i].x = target_goal_x(s, team) - d * range
+    s.players[i].y = y
+    s.players[i].face_x = face.0 * d
+    s.players[i].face_y = face.1
+    s.ball = Ball { x: s.players[i].x, y, owner: .Some(i) }
+    let shoot = if team == VAMPIRE { BTN_SHOOT } else { BTN_SHOOT << P2_SHIFT }
+    for _ in 0..ticks { check_tick(mut s, shoot) }
+    check_tick(mut s, 0)
+    assert s.stat_shots[team] == 1 && s.ball.owner == .None
+    s
+}
+
+// How high on the goal line the Heart is heading.
+priv fn check_landing(s: State) -> f32 {
+    let line = if s.ball.vx > 0.0 { PITCH_R } else { PITCH_L }
+    s.ball.y + (line - s.ball.x) / s.ball.vx * s.ball.vy
+}
+
+test "a human's shot at goal goes inside the post they pick, nearer to it the longer the charge" {
+    let half: f32 = 0.70710678
+    for team in 0u32..2 {
+        for seed in 600u32..606 {
+            for y in [132.0f32, 152.0, 172.0] {
+                let top_tap = check_landing(check_shot(team, seed, 100.0, y, (half, -half), 1))
+                let top_full = check_landing(check_shot(team, seed, 100.0, y, (half, -half), 40))
+                let bottom_tap = check_landing(check_shot(team, seed, 100.0, y, (half, half), 1))
+                let bottom_full = check_landing(check_shot(team, seed, 100.0, y, (half, half), 40))
+                assert GOAL_Y0 + 5.0 < top_full && top_full < top_tap && top_tap < MID_Y
+                assert GOAL_Y1 - 5.0 > bottom_full && bottom_full > bottom_tap && bottom_tap > MID_Y
+            }
+            // Straight ahead takes the nearest spot between the posts, even from a little wide of them.
+            let wide = check_landing(check_shot(team, seed, 150.0, 108.0, (1.0, 0.0), 10))
+            assert wide > GOAL_Y0 + 5.0 && wide < MID_Y
+            let level = check_landing(check_shot(team, seed, 100.0, 150.0, (1.0, 0.0), 10))
+            assert (level - 150.0).abs() < 4.0
+        }
+    }
+}
+
+test "a shot that is not at goal goes exactly where the player faces" {
+    let half: f32 = 0.70710678
+    for team in 0u32..2 {
+        // back, up, down, too far out, along the goal line, and away from goal
+        for (range, y, x, face_y) in [
+            (100.0f32, 152.0f32, -1.0f32, 0.0f32),
+            (100.0, 152.0, 0.0, -1.0),
+            (100.0, 152.0, 0.0, 1.0),
+            (240.0, 152.0, half, half),
+            (240.0, 152.0, 1.0, 0.0),
+            (60.0, 240.0, 1.0, 0.0),
+            (100.0, 100.0, half, -half),
+            (100.0, 152.0, -half, half),
+        ] {
+            let s = check_shot(team, 610, range, y, (x, face_y), 20)
+            let speed = len_xy(s.ball.vx, s.ball.vy)
+            let heading = (s.ball.vx * s.dir[team] * x + s.ball.vy * face_y) / speed
+            assert heading > 0.9999
+        }
+    }
+}
+
+test "the help with aiming is only for shots a human takes" {
+    // The CPU and a human's CPU-run teammate pick their own line, and their kick follows it.
+    for i in [2u32, 4] {
+        let s = check_solo_state(.OnePlayer)
+        let d = s.dir[s.players[i].team]
+        s.players[i].x = target_goal_x(s, s.players[i].team) - d * 90.0
+        s.players[i].y = 152.0
+        let (ux, uy) = unit_or(d, 0.6, d, 0.0)
+        s.players[i].face_x = ux
+        s.players[i].face_y = uy
+        s.ball = Ball { x: s.players[i].x, y: 152.0, owner: .Some(i) }
+        do_shoot(mut s, i, 1.0)
+        assert (s.ball.vx * ux + s.ball.vy * uy) / len_xy(s.ball.vx, s.ball.vy) > 0.9999
+    }
+}
+
+// P1's outfielder 1 is running right with the Heart when the CPU's outfielder 4, 14 pixels ahead, decides to
+// slide.
+priv fn check_wound_up(difficulty: Difficulty) -> State {
+    let s = check_solo_state(.OnePlayer)
+    s.difficulty = difficulty
+    s.ball = Ball { x: 208.0, y: 152.0, owner: .Some(1) }
+    for _ in 0..12 { check_tick(mut s, BTN_RIGHT) }
+    s.players[4].x = s.players[1].x + 14.0
+    s.players[4].y = s.players[1].y
+    while s.players[4].windup == 0 {
+        let _ = ai_try_tackle(mut s, 4, 1)
+    }
+    s
+}
+
+// Holds `mask` until the wind-up and any slide after it are over; returns the ticks before the slide began.
+priv fn check_play_out(mut s: State, mask: u32) -> u32 {
+    let warning: u32 = 0
+    while s.players[4].windup > 0 {
+        assert s.players[4].tackle_ticks == 0 && s.players[1].stun == 0
+        check_tick(mut s, mask)
+        warning += 1
+    }
+    while s.players[4].tackle_ticks > 0 { check_tick(mut s, mask) }
+    warning
+}
+
+test "the CPU crouches before it slides, so turning away beats it and running on does not" {
+    let last: u32 = 60
+    for difficulty in [Difficulty.Practice, .Normal, .Brutal] {
+        let straight = check_wound_up(difficulty)
+        let warning = check_play_out(mut straight, BTN_RIGHT)
+        assert straight.stat_tackles[PLASMA] == 1 && straight.players[1].stun > 0
+        // Long enough to react to, and shorter the harder the CPU.
+        assert warning >= 13 && warning < last
+        last = warning
+        for turn in [BTN_UP, BTN_DOWN] {
+            let s = check_wound_up(difficulty)
+            let _ = check_play_out(mut s, turn)
+            assert s.stat_tackles[PLASMA] == 0 && s.ball.owner == .Some(1)
+        }
+    }
+    // A human's own slide starts on the tick it is pressed.
+    let s = check_solo_state(.OnePlayer)
+    check_tick(mut s, BTN_TACKLE)
+    assert s.players[1].tackle_ticks > 0
+}
+
+test "a CPU slide has to touch the carrier to bite, a human's only to get close" {
+    for tackler in [1u32, 4] {
+        let carrier: u32 = 5 - tackler
+        let s = check_solo_state(.OnePlayer)
+        s.players[tackler].x = 200.0
+        s.players[tackler].y = 152.0
+        s.players[carrier].x = 214.0
+        s.players[carrier].y = 152.0
+        s.ball = Ball { x: 222.0, y: 152.0, owner: .Some(carrier) }
+        resolve_tackle(mut s, tackler)
+        assert (s.players[carrier].stun > 0) == (tackler == 1)
+        s.players[carrier].x = 211.0
+        resolve_tackle(mut s, tackler)
+        assert s.players[carrier].stun > 0
+    }
+}
+
+test "a wind-up is dropped when there is nobody left to slide at" {
+    for change in 0u32..5 {
+        let s = check_wound_up(.Practice)
+        check_tick(mut s, BTN_RIGHT)
+        assert s.players[4].windup > 0
+        match change {
+            // the carrier got away, passed, or lost the Heart to the other CPU outfielder or to this one
+            0 => s.players[4].x = s.players[1].x - 60.0,
+            1 => s.ball = Ball { x: 300.0, y: 220.0 },
+            2 => s.ball = Ball { x: s.players[5].x, y: s.players[5].y, owner: .Some(5) },
+            3 => s.ball = Ball { x: s.players[4].x, y: s.players[4].y, owner: .Some(4) },
+            // this one was knocked down
+            _ => s.players[4].stun = 26,
+        }
+        check_tick(mut s, 0)
+        assert s.players[4].windup == 0 && s.players[4].tackle_ticks == 0
+    }
+    // Nor does one outlast a goal.
+    let s = check_wound_up(.Practice)
+    score_goal(mut s, VAMPIRE)
+    assert s.players[4].windup == 0
+}
+
+test "a wind-up shows on the player, and is part of the state hash" {
+    for reduced in [false, true] {
+        let calm = check_solo_state(.OnePlayer)
+        calm.reduced_motion = reduced
+        calm.players[4].x = 300.0
+        calm.players[4].y = 200.0
+        let wound_up = calm
+        wound_up.players[4].windup = 8
+        assert state_hash(calm) != state_hash(wound_up)
+        // the crouch itself, and the mark over it
+        assert check_pitch_diff(calm, wound_up, 190, 211) > 30
+        let frame = check_frame()
+        render_frame(wound_up, mut frame.view_of_mut())
+        assert frame.view_of()[182 * FRAME_W + 300] == COL_AMBER
+    }
+}
+
+// P1 controls outfielder 1 and plays right. The CPU's outfielder 4 runs left with the Heart, `ahead` pixels to
+// the right of P1's teammate, outfielder 2; everyone else is out of the way.
+priv fn check_mate_state(mode: Mode, ahead: f32) -> State {
+    let s = check_solo_state(mode)
+    s.dir = [1.0, -1.0]
+    s.players[2].x = 200.0
+    s.players[2].y = 152.0
+    s.players[4].x = 200.0 + ahead
+    s.players[4].y = 152.0
+    s.players[4].vx = -1.6
+    s.players[4].face_x = -1.0
+    s.players[1].x = 440.0
+    s.players[1].y = 70.0
+    s.players[5].x = 440.0
+    s.players[5].y = 240.0
+    s.ball = Ball { x: s.players[4].x - 8.0, y: 152.0, owner: .Some(4) }
+    s
+}
+
+// Moves every player by one tick of their speed.
+priv fn check_run_on(mut s: State) {
+    for p in mut s.players {
+        p.x += p.vx
+        p.y += p.vy
+    }
+}
+
+// Lets P1's teammate defend for `ticks` ticks while everyone else keeps their speed.
+priv fn check_mate_defends(mut s: State, ticks: u32) {
+    for _ in 0..ticks {
+        mate_defend(mut s, 2)
+        check_run_on(mut s)
+    }
+}
+
+test "the teammate wins the Heart back by itself when nobody else defends" {
+    let won: u32 = 0
+    for seed in 0u32..12 {
+        let s = check_mate_state(.OnePlayer, 90.0)
+        s.rng = 77 + seed * 991
+        for _ in 0..120 {
+            check_tick(mut s, 0)
+            if s.stat_tackles[VAMPIRE] > 0 || s.ball.owner == .Some(2) {
+                won += 1
+                break
+            }
+        }
+    }
+    assert won >= 9
+}
+
+test "the teammate cuts a carrier off instead of running after them" {
+    // The carrier passes above it on the way to goal; it gets there sooner than somebody who runs at them.
+    let times: [u32; 2] = [0, 0]
+    for way in 0u32..2 {
+        let s = check_mate_state(.OnePlayer, 0.0)
+        s.players[4].y = 80.0
+        s.ball.y = 80.0
+        while times[way] < 200 && dist_xy(s.players[2].x, s.players[2].y, s.players[4].x, s.players[4].y) > WINDUP_RANGE {
+            if way == 0 { mate_defend(mut s, 2) } else { ai_chase(mut s, 2) }
+            check_run_on(mut s)
+            times[way] += 1
+        }
+    }
+    assert times[0] + 20 < times[1]
+}
+
+test "the teammate leaves the Heart to a human who is better placed, and only then" {
+    let s = check_mate_state(.OnePlayer, 60.0)
+    assert !mate_leaves_it(s, 2)
+    // the human stands in the carrier's way
+    s.players[1].x = 230.0
+    s.players[1].y = 152.0
+    assert mate_leaves_it(s, 2)
+    // but is down, or already sliding
+    let down = s
+    down.players[1].stun = 10
+    assert !mate_leaves_it(down, 2)
+    let sliding = s
+    sliding.players[1].tackle_ticks = 10
+    assert !mate_leaves_it(sliding, 2)
+    // or was beaten: as close, on the wrong side
+    let beaten = s
+    beaten.players[1].x = 275.0
+    assert !mate_leaves_it(beaten, 2)
+    // or is closer only because the carrier is far from both
+    let far = s
+    far.players[4].x = 330.0
+    far.ball.x = 322.0
+    assert !mate_leaves_it(far, 2)
+    // A loose Heart goes to whoever is closer.
+    s.ball.owner = .None
+    assert mate_leaves_it(s, 2)
+    s.players[1].x = 350.0
+    assert !mate_leaves_it(s, 2)
+    // It is the same for whichever of the two the human controls.
+    assert mate_leaves_it(s, 1)
+}
+
+test "the covering teammate stands behind the human and still slides at a carrier who gets there" {
+    let s = check_mate_state(.OnePlayer, 60.0)
+    s.players[4].vx = 0.0
+    s.players[1].x = 235.0
+    s.players[1].y = 152.0
+    s.ball.x = 250.0
+    check_mate_defends(mut s, 90)
+    // on the way to goal, and off the human, whatever the opponent upfield does
+    let p = s.players[2]
+    assert s.ball.x - p.x > 24.0 && s.ball.x - p.x < 60.0 && (p.y - 152.0).abs() < 34.0
+    s.players[4].x = p.x + 12.0
+    s.players[4].y = p.y
+    s.ball.x = p.x + 20.0
+    s.ball.y = p.y
+    s.players[1].x = s.ball.x - 4.0
+    s.players[1].y = p.y + 8.0
+    assert mate_leaves_it(s, 2)
+    let ticks: u32 = 0
+    while s.players[2].windup == 0 && ticks < 60 {
+        mate_defend(mut s, 2)
+        ticks += 1
+    }
+    assert s.players[2].windup > 0
+    // An opponent waiting for a pass on our side of the Heart draws it over.
+    let marked = check_mate_state(.OnePlayer, 60.0)
+    marked.players[4].vx = 0.0
+    marked.players[1].x = 235.0
+    marked.players[1].y = 152.0
+    marked.ball.x = 250.0
+    marked.players[5].x = 200.0
+    marked.players[5].y = 230.0
+    check_mate_defends(mut marked, 90)
+    assert marked.players[2].y > p.y + 15.0 && marked.players[2].x < 235.0
+}
+
+test "the teammate runs where a pass can reach it" {
+    // Both opponents guard one side: it takes the other, whichever that is.
+    for low in [false, true] {
+        let s = check_solo_state(.OnePlayer)
+        s.dir = [1.0, -1.0]
+        s.players[1].x = 180.0
+        s.players[1].y = 152.0
+        s.players[2].x = 200.0
+        s.players[2].y = 152.0
+        s.ball = Ball { x: 188.0, y: 152.0, owner: .Some(1) }
+        for i in [4u32, 5] {
+            s.players[i].x = 215.0 + (i - 4).to_f32() * 25.0
+            s.players[i].y = if low { 205.0 } else { 99.0 }
+        }
+        for _ in 0..60 {
+            mate_support(mut s, 2, 1)
+            check_run_on(mut s)
+        }
+        assert if low { s.players[2].y < 135.0 } else { s.players[2].y > 169.0 }
+        assert s.players[2].x > 225.0
+    }
+}
+
+test "the teammate's crouch is short against the CPU and fair against a person" {
+    for mode in [Mode.OnePlayer, .TwoPlayer] {
+        let s = check_mate_state(mode, 14.0)
+        while s.players[2].windup == 0 {
+            let _ = ai_try_tackle(mut s, 2, 4)
+        }
+        assert if mode is .TwoPlayer { s.players[2].windup >= 13 } else { s.players[2].windup < 10 }
+        // Only a person needs the warning over it.
+        s.players[2].x = 300.0
+        s.players[2].y = 200.0
+        let frame = check_frame()
+        render_frame(s, mut frame.view_of_mut())
+        assert (frame.view_of()[182 * FRAME_W + 300] == COL_AMBER) == (mode is .TwoPlayer)
+        // A human who takes over a crouching teammate has them back at once.
+        s.active[VAMPIRE] = 2
+        check_tick(mut s, 0)
+        assert s.players[2].windup == 0 && s.players[2].tackle_ticks == 0
+    }
+}
+
+test "both sides' teammates see a move on the same tick in a two-player match" {
+    // A person with the Heart turns up; the other side's teammate answers the same, whichever side that is.
+    let answer: [(f32, f32); 2] = [(0.0, 0.0), (0.0, 0.0)]
+    for team in 0u32..2 {
+        let s = check_solo_state(.TwoPlayer)
+        s.dir = [1.0, -1.0]
+        let d = s.dir[team]
+        let carrier = player_index(team, 1)
+        let mate = player_index(other_team(team), 2)
+        s.active = [1, 1]
+        for i in 0..PLAYER_COUNT {
+            s.players[i].x = 256.0 - s.dir[s.players[i].team] * 200.0
+            s.players[i].y = 60.0 + s.players[i].slot.to_f32() * 60.0
+        }
+        s.players[carrier].x = 256.0
+        s.players[carrier].y = 180.0
+        s.players[mate].x = 256.0 + d * 50.0
+        s.players[mate].y = 180.0
+        s.ball = Ball { x: 256.0 + d * 8.0, y: 180.0, owner: .Some(carrier) }
+        check_tick(mut s, BTN_UP << button_shift(team))
+        answer[team] = (s.players[mate].vx * d, s.players[mate].vy)
+    }
+    let ((x0, y0), (x1, y1)) = (answer[0], answer[1])
+    assert y0 < 0.0 && (x0 - x1).abs() < 0.0001 && (y0 - y1).abs() < 0.0001
+}
+
+test "a keeper's clearance cannot be taken out of its hands" {
+    for team in 0u32..2 {
+        let keeper = player_index(team, KEEPER)
+        let thief = player_index(other_team(team), 1)
+        let s = check_solo_state(.TwoPlayer)
+        s.players[keeper].x = own_goal_x(s, team) + s.dir[team] * 18.0
+        s.players[keeper].y = MID_Y
+        s.ball = Ball { x: s.players[keeper].x, y: MID_Y, owner: .Some(keeper) }
+        keeper_clear(mut s, keeper)
+        assert s.ball.owner == .None && s.ball.is_locked_for(thief)
+        assert !s.ball.is_locked_for(player_index(team, 1))
+        for _ in 0..CLEARANCE_OVERHEAD {
+            s.ball.x = s.players[thief].x
+            s.ball.y = s.players[thief].y
+            assert s.ball.owner == .None
+            check_tick(mut s, 0)
+        }
+        // It has come down by now, and only the keeper still has to leave it.
+        assert !s.ball.is_locked_for(thief) && s.ball.is_locked_for(keeper)
+    }
+}
+
+test "both keepers see a shot on the tick it is struck" {
+    for team in 0u32..2 {
+        let s = check_play_state(620, .TwoPlayer, .Normal)
+        check_park_players(mut s, s.dir[team] > 0.0)
+        let i = player_index(team, 1)
+        let keeper = player_index(other_team(team), KEEPER)
+        let d = s.dir[team]
+        s.players[i].x = target_goal_x(s, team) - d * 90.0
+        s.players[i].y = MID_Y
+        s.players[i].face_y = 0.35
+        s.players[i].charging = true
+        s.players[keeper].x = own_goal_x(s, other_team(team)) - d * 18.0
+        s.players[keeper].y = MID_Y
+        s.ball = Ball { x: s.players[i].x, y: MID_Y, owner: .Some(i) }
+        s.prev_buttons = if team == VAMPIRE { BTN_SHOOT } else { BTN_SHOOT << P2_SHIFT }
+        s.players[i].face_x = d * 0.70710678
+        s.players[i].face_y = 0.70710678
+        check_tick(mut s, 0)
+        assert s.stat_shots[team] == 1 && s.players[keeper].vy > 0.2
+    }
+}
+
+test "the scorers run to the corner and the beaten side pulls up, whatever the motion setting" {
+    for team in 0u32..2 {
+        let s = check_play_state(630, .TwoPlayer, .Normal)
+        if (team == VAMPIRE) == (s.dir[VAMPIRE] > 0.0) { check_score_right(mut s) } else { check_score_left(mut s) }
+        assert s.phase is .Goal && s.goal_team == .Some(team)
+        let corner = target_goal_x(s, team)
+        for slot in 1u32..3 {
+            s.players[player_index(team, slot)].x = corner - s.dir[team] * 60.0 * slot.to_f32()
+            s.players[player_index(team, slot)].y = 90.0
+        }
+        let still = s.clone()
+        still.reduced_motion = true
+        for _ in 0..GOAL_TICKS - 2 {
+            check_tick(mut s, 0)
+            check_tick(mut still, 0)
+        }
+        assert s.phase is .Goal && state_hash(s) == state_hash(still)
+        for p in s.players {
+            if p.team == team && !p.is_keeper() {
+                assert (p.x - corner).abs() < 64.0 && p.y > GOAL_Y1 + 40.0
+            } else {
+                assert p.vx.abs() < 0.05 && p.vy.abs() < 0.05
+            }
+        }
+        // Nobody has touched the Heart in the net.
+        assert s.ball.owner == .None && (s.ball.x < PITCH_L + 1.0 || s.ball.x > PITCH_R - 1.0)
+    }
+}
+
+test "scorers throw their arms up and hop, and hold still with reduced motion" {
+    for team in 0u32..2 {
+        let play = check_solo_state(.TwoPlayer)
+        play.active = [2, 2]
+        play.players[1] = Player { x: 200.0, y: 152.0, face_y: 1.0, face_x: 0.0, team, slot: 1 }
+        play.phase = .Goal
+        let frozen = play
+        frozen.goal_team = .Some(team)
+        frozen.hitstop = 3
+        let scored = frozen
+        scored.hitstop = 0
+        let conceded = scored
+        conceded.goal_team = .Some(other_team(team))
+        // Poses wait for the hit stop to end, and joy and dismay look different.
+        assert mood_of(frozen, frozen.players[1]) is .Playing
+        assert check_box(play, 200, 146) == check_box(frozen, 200, 146)
+        assert check_box(scored, 200, 146) != check_box(play, 200, 146)
+        assert check_box(conceded, 200, 146) != check_box(play, 200, 146)
+        assert check_box(conceded, 200, 146) != check_box(scored, 200, 146)
+        let still = scored
+        still.reduced_motion = true
+        let still_first = check_box(still, 200, 146)
+        let first = check_box(scored, 200, 146)
+        let hops = false
+        for t in 1u32..20 {
+            scored.step_in_phase = t
+            still.step_in_phase = t
+            if check_box(scored, 200, 146) != first { hops = true }
+            assert check_box(still, 200, 146) == still_first
+        }
+        assert hops
+    }
+}
+
+// A fingerprint of the picture within 14 pixels of (x, y).
+priv fn check_box(s: State, x: u32, y: u32) -> u64 {
+    let frame = check_frame()
+    render_frame(s, mut frame.view_of_mut())
+    let h: u64 = 0
+    for row in y - 14..y + 15 { h = fnv_words(h, frame.view_of()[row * FRAME_W + x - 14..row * FRAME_W + x + 15]) }
+    h
+}
+
+test "a fast shot leaves an unbroken streak" {
+    for rocket in [0u32, 40] {
+        let s = check_solo_state(.TwoPlayer)
+        s.ball = Ball { x: 324.0, y: 220.0, vx: 16.0, rocket }
+        for k in 0u32..TRAIL_COUNT { s.trail[k] = Trail { x: 100.0 + k.to_f32() * 16.0, y: 220.0 } }
+        s.trail_count = TRAIL_COUNT
+        let frame = check_frame()
+        render_frame(s, mut frame.view_of_mut())
+        // Clear of the parked players at one end and of the Heart at the other.
+        for x in 140u32..310 {
+            let c = frame.view_of()[220 * FRAME_W + x]
+            assert c == COL_BLOOD_B || c == COL_CRIMSON_DARK
+        }
+    }
+}
+
+test "keepers of both teams dive the way they are moving at a hard shot" {
+    for team in 0u32..2 {
+        for side in [-1i32, 1] {
+            let s = check_solo_state(.TwoPlayer)
+            let d = s.dir[team]
+            let k = player_index(team, KEEPER)
+            s.players[k].x = own_goal_x(s, team) + d * 18.0
+            s.players[k].y = MID_Y
+            s.ball = Ball { x: s.players[k].x + d * 110.0, y: MID_Y, vx: -d * 11.0, vy: side.to_f32() * 2.2 }
+            assert dive_side(s, s.players[k]) is .None
+            let dived = false
+            for _ in 0..12 {
+                check_tick(mut s, 0)
+                if s.phase.is_live() && dive_side(s, s.players[k]) is .Some(way) {
+                    assert way == side
+                    dived = true
+                }
+            }
+            assert dived
+            // At full stretch the gloves reach well past where a standing keeper's head or feet are.
+            let p = s.players[k]
+            p.vy = side.to_f32() * 1.2
+            s.phase = .Play
+            s.goal_team = .None
+            s.shake = 0
+            s.players[k] = Player { x: 256.0, y: 170.0, vy: p.vy, face_x: d, team, slot: KEEPER }
+            s.ball = Ball { x: 256.0 + d * 40.0, y: 170.0, vx: -d * 11.0 }
+            let frame = check_frame()
+            render_frame(s, mut frame.view_of_mut())
+            let gloves: u32 = 0
+            for y in 150u32..192 {
+                for x in 240u32..272 {
+                    if frame.view_of()[y * FRAME_W + x] == COL_AMBER {
+                        gloves += 1
+                        assert (y.to_f32() - 170.0) * side.to_f32() > 9.0
+                    }
+                }
+            }
+            assert gloves >= 24
+            // Nobody dives for a slow roller, a shot at the other goal, or one straight at them.
+            s.ball.x = 256.0 + d * 15.0
+            s.ball.vx = -d * 3.0
+            assert dive_side(s, s.players[k]) is .None
+            s.ball.vx = d * 11.0
+            assert dive_side(s, s.players[k]) is .None
+            s.ball.vx = -d * 11.0
+            s.players[k].vy = 0.0
+            assert dive_side(s, s.players[k]) is .None
+            // Nor does a beaten keeper once the match goes on, even if it is paused.
+            s.players[k].vy = 0.3
+            s.goal_team = .Some(other_team(team))
+            for phase in [Phase.Goal, .Play, .Paused] {
+                s.phase = phase
+                assert (dive_side(s, s.players[k]) is .Some(_)) == (phase is .Goal)
+            }
+            // Outfielders never do.
+            s.players[player_index(team, 1)].vy = 1.5
+            assert dive_side(s, s.players[player_index(team, 1)]) is .None
+        }
     }
 }
 
