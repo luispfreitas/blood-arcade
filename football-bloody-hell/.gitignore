@@ -1,0 +1,19 @@
+# Blood build store / caches
+.blood/
+
+# Dependencies (project has no npm deps, but keep stray installs out)
+node_modules/
+
+# Logs, temp files and editor backups
+*.log
+*.tmp
+*.swp
+*~
+tmp/
+/tmp/
+
+# OS cruft
+.DS_Store
+Thumbs.db
+
+# Intentionally tracked: web/football-bloody-hell.wasm, docs/screenshots/*.png, lockfiles
