@@ -2,366 +2,356 @@
 /// vamp, crowd bed and one-shot voices. No samples, no host audio, no heap.
 namespace football_bloody_hell
 
-const SIN_TAB: [i32; 256] = [
-    0i32, 785i32, 1570i32, 2354i32, 3137i32, 3917i32, 4695i32, 5471i32, 6243i32, 7011i32, 7775i32, 8535i32, 9289i32, 10038i32, 10780i32, 11517i32,
-    12246i32, 12968i32, 13682i32, 14388i32, 15085i32, 15773i32, 16451i32, 17120i32, 17778i32, 18426i32, 19062i32, 19687i32, 20301i32, 20902i32, 21490i32, 22065i32,
-    22627i32, 23176i32, 23710i32, 24231i32, 24736i32, 25227i32, 25703i32, 26163i32, 26607i32, 27035i32, 27447i32, 27843i32, 28221i32, 28583i32, 28928i32, 29255i32,
-    29564i32, 29856i32, 30129i32, 30385i32, 30622i32, 30841i32, 31041i32, 31222i32, 31385i32, 31529i32, 31654i32, 31759i32, 31846i32, 31913i32, 31961i32, 31990i32,
-    32000i32, 31990i32, 31961i32, 31913i32, 31846i32, 31759i32, 31654i32, 31529i32, 31385i32, 31222i32, 31041i32, 30841i32, 30622i32, 30385i32, 30129i32, 29856i32,
-    29564i32, 29255i32, 28928i32, 28583i32, 28221i32, 27843i32, 27447i32, 27035i32, 26607i32, 26163i32, 25703i32, 25227i32, 24736i32, 24231i32, 23710i32, 23176i32,
-    22627i32, 22065i32, 21490i32, 20902i32, 20301i32, 19687i32, 19062i32, 18426i32, 17778i32, 17120i32, 16451i32, 15773i32, 15085i32, 14388i32, 13682i32, 12968i32,
-    12246i32, 11517i32, 10780i32, 10038i32, 9289i32, 8535i32, 7775i32, 7011i32, 6243i32, 5471i32, 4695i32, 3917i32, 3137i32, 2354i32, 1570i32, 785i32,
-    0i32, -785i32, -1570i32, -2354i32, -3137i32, -3917i32, -4695i32, -5471i32, -6243i32, -7011i32, -7775i32, -8535i32, -9289i32, -10038i32, -10780i32, -11517i32,
-    -12246i32, -12968i32, -13682i32, -14388i32, -15085i32, -15773i32, -16451i32, -17120i32, -17778i32, -18426i32, -19062i32, -19687i32, -20301i32, -20902i32, -21490i32, -22065i32,
-    -22627i32, -23176i32, -23710i32, -24231i32, -24736i32, -25227i32, -25703i32, -26163i32, -26607i32, -27035i32, -27447i32, -27843i32, -28221i32, -28583i32, -28928i32, -29255i32,
-    -29564i32, -29856i32, -30129i32, -30385i32, -30622i32, -30841i32, -31041i32, -31222i32, -31385i32, -31529i32, -31654i32, -31759i32, -31846i32, -31913i32, -31961i32, -31990i32,
-    -32000i32, -31990i32, -31961i32, -31913i32, -31846i32, -31759i32, -31654i32, -31529i32, -31385i32, -31222i32, -31041i32, -30841i32, -30622i32, -30385i32, -30129i32, -29856i32,
-    -29564i32, -29255i32, -28928i32, -28583i32, -28221i32, -27843i32, -27447i32, -27035i32, -26607i32, -26163i32, -25703i32, -25227i32, -24736i32, -24231i32, -23710i32, -23176i32,
-    -22627i32, -22065i32, -21490i32, -20902i32, -20301i32, -19687i32, -19062i32, -18426i32, -17778i32, -17120i32, -16451i32, -15773i32, -15085i32, -14388i32, -13682i32, -12968i32,
-    -12246i32, -11517i32, -10780i32, -10038i32, -9289i32, -8535i32, -7775i32, -7011i32, -6243i32, -5471i32, -4695i32, -3917i32, -3137i32, -2354i32, -1570i32, -785i32,
+priv const SIN_TAB: [i32; 256] = [
+    0, 785, 1570, 2354, 3137, 3917, 4695, 5471, 6243, 7011, 7775, 8535, 9289, 10038, 10780, 11517,
+    12246, 12968, 13682, 14388, 15085, 15773, 16451, 17120, 17778, 18426, 19062, 19687, 20301, 20902, 21490, 22065,
+    22627, 23176, 23710, 24231, 24736, 25227, 25703, 26163, 26607, 27035, 27447, 27843, 28221, 28583, 28928, 29255,
+    29564, 29856, 30129, 30385, 30622, 30841, 31041, 31222, 31385, 31529, 31654, 31759, 31846, 31913, 31961, 31990,
+    32000, 31990, 31961, 31913, 31846, 31759, 31654, 31529, 31385, 31222, 31041, 30841, 30622, 30385, 30129, 29856,
+    29564, 29255, 28928, 28583, 28221, 27843, 27447, 27035, 26607, 26163, 25703, 25227, 24736, 24231, 23710, 23176,
+    22627, 22065, 21490, 20902, 20301, 19687, 19062, 18426, 17778, 17120, 16451, 15773, 15085, 14388, 13682, 12968,
+    12246, 11517, 10780, 10038, 9289, 8535, 7775, 7011, 6243, 5471, 4695, 3917, 3137, 2354, 1570, 785,
+    0, -785, -1570, -2354, -3137, -3917, -4695, -5471, -6243, -7011, -7775, -8535, -9289, -10038, -10780, -11517,
+    -12246, -12968, -13682, -14388, -15085, -15773, -16451, -17120, -17778, -18426, -19062, -19687, -20301, -20902, -21490, -22065,
+    -22627, -23176, -23710, -24231, -24736, -25227, -25703, -26163, -26607, -27035, -27447, -27843, -28221, -28583, -28928, -29255,
+    -29564, -29856, -30129, -30385, -30622, -30841, -31041, -31222, -31385, -31529, -31654, -31759, -31846, -31913, -31961, -31990,
+    -32000, -31990, -31961, -31913, -31846, -31759, -31654, -31529, -31385, -31222, -31041, -30841, -30622, -30385, -30129, -29856,
+    -29564, -29255, -28928, -28583, -28221, -27843, -27447, -27035, -26607, -26163, -25703, -25227, -24736, -24231, -23710, -23176,
+    -22627, -22065, -21490, -20902, -20301, -19687, -19062, -18426, -17778, -17120, -16451, -15773, -15085, -14388, -13682, -12968,
+    -12246, -11517, -10780, -10038, -9289, -8535, -7775, -7011, -6243, -5471, -4695, -3917, -3137, -2354, -1570, -785,
 ]
 
 // Arpeggio stinger note tables (4 sequences x 8 notes).
-const ARP_TABLE: [u32; 32] = [
-    440u32, 554u32, 659u32, 880u32, 659u32, 880u32, 1109u32, 1319u32,
-    196u32, 233u32, 277u32, 311u32, 370u32, 415u32, 466u32, 554u32,
-    784u32, 1047u32, 1319u32, 1568u32, 1319u32, 1568u32, 1047u32, 1319u32,
-    147u32, 175u32, 220u32, 262u32, 220u32, 294u32, 349u32, 440u32,
+priv const ARP_TABLE: [u32; 32] = [
+    440, 554, 659, 880, 659, 880, 1109, 1319,
+    196, 233, 277, 311, 370, 415, 466, 554,
+    784, 1047, 1319, 1568, 1319, 1568, 1047, 1319,
+    147, 175, 220, 262, 220, 294, 349, 440,
 ]
 
-const BASS_PAT: [u32; 16] = [55u32, 55u32, 65u32, 55u32, 55u32, 55u32, 73u32, 82u32, 55u32, 55u32, 65u32, 55u32, 98u32, 87u32, 82u32, 65u32]
-const LEAD_PAT: [u32; 16] = [440u32, 523u32, 659u32, 523u32, 440u32, 587u32, 698u32, 587u32, 440u32, 523u32, 659u32, 784u32, 698u32, 659u32, 587u32, 523u32]
+priv const BASS_PAT: [u32; 16] = [55, 55, 65, 55, 55, 55, 73, 82, 55, 55, 65, 55, 98, 87, 82, 65]
+priv const LEAD_PAT: [u32; 16] = [440, 523, 659, 523, 440, 587, 698, 587, 440, 523, 659, 784, 698, 659, 587, 523]
 
-pub fn pan_x(x: f32) -> i32 {
-    clamp_i(((x - 256.0f32) * 0.0234f32).to_i32(), -6i32, 6i32)
+/// Loudest the crowd can swell above its resting level.
+priv const CROWD_SWELL_MAX: i32 = 3600
+
+@derive(Copy)
+priv enum UiSound { Select, Back, Confirm }
+
+priv fn pan_x(x: f32) -> i32 {
+    std.num.clamp(((x - MID_X) * 0.0234).to_i32(), -6, 6)
 }
 
-priv fn voice_add(mut s: State, kind: u32, len: u32, amp: i32, f0: u32, f1: u32, pan: i32) {
-    let slot: u32 = VOICE_COUNT
-    let i: u32 = 0u32
-    while i < VOICE_COUNT {
-        if s.voices[i].kind == 0u32 && slot == VOICE_COUNT {
-            slot = i
+/// Starts `voice` as `kind` in a free slot, or over the voice closest to finishing.
+priv fn voice_add(mut s: State, kind: Voice.Kind, voice: Voice) {
+    let slot = free_voice(s) ?? most_finished_voice(s)
+    let len = std.num.max(voice.len, 64)
+    let seed = 0x9e3779b9 ^ s.tick.wrapping_mul(2654435761) ^ len.wrapping_mul(7919)
+    s.voices[slot] = Voice { kind: .Some(kind), len, seed, ..voice }
+}
+
+priv fn free_voice(s: State) -> Option<u32> {
+    for i in 0..VOICE_COUNT {
+        if s.voices[i].kind is .None { return .Some(i) }
+    }
+    .None
+}
+
+priv fn most_finished_voice(s: State) -> u32 {
+    let best: u32 = 0
+    let best_progress: u32 = 0
+    for i in 0..VOICE_COUNT {
+        let v = s.voices[i]
+        let progress = (v.t * 1000) / v.len
+        if progress >= best_progress {
+            best_progress = progress
+            best = i
         }
-        i += 1u32
     }
-    if slot == VOICE_COUNT {
-        let best: u32 = 0u32
-        let best_score: u32 = 0u32
-        let j: u32 = 0u32
-        while j < VOICE_COUNT {
-            let v = s.voices[j]
-            let score = if v.len == 0u32 { 1000000u32 } else { (v.t * 1000u32) / v.len }
-            if score >= best_score {
-                best_score = score
-                best = j
-            }
-            j += 1u32
-        }
-        slot = best
+    best
+}
+
+// ---------------------------------------------------------------------------
+// Voices. Each returns its next (sample, envelope); a full envelope is 256.
+// ---------------------------------------------------------------------------
+
+/// Advances one voice by a sample and frees it at its end.
+priv fn voice_next(mut v: Voice) -> i32 {
+    let .Some(kind) = v.kind else { return 0 }
+    let (sample, envelope) = match kind {
+        .Sweep => sweep_next(mut v),
+        .Noise => noise_next(mut v),
+        .Whistle => whistle_next(mut v),
+        .Arpeggio => arpeggio_next(mut v),
+        .Thump => thump_next(mut v),
     }
-    let len2 = if len < 64u32 { 64u32 } else { len }
-    let seed = 0x9e3779b9u32 ^ (s.tick.wrapping_mul(2654435761u32)) ^ (len2.wrapping_mul(7919u32))
-    s.voices[slot] = Voice {
-        kind: kind,
-        t: 0u32,
-        len: len2,
-        amp: amp,
-        f0: f0,
-        f1: f1,
-        phase: 0u32,
-        seed: seed,
-        pan: pan,
+    v.t += 1
+    if v.t >= v.len { v.kind = .None }
+    (sample * ((v.amp * envelope) >> 8)) >> 15
+}
+
+/// Sine from f0 to f1: short attack, linear decay.
+priv fn sweep_next(mut v: Voice) -> (i32, i32) {
+    let from = v.f0.to_i32()
+    let hz = from + ((v.f1.to_i32() - from) * v.t.to_i32()) / v.len.to_i32()
+    let decay = (((v.len - v.t) * 256) / v.len).to_i32()
+    (sine_next(mut v, hz), (attack(v, 64) * decay) >> 8)
+}
+
+/// Noise burst with quadratic decay.
+priv fn noise_next(mut v: Voice) -> (i32, i32) {
+    v.seed = rng_step(v.seed)
+    (noise_sample(v.seed), (quadratic_decay(v) * attack(v, 24)) >> 8)
+}
+
+/// Sine at f0 with a vibrato of rate f1, soft attack and release.
+priv fn whistle_next(mut v: Voice) -> (i32, i32) {
+    v.seed = v.seed.wrapping_add((v.f1 & 31) << 17)
+    let vibrato = (SIN_TAB[v.seed >> 24] * 140) >> 15
+    let sample = sine_next(mut v, v.f0.to_i32() + vibrato)
+    (sample, std.num.min(attack(v, 420), release(v, 500)))
+}
+
+/// Eight stepped notes from sequence f0 of ARP_TABLE, with a second harmonic.
+priv fn arpeggio_next(mut v: Voice) -> (i32, i32) {
+    let note = std.num.min((v.t * 8) / v.len, 7)
+    let fundamental = sine_next(mut v, ARP_TABLE[(v.f0 & 3) * 8 + note].to_i32())
+    let harmonic = SIN_TAB[(v.phase >> 23) & 255]
+    let body = 256 - ((v.t * 56) / v.len).to_i32()
+    let edges = std.num.min(attack(v, 80), release(v, 700))
+    (fundamental - (harmonic >> 2), (edges * body) >> 8)
+}
+
+/// Thump or bass note: pitch drops linearly from f0 to f1, quadratic decay.
+priv fn thump_next(mut v: Voice) -> (i32, i32) {
+    let to = v.f1.to_i32()
+    let hz = to + ((v.f0.to_i32() - to) * (v.len - v.t).to_i32()) / v.len.to_i32()
+    (sine_next(mut v, hz), (quadratic_decay(v) * attack(v, 20)) >> 8)
+}
+
+/// Reads the sine table, then advances the voice's phase by one sample at `hz`.
+priv fn sine_next(mut v: Voice, hz: i32) -> i32 {
+    let sample = SIN_TAB[v.phase >> 24]
+    if hz > 0 { v.phase = v.phase.wrapping_add(hz.to_u32() << 17) }
+    sample
+}
+
+/// The top 16 bits of an RNG word as a signed sample.
+priv fn noise_sample(word: u32) -> i32 { (word >> 16).to_i32() - 32768 }
+
+/// Rises from 0 to 256 over the voice's first `ramp` samples.
+priv fn attack(v: Voice, ramp: u32) -> i32 {
+    if v.t < ramp { ((v.t * 256) / ramp).to_i32() } else { 256 }
+}
+
+/// Falls from 256 to 0 over the voice's last `ramp` samples.
+priv fn release(v: Voice, ramp: u32) -> i32 {
+    if v.t + ramp > v.len { (((v.len - v.t) * 256) / ramp).to_i32() } else { 256 }
+}
+
+priv fn quadratic_decay(v: Voice) -> i32 {
+    let left = (v.len - v.t).to_u64()
+    let len = v.len.to_u64()
+    ((left * left * 256) / (len * len)).to_i32()
+}
+
+// ---------------------------------------------------------------------------
+// Sound effects
+// ---------------------------------------------------------------------------
+
+priv fn audio_ui(mut s: State, sound: UiSound) {
+    match sound {
+        .Select => voice_add(mut s, .Sweep, Voice { len: 1700, amp: 2400, f0: 620, f1: 900 }),
+        .Back => voice_add(mut s, .Sweep, Voice { len: 1700, amp: 2200, f0: 560, f1: 380 }),
+        .Confirm => voice_add(mut s, .Sweep, Voice { len: 2600, amp: 2600, f0: 440, f1: 880 }),
     }
 }
 
-@overflow(wrap)
-pub fn voice_next(mut v: Voice) -> i32 {
-    if v.kind == 0u32 || v.t >= v.len {
-        v.kind = 0u32
-        return 0i32
-    }
-    let t = v.t
-    let len = v.len
-    let env: i32 = 256i32
-    let sample: i32 = 0i32
-    if v.kind == 1u32 {
-        // sine sweep: short attack, linear decay
-        let diff = v.f1.to_i32() - v.f0.to_i32()
-        let f = v.f0.to_i32() + (diff * t.to_i32()) / len.to_i32()
-        let inc = if f > 0i32 { f.to_u32() << 17u32 } else { 0u32 }
-        let s0 = SIN_TAB[(v.phase >> 24u32) & 255u32]
-        v.phase = v.phase + inc
-        sample = s0
-        let att = if t < 64u32 { (t * 256u32) / 64u32 } else { 256u32 }
-        let dec = ((len - t) * 256u32) / len
-        env = ((att * dec) >> 8u32).to_i32()
-    } else if v.kind == 2u32 {
-        // noise burst: quadratic decay
-        v.seed = rng_step(v.seed)
-        sample = (v.seed >> 16u32).to_i32() - 32768i32
-        let rem = (len - t).to_u64()
-        let l64 = len.to_u64()
-        let q = ((rem * rem * 256u64) / (l64 * l64)).to_i32()
-        let att = if t < 24u32 { ((t * 256u32) / 24u32).to_i32() } else { 256i32 }
-        env = (q * att) >> 8
-    } else if v.kind == 3u32 {
-        // whistle: vibrato sine with soft attack and release
-        v.seed = v.seed + ((v.f1 & 31u32) << 17u32)
-        let vib = (SIN_TAB[(v.seed >> 24u32) & 255u32] * 140i32) >> 15
-        let f = v.f0.to_i32() + vib
-        let inc = if f > 0i32 { f.to_u32() << 17u32 } else { 0u32 }
-        let s0 = SIN_TAB[(v.phase >> 24u32) & 255u32]
-        v.phase = v.phase + inc
-        sample = s0
-        let att = if t < 420u32 { ((t * 256u32) / 420u32).to_i32() } else { 256i32 }
-        let rel = if t + 500u32 > len { (((len - t) * 256u32) / 500u32).to_i32() } else { 256i32 }
-        env = if att < rel { att } else { rel }
-    } else if v.kind == 4u32 {
-        // arpeggio stinger: 8 stepped notes with a second harmonic
-        let seq = v.f0 & 3u32
-        let idx = (t * 8u32) / len
-        if idx > 7u32 { idx = 7u32 }
-        let f = ARP_TABLE[(seq * 8u32 + idx) % 32u32]
-        let s0 = SIN_TAB[(v.phase >> 24u32) & 255u32]
-        v.phase = v.phase + (f << 17u32)
-        let s1 = SIN_TAB[(v.phase >> 23u32) & 255u32]
-        sample = s0 - (s1 >> 2)
-        let att = if t < 80u32 { ((t * 256u32) / 80u32).to_i32() } else { 256i32 }
-        let rel = if t + 700u32 > len { (((len - t) * 256u32) / 700u32).to_i32() } else { 256i32 }
-        let body = 256i32 - ((t * 56u32) / len).to_i32()
-        let a = if att < rel { att } else { rel }
-        env = (a * body) >> 8
-    } else {
-        // kind 5: thump / bass, linear pitch drop, quadratic decay
-        let f = v.f1.to_i32() + ((v.f0.to_i32() - v.f1.to_i32()) * (len - t).to_i32()) / len.to_i32()
-        let inc = if f > 0i32 { f.to_u32() << 17u32 } else { 0u32 }
-        let s0 = SIN_TAB[(v.phase >> 24u32) & 255u32]
-        v.phase = v.phase + inc
-        sample = s0
-        let rem = (len - t).to_u64()
-        let l64 = len.to_u64()
-        let q = ((rem * rem * 256u64) / (l64 * l64)).to_i32()
-        let att = if t < 20u32 { ((t * 256u32) / 20u32).to_i32() } else { 256i32 }
-        env = (q * att) >> 8
-    }
-    v.t = t + 1u32
-    if v.t >= v.len { v.kind = 0u32 }
-    let amp_env = (v.amp * env) >> 8
-    (sample * amp_env) >> 15
+priv fn audio_pass(mut s: State, x: f32) {
+    voice_add(mut s, .Sweep, Voice { len: 2300, amp: 2800, f0: 640, f1: 990, pan: pan_x(x) })
 }
 
-pub fn audio_ui(mut s: State, variant: u32) {
-    if variant == 0u32 {
-        voice_add(mut s, 1u32, 1700u32, 2400i32, 620u32, 900u32, 0i32)
-    } else if variant == 1u32 {
-        voice_add(mut s, 1u32, 1700u32, 2200i32, 560u32, 380u32, 0i32)
-    } else {
-        voice_add(mut s, 1u32, 2600u32, 2600i32, 440u32, 880u32, 0i32)
-    }
-}
-
-pub fn audio_pass(mut s: State, x: f32) {
-    voice_add(mut s, 1u32, 2300u32, 2800i32, 640u32, 990u32, pan_x(x))
-}
-
-pub fn audio_kick(mut s: State, power: f32, rage: bool, x: f32) {
-    let amp = 5000i32 + (power * 1600.0f32).to_i32()
-    let f0 = if rage { 210u32 } else { 150u32 }
+priv fn audio_kick(mut s: State, power: f32, rage: bool, x: f32) {
     let pan = pan_x(x)
-    voice_add(mut s, 5u32, 4600u32, amp, f0, 46u32, pan)
-    voice_add(mut s, 2u32, 800u32, 2600i32, 0u32, 0u32, pan)
+    let amp = 5000 + (power * 1600.0).to_i32()
+    voice_add(mut s, .Thump, Voice { len: 4600, amp, f0: if rage { 210 } else { 150 }, f1: 46, pan })
+    voice_add(mut s, .Noise, Voice { len: 800, amp: 2600, pan })
     if rage {
-        voice_add(mut s, 1u32, 5200u32, 2300i32, 900u32, 180u32, pan)
+        voice_add(mut s, .Sweep, Voice { len: 5200, amp: 2300, f0: 900, f1: 180, pan })
     }
 }
 
-pub fn audio_slide(mut s: State, x: f32) {
+priv fn audio_slide(mut s: State, x: f32) {
     let pan = pan_x(x)
-    voice_add(mut s, 2u32, 4200u32, 1800i32, 0u32, 0u32, pan)
-    voice_add(mut s, 1u32, 2600u32, 1400i32, 460u32, 160u32, pan)
+    voice_add(mut s, .Noise, Voice { len: 4200, amp: 1800, pan })
+    voice_add(mut s, .Sweep, Voice { len: 2600, amp: 1400, f0: 460, f1: 160, pan })
 }
 
-pub fn audio_splat(mut s: State, x: f32) {
+priv fn audio_splat(mut s: State, x: f32) {
     let pan = pan_x(x)
-    voice_add(mut s, 2u32, 7200u32, 4200i32, 0u32, 0u32, pan)
-    voice_add(mut s, 5u32, 2600u32, 2200i32, 150u32, 60u32, pan)
+    voice_add(mut s, .Noise, Voice { len: 7200, amp: 4200, pan })
+    voice_add(mut s, .Thump, Voice { len: 2600, amp: 2200, f0: 150, f1: 60, pan })
 }
 
-pub fn audio_save(mut s: State, x: f32) {
+priv fn audio_save(mut s: State, x: f32) {
     let pan = pan_x(x)
-    voice_add(mut s, 5u32, 3600u32, 4200i32, 190u32, 58u32, pan)
-    voice_add(mut s, 2u32, 1400u32, 2000i32, 0u32, 0u32, pan)
+    voice_add(mut s, .Thump, Voice { len: 3600, amp: 4200, f0: 190, f1: 58, pan })
+    voice_add(mut s, .Noise, Voice { len: 1400, amp: 2000, pan })
 }
 
-pub fn audio_whistle(mut s: State, long: bool) {
-    let len = if long { 30000u32 } else { 15000u32 }
-    voice_add(mut s, 3u32, len, 2100i32, 2820u32, 6u32, -2i32)
-    voice_add(mut s, 3u32, len, 1200i32, 3260u32, 7u32, 2i32)
+priv fn audio_whistle(mut s: State, long: bool) {
+    let len: u32 = if long { 30000 } else { 15000 }
+    voice_add(mut s, .Whistle, Voice { len, amp: 2100, f0: 2820, f1: 6, pan: -2 })
+    voice_add(mut s, .Whistle, Voice { len, amp: 1200, f0: 3260, f1: 7, pan: 2 })
 }
 
-pub fn audio_stinger(mut s: State, seq: u32, len: u32, amp: i32) {
-    voice_add(mut s, 4u32, len, amp, seq, 0u32, 0i32)
-    voice_add(mut s, 5u32, 6000u32, 3600i32, 110u32, 42u32, 0i32)
+/// Plays sequence `seq` of ARP_TABLE over a deep thump.
+priv fn audio_stinger(mut s: State, seq: u32, len: u32, amp: i32) {
+    voice_add(mut s, .Arpeggio, Voice { len, amp, f0: seq })
+    voice_add(mut s, .Thump, Voice { len: 6000, amp: 3600, f0: 110, f1: 42 })
 }
 
-pub fn audio_goal(mut s: State) {
-    audio_stinger(mut s, 0u32, 26000u32, 5200i32)
-    s.crowd_swell += 3200i32
-    if s.crowd_swell > 3600i32 { s.crowd_swell = 3600i32 }
+priv fn audio_goal(mut s: State) {
+    audio_stinger(mut s, 0, 26000, 5200)
+    audio_crowd_swell(mut s, 3200)
 }
 
-pub fn audio_rage(mut s: State) {
-    audio_stinger(mut s, 1u32, 24000u32, 5200i32)
-    voice_add(mut s, 2u32, 5200u32, 3600i32, 0u32, 0u32, 0i32)
-    s.crowd_swell += 1800i32
-    if s.crowd_swell > 3600i32 { s.crowd_swell = 3600i32 }
+priv fn audio_rage(mut s: State) {
+    audio_stinger(mut s, 1, 24000, 5200)
+    voice_add(mut s, .Noise, Voice { len: 5200, amp: 3600 })
+    audio_crowd_swell(mut s, 1800)
 }
 
-pub fn audio_bag(mut s: State) {
-    voice_add(mut s, 4u32, 9000u32, 3600i32, 2u32, 0u32, 0i32)
+priv fn audio_bag(mut s: State) {
+    voice_add(mut s, .Arpeggio, Voice { len: 9000, amp: 3600, f0: 2 })
 }
 
-pub fn audio_bloodmoon(mut s: State) {
-    audio_stinger(mut s, 3u32, 32000u32, 5000i32)
+priv fn audio_bloodmoon(mut s: State) {
+    audio_stinger(mut s, 3, 32000, 5000)
 }
 
-pub fn audio_crowd_swell(mut s: State, amount: i32) {
-    s.crowd_swell += amount
-    if s.crowd_swell > 3600i32 { s.crowd_swell = 3600i32 }
+priv fn audio_crowd_swell(mut s: State, amount: i32) {
+    s.crowd_swell = std.num.min(s.crowd_swell + amount, CROWD_SWELL_MAX)
 }
 
-pub fn audio_tick(mut s: State) {
-    let any_rage = s.rage[0] > 0u32 || s.rage[1] > 0u32
-    let near_goal: i32 = 0i32
-    if s.phase == PHASE_PLAY || s.phase == PHASE_GOLDEN_GOAL {
-        let dx0 = absf(s.ball.x - PITCH_L)
-        let dx1 = absf(s.ball.x - PITCH_R)
-        if dx0 < 90.0f32 || dx1 < 90.0f32 { near_goal = 1i32 }
+// ---------------------------------------------------------------------------
+// Background: crowd, heartbeat and music
+// ---------------------------------------------------------------------------
+
+priv fn audio_tick(mut s: State) {
+    let raging = s.is_raging()
+    let near_goal = s.phase.is_live()
+        && std.num.min((s.ball.x - PITCH_L).abs(), (s.ball.x - PITCH_R).abs()) < 90.0
+    crowd_tick(mut s, raging, near_goal)
+    heartbeat_tick(mut s, raging, near_goal)
+    music_tick(mut s, raging)
+}
+
+priv fn crowd_tick(mut s: State, raging: bool, near_goal: bool) {
+    let base: i32 = match s.phase {
+        .Title => 700,
+        .Kickoff | .Play | .Goal | .GoldenGoal => if near_goal { 1550 } else { 1100 },
+        .Paused | .HalfTime => 600,
+        .Result => 800,
     }
-    let base: i32 = 500i32
-    if s.phase == PHASE_TITLE {
-        base = 700i32
-    } else if s.phase == PHASE_PLAY || s.phase == PHASE_GOLDEN_GOAL || s.phase == PHASE_KICKOFF || s.phase == PHASE_GOAL {
-        base = 1100i32 + near_goal * 450i32
-    } else if s.phase == PHASE_PAUSED || s.phase == PHASE_HALF_TIME {
-        base = 600i32
-    } else if s.phase == PHASE_RESULT {
-        base = 800i32
-    }
-    if any_rage { base += 650i32 }
+    if raging { base += 650 }
     s.crowd_swell -= s.crowd_swell >> 5
-    if s.crowd_swell < 12i32 { s.crowd_swell = 0i32 }
-    let target = base + s.crowd_swell
-    s.crowd_amp += (target - s.crowd_amp) >> 3
+    if s.crowd_swell < 12 { s.crowd_swell = 0 }
+    s.crowd_amp += (base + s.crowd_swell - s.crowd_amp) >> 3
+}
 
-    // Heartbeat: lub-dub, faster near goal and during BLOODY HELL.
-    let period: u32 = 46u32
-    if s.phase == PHASE_TITLE || s.phase == PHASE_RESULT || s.phase == PHASE_HALF_TIME || s.phase == PHASE_PAUSED {
-        period = 58u32
-    } else if any_rage {
-        period = 21u32
-    } else if near_goal == 1i32 {
-        period = 31u32
-    }
-    if s.dub_timer > 0u32 {
-        s.dub_timer -= 1u32
-        if s.dub_timer == 0u32 {
-            let damp = if any_rage { 5600i32 } else { 4200i32 }
-            voice_add(mut s, 5u32, 3400u32, damp, 62u32, 36u32, 0i32)
+/// Lub-dub, faster near goal and during BLOODY HELL!
+priv fn heartbeat_tick(mut s: State, raging: bool, near_goal: bool) {
+    if s.dub_timer > 0 {
+        s.dub_timer -= 1
+        if s.dub_timer == 0 {
+            let amp = if raging { 5600 } else { 4200 }
+            voice_add(mut s, .Thump, Voice { len: 3400, amp, f0: 62, f1: 36 })
         }
     }
-    if s.heart_timer > 0u32 { s.heart_timer -= 1u32 }
-    if s.heart_timer == 0u32 {
-        s.heart_timer = period
-        let amp = if s.phase == PHASE_TITLE { 4600i32 } else if any_rage { 8200i32 } else { 6600i32 }
-        voice_add(mut s, 5u32, 4200u32, amp, 84u32, 40u32, 0i32)
-        s.dub_timer = if any_rage { 3u32 } else { 6u32 }
-    }
-
-    // Dark bass vamp; intensifies during BLOODY HELL.
-    if s.music_timer == 0u32 {
-        s.music_timer = if any_rage { 9u32 } else { 13u32 }
-        s.music_step = (s.music_step + 1u32) % 16u32
-        let step = s.music_step
-        let quiet = s.phase == PHASE_PAUSED || s.phase == PHASE_HALF_TIME || s.phase == PHASE_RESULT
-        if !quiet {
-            if (step % 4u32) == 0u32 {
-                let note = BASS_PAT[step]
-                voice_add(mut s, 5u32, 7600u32, 3600i32, note * 2u32, note, 0i32)
-            } else if any_rage && (step % 2u32) == 0u32 {
-                let note = BASS_PAT[step]
-                voice_add(mut s, 5u32, 3400u32, 2600i32, note * 2u32, note, 0i32)
-            }
-            if (step % 2u32) == 1u32 {
-                let pan = if (step % 4u32) == 1u32 { -3i32 } else { 3i32 }
-                voice_add(mut s, 2u32, 900u32, 900i32, 0u32, 0u32, pan)
-            }
-            if any_rage && (step % 2u32) == 0u32 {
-                let lead = LEAD_PAT[step]
-                let pan = if (step % 4u32) == 0u32 { -2i32 } else { 2i32 }
-                voice_add(mut s, 1u32, 3600u32, 1500i32, lead, lead, pan)
-            }
-        }
+    tick_down(mut s.heart_timer)
+    if s.heart_timer > 0 { return }
+    s.heart_timer = if s.phase is .Title | .Result | .HalfTime | .Paused {
+        58
+    } else if raging {
+        21
+    } else if near_goal {
+        31
     } else {
-        s.music_timer -= 1u32
+        46
+    }
+    let amp = if s.phase is .Title { 4600 } else if raging { 8200 } else { 6600 }
+    voice_add(mut s, .Thump, Voice { len: 4200, amp, f0: 84, f1: 40 })
+    s.dub_timer = if raging { 3 } else { 6 }
+}
+
+/// Dark bass vamp; gains a busier bass and a lead during BLOODY HELL!
+priv fn music_tick(mut s: State, raging: bool) {
+    if s.music_timer > 0 {
+        s.music_timer -= 1
+        return
+    }
+    s.music_timer = if raging { 9 } else { 13 }
+    s.music_step = (s.music_step + 1) % 16
+    if s.phase is .Paused | .HalfTime | .Result { return }
+    let step = s.music_step
+    let on_beat = step % 4 == 0
+    if step % 2 == 1 {
+        voice_add(mut s, .Noise, Voice { len: 900, amp: 900, pan: if step % 4 == 1 { -3 } else { 3 } })
+        return
+    }
+    let note = BASS_PAT[step]
+    if on_beat {
+        voice_add(mut s, .Thump, Voice { len: 7600, amp: 3600, f0: note * 2, f1: note })
+    } else if raging {
+        voice_add(mut s, .Thump, Voice { len: 3400, amp: 2600, f0: note * 2, f1: note })
+    }
+    if raging {
+        let lead = LEAD_PAT[step]
+        voice_add(mut s, .Sweep, Voice { len: 3600, amp: 1500, f0: lead, f1: lead, pan: if on_beat { -2 } else { 2 } })
     }
 }
 
-pub fn audio_fill(mut s: State, mut audio: [i16]) -> u32 {
+// ---------------------------------------------------------------------------
+// Mixer
+// ---------------------------------------------------------------------------
+
+/// Synthesizes one tick (546 or 547 frames) and returns how many frames fit in `audio`.
+/// The synth always advances a full tick, whatever the buffer size or mute flag.
+priv fn audio_fill(mut s: State, mut audio: [i16]) -> u32 {
     s.audio_frac += AUDIO_RATE
-    let want = s.audio_frac / 60u32
-    s.audio_frac = s.audio_frac % 60u32
-    let need = want
-    if need > AUDIO_MAX_FRAMES { need = AUDIO_MAX_FRAMES }
-    let cap = audio.len().to_u32() / 2u32
-    let write_frames = need
-    if write_frames > cap { write_frames = cap }
-    if write_frames > AUDIO_MAX_FRAMES { write_frames = AUDIO_MAX_FRAMES }
+    let frames = std.num.min(s.audio_frac / 60, AUDIO_MAX_FRAMES)
+    s.audio_frac %= 60
+    let written = std.num.min(frames, audio.len().to_u32() / 2)
     audio_tick(mut s)
-    let alen = audio.len()
-    let muted = s.muted == 1u32
-    let f: u32 = 0u32
-    while f < need {
-        s.noise_l = rng_step(s.noise_l)
-        s.noise_r = rng_step(s.noise_r)
-        let nl = (s.noise_l >> 16u32).to_i32() - 32768i32
-        let nr = (s.noise_r >> 16u32).to_i32() - 32768i32
-        s.crowd_l += (nl - s.crowd_l) >> 4
-        s.crowd_r += (nr - s.crowd_r) >> 4
-        let camp = s.crowd_amp
-        let mix_l: i32 = (s.crowd_l * camp) >> 13
-        let mix_r: i32 = (s.crowd_r * camp) >> 13
-        let i: u32 = 0u32
-        while i < VOICE_COUNT {
-            let v0 = s.voices[i]
-            if v0.kind != 0u32 {
-                let v = v0
-                let smp = voice_next(mut v)
-                s.voices[i] = v
-                let gl = 16i32 + v0.pan
-                let gr = 16i32 - v0.pan
-                mix_l += (smp * gl) >> 4
-                mix_r += (smp * gr) >> 4
-            }
-            i += 1u32
+    for frame in 0..frames {
+        let (left, right) = mix_frame(mut s)
+        if frame < written {
+            audio[frame * 2] = if s.muted { 0 } else { left }
+            audio[frame * 2 + 1] = if s.muted { 0 } else { right }
         }
-        // master gain (x1.375) then hard clamp before narrowing to i16
-        mix_l = (mix_l * 11i32) >> 3i32
-        mix_r = (mix_r * 11i32) >> 3i32
-        if mix_l > 32767i32 { mix_l = 32767i32 } else if mix_l < -32768i32 { mix_l = -32768i32 }
-        if mix_r > 32767i32 { mix_r = 32767i32 } else if mix_r < -32768i32 { mix_r = -32768i32 }
-        if f < write_frames {
-            let j = (f * 2u32).to_u64()
-            if muted {
-                audio[j] = 0i16
-                if j + 1u64 < alen { audio[j + 1u64] = 0i16 }
-            } else {
-                audio[j] = mix_l.to_i16()
-                if j + 1u64 < alen { audio[j + 1u64] = mix_r.to_i16() }
-            }
-        }
-        f += 1u32
     }
-    write_frames
+    written
+}
+
+/// Mixes the crowd bed and every voice into one stereo frame.
+priv fn mix_frame(mut s: State) -> (i16, i16) {
+    s.noise_l = rng_step(s.noise_l)
+    s.noise_r = rng_step(s.noise_r)
+    s.crowd_l += (noise_sample(s.noise_l) - s.crowd_l) >> 4
+    s.crowd_r += (noise_sample(s.noise_r) - s.crowd_r) >> 4
+    let left = (s.crowd_l * s.crowd_amp) >> 13
+    let right = (s.crowd_r * s.crowd_amp) >> 13
+    for v in mut s.voices {
+        if v.kind is .None { continue }
+        let sample = voice_next(mut v)
+        left += (sample * (16 + v.pan)) >> 4
+        right += (sample * (16 - v.pan)) >> 4
+    }
+    (master(left), master(right))
+}
+
+/// Master gain (x1.375), clamped to i16.
+priv fn master(mix: i32) -> i16 {
+    std.num.clamp((mix * 11) >> 3, -32768, 32767).to_i16()
 }

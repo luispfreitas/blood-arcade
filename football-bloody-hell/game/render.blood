@@ -4,307 +4,217 @@
 /// No external assets, no heap allocation (all strings are static literals).
 namespace football_bloody_hell
 
-const FONT_DATA: [u8; 270] = [
-    0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x7eu8, 0x09u8, 0x09u8, 0x09u8, 0x7eu8, 0x7fu8, 0x49u8, 0x49u8, 0x49u8, 0x36u8,
-    0x3eu8, 0x41u8, 0x41u8, 0x41u8, 0x22u8, 0x7fu8, 0x41u8, 0x41u8, 0x41u8, 0x3eu8, 0x7fu8, 0x49u8, 0x49u8, 0x49u8, 0x41u8,
-    0x7fu8, 0x09u8, 0x09u8, 0x09u8, 0x01u8, 0x3eu8, 0x41u8, 0x49u8, 0x49u8, 0x3au8, 0x7fu8, 0x08u8, 0x08u8, 0x08u8, 0x7fu8,
-    0x00u8, 0x41u8, 0x7fu8, 0x41u8, 0x00u8, 0x20u8, 0x40u8, 0x41u8, 0x3fu8, 0x01u8, 0x7fu8, 0x08u8, 0x14u8, 0x22u8, 0x41u8,
-    0x7fu8, 0x40u8, 0x40u8, 0x40u8, 0x40u8, 0x7fu8, 0x02u8, 0x0cu8, 0x02u8, 0x7fu8, 0x7fu8, 0x02u8, 0x04u8, 0x08u8, 0x7fu8,
-    0x3eu8, 0x41u8, 0x41u8, 0x41u8, 0x3eu8, 0x7fu8, 0x09u8, 0x09u8, 0x09u8, 0x06u8, 0x3eu8, 0x41u8, 0x51u8, 0x21u8, 0x5eu8,
-    0x7fu8, 0x09u8, 0x19u8, 0x29u8, 0x46u8, 0x46u8, 0x49u8, 0x49u8, 0x49u8, 0x31u8, 0x01u8, 0x01u8, 0x7fu8, 0x01u8, 0x01u8,
-    0x3fu8, 0x40u8, 0x40u8, 0x40u8, 0x3fu8, 0x1fu8, 0x20u8, 0x40u8, 0x20u8, 0x1fu8, 0x7fu8, 0x20u8, 0x18u8, 0x20u8, 0x7fu8,
-    0x63u8, 0x14u8, 0x08u8, 0x14u8, 0x63u8, 0x03u8, 0x04u8, 0x78u8, 0x04u8, 0x03u8, 0x61u8, 0x51u8, 0x49u8, 0x45u8, 0x43u8,
-    0x3eu8, 0x51u8, 0x49u8, 0x45u8, 0x3eu8, 0x00u8, 0x42u8, 0x7fu8, 0x40u8, 0x00u8, 0x42u8, 0x61u8, 0x51u8, 0x49u8, 0x46u8,
-    0x41u8, 0x49u8, 0x49u8, 0x49u8, 0x36u8, 0x18u8, 0x14u8, 0x12u8, 0x7fu8, 0x10u8, 0x27u8, 0x45u8, 0x45u8, 0x45u8, 0x39u8,
-    0x3eu8, 0x49u8, 0x49u8, 0x49u8, 0x30u8, 0x01u8, 0x01u8, 0x79u8, 0x05u8, 0x03u8, 0x36u8, 0x49u8, 0x49u8, 0x49u8, 0x36u8,
-    0x06u8, 0x49u8, 0x49u8, 0x49u8, 0x3eu8, 0x00u8, 0x60u8, 0x60u8, 0x00u8, 0x00u8, 0x00u8, 0x70u8, 0x30u8, 0x00u8, 0x00u8,
-    0x00u8, 0x36u8, 0x36u8, 0x00u8, 0x00u8, 0x00u8, 0x76u8, 0x36u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x5fu8, 0x00u8, 0x00u8,
-    0x02u8, 0x01u8, 0x51u8, 0x09u8, 0x06u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x00u8, 0x03u8, 0x00u8,
-    0x08u8, 0x08u8, 0x08u8, 0x08u8, 0x08u8, 0x08u8, 0x08u8, 0x3eu8, 0x08u8, 0x08u8, 0x60u8, 0x10u8, 0x08u8, 0x04u8, 0x03u8,
-    0x00u8, 0x1cu8, 0x22u8, 0x41u8, 0x00u8, 0x00u8, 0x41u8, 0x22u8, 0x1cu8, 0x00u8, 0x63u8, 0x13u8, 0x08u8, 0x64u8, 0x63u8,
-    0x36u8, 0x49u8, 0x59u8, 0x26u8, 0x50u8, 0x14u8, 0x7fu8, 0x14u8, 0x7fu8, 0x14u8, 0x40u8, 0x40u8, 0x40u8, 0x40u8, 0x40u8,
+// 5x7 glyphs, one byte per column with the top row in bit 0, in `glyph_index` order.
+priv const FONT_DATA: [u8; 270] = [
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x7e, 0x09, 0x09, 0x09, 0x7e, 0x7f, 0x49, 0x49, 0x49, 0x36,
+    0x3e, 0x41, 0x41, 0x41, 0x22, 0x7f, 0x41, 0x41, 0x41, 0x3e, 0x7f, 0x49, 0x49, 0x49, 0x41,
+    0x7f, 0x09, 0x09, 0x09, 0x01, 0x3e, 0x41, 0x49, 0x49, 0x3a, 0x7f, 0x08, 0x08, 0x08, 0x7f,
+    0x00, 0x41, 0x7f, 0x41, 0x00, 0x20, 0x40, 0x41, 0x3f, 0x01, 0x7f, 0x08, 0x14, 0x22, 0x41,
+    0x7f, 0x40, 0x40, 0x40, 0x40, 0x7f, 0x02, 0x0c, 0x02, 0x7f, 0x7f, 0x02, 0x04, 0x08, 0x7f,
+    0x3e, 0x41, 0x41, 0x41, 0x3e, 0x7f, 0x09, 0x09, 0x09, 0x06, 0x3e, 0x41, 0x51, 0x21, 0x5e,
+    0x7f, 0x09, 0x19, 0x29, 0x46, 0x46, 0x49, 0x49, 0x49, 0x31, 0x01, 0x01, 0x7f, 0x01, 0x01,
+    0x3f, 0x40, 0x40, 0x40, 0x3f, 0x1f, 0x20, 0x40, 0x20, 0x1f, 0x7f, 0x20, 0x18, 0x20, 0x7f,
+    0x63, 0x14, 0x08, 0x14, 0x63, 0x03, 0x04, 0x78, 0x04, 0x03, 0x61, 0x51, 0x49, 0x45, 0x43,
+    0x3e, 0x51, 0x49, 0x45, 0x3e, 0x00, 0x42, 0x7f, 0x40, 0x00, 0x42, 0x61, 0x51, 0x49, 0x46,
+    0x41, 0x49, 0x49, 0x49, 0x36, 0x18, 0x14, 0x12, 0x7f, 0x10, 0x27, 0x45, 0x45, 0x45, 0x39,
+    0x3e, 0x49, 0x49, 0x49, 0x30, 0x01, 0x01, 0x79, 0x05, 0x03, 0x36, 0x49, 0x49, 0x49, 0x36,
+    0x06, 0x49, 0x49, 0x49, 0x3e, 0x00, 0x60, 0x60, 0x00, 0x00, 0x00, 0x70, 0x30, 0x00, 0x00,
+    0x00, 0x36, 0x36, 0x00, 0x00, 0x00, 0x76, 0x36, 0x00, 0x00, 0x00, 0x00, 0x5f, 0x00, 0x00,
+    0x02, 0x01, 0x51, 0x09, 0x06, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x03, 0x00, 0x03, 0x00,
+    0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x3e, 0x08, 0x08, 0x60, 0x10, 0x08, 0x04, 0x03,
+    0x00, 0x1c, 0x22, 0x41, 0x00, 0x00, 0x41, 0x22, 0x1c, 0x00, 0x63, 0x13, 0x08, 0x64, 0x63,
+    0x36, 0x49, 0x59, 0x26, 0x50, 0x14, 0x7f, 0x14, 0x7f, 0x14, 0x40, 0x40, 0x40, 0x40, 0x40,
 ]
 
+// Glyphs the number drawing needs directly.
+priv const GLYPH_DIGIT_0: u32 = 27
+priv const GLYPH_COLON: u32 = 39
+priv const GLYPH_DASH: u32 = 45
 
-priv const COL_SKIN: u32 = 0xffc0d2e8u32
-priv const COL_HAIR: u32 = 0xff100a16u32
-priv const COL_CAPE: u32 = 0xff12081cu32
-priv const COL_SHADOW: u32 = 0xff09050eu32
-priv const COL_NET_BG: u32 = 0xff0c061eu32
-priv const COL_STAIN_A: u32 = 0xff1e107eu32
-priv const COL_STAIN_B: u32 = 0xff180e5eu32
-priv const COL_STAIN_C: u32 = 0xff180f45u32
-priv const HEART_ROWS: [u32; 8] = [0x0c6u32, 0x1ffu32, 0x1ffu32, 0x1ffu32, 0x0feu32, 0x07cu32, 0x038u32, 0x010u32]
-priv const COL_LIT: [u32; 6] = [0xff3018d0u32, 0xff5544ffu32, 0xfff0e04cu32, 0xff30104au32, 0xff4ac2ffu32, 0xff8a6affu32]
+priv const COL_SKIN: u32 = 0xffc0d2e8
+priv const COL_HAIR: u32 = 0xff100a16
+priv const COL_CAPE: u32 = 0xff12081c
+priv const COL_SHADOW: u32 = 0xff09050e
+priv const COL_NET_BG: u32 = 0xff0c061e
+priv const COL_STAIN_A: u32 = 0xff1e107e
+priv const COL_STAIN_B: u32 = 0xff180e5e
+priv const COL_STAIN_C: u32 = 0xff180f45
+priv const COL_DARK_TICK: u32 = 0xff30181c
+priv const COL_LIT: [u32; 6] = [0xff3018d0, 0xff5544ff, 0xfff0e04c, 0xff30104a, 0xff4ac2ff, 0xff8a6aff]
+
+// The 9x8 Heart, one row per entry with the leftmost cell in bit 0.
+priv const HEART_ROWS: [u32; 8] = [0x0c6, 0x1ff, 0x1ff, 0x1ff, 0x0fe, 0x07c, 0x038, 0x010]
+// Height of a bat's wing at 2 to 5 pixels from its body.
+priv const BAT_WING_UP: [i32; 4] = [-2, -3, -4, -4]
+priv const BAT_WING_DOWN: [i32; 4] = [2, 3, 3, 2]
+
+// What the ticker says while the commentator is quiet.
+priv const IDLE_LINES: [str; 3] = [
+    "ARTERIAL PARK IS PUMPING!",
+    "THE BEAUTIFUL GAME NEEDS A TRANSFUSION.",
+    "WHO WILL DRAW FIRST BLOOD?",
+]
 
 // ---------------------------------------------------------------------------
 // Drawing primitives
 // ---------------------------------------------------------------------------
 
-pub fn put_px(mut frame: [u32], x: i32, y: i32, c: u32) {
-    if x < 0i32 || y < 0i32 || x >= FRAME_W.to_i32() || y >= FRAME_H.to_i32() { return }
+/// Whether a light that toggles every `ticks` is on.
+priv fn blink(t: u32, ticks: u32) -> bool { (t / ticks) & 1 == 0 }
+
+/// Steps through 0..count, moving on every `ticks`.
+priv fn cycle(t: u32, ticks: u32, count: u32) -> i32 { ((t / ticks) % count).to_i32() }
+
+priv fn put_px(mut frame: [u32], x: i32, y: i32, c: u32) {
+    if x < 0 || y < 0 || x >= FRAME_W.to_i32() || y >= FRAME_H.to_i32() { return }
     let idx = (y.to_u32() * FRAME_W + x.to_u32()).to_u64()
     if idx < frame.len() {
         frame[idx] = c
     }
 }
 
-pub fn fill_rect(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32) {
-    if w <= 0i32 || h <= 0i32 { return }
-    let fw = FRAME_W.to_i32()
-    let fh = FRAME_H.to_i32()
-    let x0 = if x < 0i32 { 0i32 } else { x }
-    let y0 = if y < 0i32 { 0i32 } else { y }
-    let x1a = x + w
-    let y1a = y + h
-    let x1 = if x1a > fw { fw } else { x1a }
-    let y1 = if y1a > fh { fh } else { y1a }
+// Nearly everything is drawn with this; a copy at every call would add 50 KB to the wasm.
+@inline(never)
+priv fn fill_rect(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32) {
+    let x0 = std.num.max(x, 0)
+    let y0 = std.num.max(y, 0)
+    let x1 = std.num.min(x + w, FRAME_W.to_i32())
+    let y1 = std.num.min(y + h, FRAME_H.to_i32())
     if x0 >= x1 || y0 >= y1 { return }
-    let n = min_u32(frame.len().to_u32(), FRAME_WORDS)
-    let x0u = x0.to_u32()
-    let x1u = x1.to_u32()
-    let yy = y0
-    while yy < y1 {
+    let len = frame.len().to_u32()
+    for yy in y0..y1 {
         let row = yy.to_u32() * FRAME_W
-        let start = row + x0u
-        let e = row + x1u
-        if e > n { e = n }
-        let idx = start
-        while idx < e {
+        for idx in row + x0.to_u32()..std.num.min(row + x1.to_u32(), len) {
             frame[idx] = c
-            idx += 1u32
         }
-        yy += 1i32
     }
 }
 
-pub fn draw_rect_outline(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32, t: i32) {
+priv fn draw_rect_outline(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32, t: i32) {
     fill_rect(mut frame, x, y, w, t, c)
     fill_rect(mut frame, x, y + h - t, w, t, c)
     fill_rect(mut frame, x, y, t, h, c)
     fill_rect(mut frame, x + w - t, y, t, h, c)
 }
 
-pub fn fill_circle(mut frame: [u32], cx: i32, cy: i32, r: i32, c: u32) {
-    if r < 0i32 { return }
-    let rr = r * r
-    let dy = -r
-    while dy <= r {
-        let yy = cy + dy
-        if yy >= 0i32 && yy < FRAME_H.to_i32() {
-            let dx = -r
-            while dx <= r {
-                if dx * dx + dy * dy <= rr {
-                    put_px(mut frame, cx + dx, yy, c)
-                }
-                dx += 1i32
+priv fn fill_circle(mut frame: [u32], cx: i32, cy: i32, r: i32, c: u32) {
+    for dy in -r..=r {
+        for dx in -r..=r {
+            if dx * dx + dy * dy <= r * r {
+                put_px(mut frame, cx + dx, cy + dy, c)
             }
         }
-        dy += 1i32
     }
 }
 
-pub fn fill_ellipse(mut frame: [u32], cx: i32, cy: i32, rx: i32, ry: i32, c: u32) {
-    if rx < 0i32 || ry < 0i32 { return }
+priv fn fill_ellipse(mut frame: [u32], cx: i32, cy: i32, rx: i32, ry: i32, c: u32) {
     let rxx = rx * rx
     let ryy = ry * ry
-    let rr = rxx * ryy
-    let dy = -ry
-    while dy <= ry {
-        let yy = cy + dy
-        if yy >= 0i32 && yy < FRAME_H.to_i32() {
-            let dx = -rx
-            while dx <= rx {
-                if dx * dx * ryy + dy * dy * rxx <= rr {
-                    put_px(mut frame, cx + dx, yy, c)
-                }
-                dx += 1i32
+    for dy in -ry..=ry {
+        for dx in -rx..=rx {
+            if dx * dx * ryy + dy * dy * rxx <= rxx * ryy {
+                put_px(mut frame, cx + dx, cy + dy, c)
             }
         }
-        dy += 1i32
     }
 }
 
-pub fn ring_circle(mut frame: [u32], cx: i32, cy: i32, r: i32, th: i32, c: u32) {
-    if r < 1i32 { return }
-    let ro2 = r * r
-    let ri = r - th
-    let ri2 = if ri > 0i32 { ri * ri } else { -1i32 }
-    let dy = -r
-    while dy <= r {
+/// A ring `th` pixels thick whose outer radius is `r`.
+priv fn ring_circle(mut frame: [u32], cx: i32, cy: i32, r: i32, th: i32, c: u32) {
+    let inner = r - th
+    for dy in -r..=r {
         let yy = cy + dy
-        if yy >= 0i32 && yy < FRAME_H.to_i32() {
-            let dx = -r
-            while dx <= r {
+        if yy >= 0 && yy < FRAME_H.to_i32() {
+            for dx in -r..=r {
                 let d2 = dx * dx + dy * dy
-                if d2 <= ro2 && d2 > ri2 {
+                if d2 <= r * r && d2 > inner * inner {
                     put_px(mut frame, cx + dx, yy, c)
                 }
-                dx += 1i32
             }
         }
-        dy += 1i32
-    }
-}
-
-pub fn draw_line(mut frame: [u32], x0: i32, y0: i32, x1: i32, y1: i32, c: u32) {
-    let ax = x0
-    let ay = y0
-    let dx = if x1 > x0 { x1 - x0 } else { x0 - x1 }
-    let dy = if y1 > y0 { y0 - y1 } else { y1 - y0 }
-    let sx = if x0 < x1 { 1i32 } else { -1i32 }
-    let sy = if y0 < y1 { 1i32 } else { -1i32 }
-    let err = dx + dy
-    let steps: u32 = 0u32
-    while steps < 1024u32 {
-        put_px(mut frame, ax, ay, c)
-        if ax == x1 && ay == y1 { return }
-        let e2 = 2i32 * err
-        if e2 >= dy {
-            err += dy
-            ax += sx
-        }
-        if e2 <= dx {
-            err += dx
-            ay += sy
-        }
-        steps += 1u32
     }
 }
 
 // Triangle fangs / arrows.
-pub fn fill_fang_down(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32) {
-    let i: i32 = 0i32
-    while i < h {
+priv fn fill_fang_down(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32) {
+    for i in 0i32..h {
         let ww = (w * (h - i)) / h
-        let off = (w - ww) / 2i32
-        fill_rect(mut frame, x + off, y + i, if ww < 1i32 { 1i32 } else { ww }, 1i32, c)
-        i += 1i32
+        fill_rect(mut frame, x + (w - ww) / 2, y + i, std.num.max(ww, 1), 1, c)
     }
 }
 
-pub fn fill_fang_up(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32) {
-    let i: i32 = 0i32
-    while i < h {
-        let ww = (w * (i + 1i32)) / h
-        let off = (w - ww) / 2i32
-        fill_rect(mut frame, x + off, y + i, if ww < 1i32 { 1i32 } else { ww }, 1i32, c)
-        i += 1i32
+priv fn fill_fang_up(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32) {
+    for i in 0i32..h {
+        let ww = (w * (i + 1)) / h
+        fill_rect(mut frame, x + (w - ww) / 2, y + i, std.num.max(ww, 1), 1, c)
     }
 }
 
-pub fn fill_fang_right(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32) {
-    let half = h / 2i32
-    let i: i32 = 0i32
-    while i < h {
-        let d = if i < half { i } else { h - 1i32 - i }
-        let ww = 1i32 + (w * d) / (if half > 0i32 { half } else { 1i32 })
-        fill_rect(mut frame, x, y + i, ww, 1i32, c)
-        i += 1i32
+priv fn fill_fang_right(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32) {
+    let half = h / 2
+    for i in 0i32..h {
+        let d = if i < half { i } else { h - 1 - i }
+        fill_rect(mut frame, x, y + i, 1 + (w * d) / std.num.max(half, 1), 1, c)
     }
 }
 
-pub fn dim_frame(mut frame: [u32]) {
-    dim_rows(mut frame, 0u32, FRAME_H)
+priv fn dim_frame(mut frame: [u32]) {
+    dim_rows(mut frame, 0, FRAME_H)
 }
 
 /// Halves the brightness of full-width rows y0..y1, keeping what is underneath visible.
 priv fn dim_rows(mut frame: [u32], y0: u32, y1: u32) {
-    let n = min_u32(frame.len().to_u32(), y1 * FRAME_W)
-    let i: u32 = y0 * FRAME_W
-    while i < n {
-        let c = frame[i]
-        let r = (c & 255u32) >> 1u32
-        let g = ((c >> 8u32) & 255u32) >> 1u32
-        let b = ((c >> 16u32) & 255u32) >> 1u32
-        frame[i] = r | (g << 8u32) | (b << 16u32) | 0xff000000u32
-        i += 1u32
+    let end = std.num.min(frame.len().to_u32(), y1 * FRAME_W)
+    for i in y0 * FRAME_W..end {
+        frame[i] = scale_color(frame[i], 1, 2)
     }
 }
 
-// Crimson screen tint while BLOODY HELL! is active.
-pub fn tint_crimson(mut frame: [u32]) {
-    let n = min_u32(frame.len().to_u32(), FRAME_WORDS)
-    let i: u32 = 0u32
-    while i < n {
-        let c = frame[i]
-        let r0 = c & 255u32
-        let g0 = (c >> 8u32) & 255u32
-        let b0 = (c >> 16u32) & 255u32
-        let nr = r0 + 22u32 + (r0 >> 2u32)
-        if nr > 255u32 { nr = 255u32 }
-        let ng = (g0 * 7u32) >> 3u32
-        let nb = (b0 * 7u32) >> 3u32
-        frame[i] = nr | (ng << 8u32) | (nb << 16u32) | 0xff000000u32
-        i += 1u32
+/// Crimson screen tint while BLOODY HELL! is active.
+priv fn tint_crimson(mut frame: [u32]) {
+    for c in mut frame {
+        let r = c & 255
+        let g = (c >> 8) & 255
+        let b = (c >> 16) & 255
+        c = pack_rgb(std.num.min(r + 22 + (r >> 2), 255), (g * 7) >> 3, (b * 7) >> 3)
     }
 }
 
-// 9x8 pixel heart. (cx, cy) is the centre; px is the pixel cell size.
-pub fn draw_heart(mut frame: [u32], cx: i32, cy: i32, px: i32, col_main: u32, col_hi: u32, col_dark: u32) {
-    let left = cx - 4i32 * px
-    let top = cy - 4i32 * px
-    let row: u32 = 0u32
-    while row < 8u32 {
-        let bits = HEART_ROWS[row % 8u32]
-        let col: u32 = 0u32
-        let run_start: i32 = -1i32
-        while col < 10u32 {
-            let lit = col < 9u32 && ((bits >> col) & 1u32) != 0u32
-            if lit && run_start < 0i32 {
-                run_start = col.to_i32()
-            }
-            if (!lit) && run_start >= 0i32 {
-                fill_rect(mut frame, left + run_start * px, top + row.to_i32() * px, (col.to_i32() - run_start) * px, px, col_main)
-                run_start = -1i32
-            }
-            col += 1u32
-        }
-        row += 1u32
-    }
-    // highlight (upper-left) and shade (lower-right)
-    fill_rect(mut frame, left + px, top + px, px, px, col_hi)
-    fill_rect(mut frame, left + 2i32 * px, top + px, px, px, col_hi)
-    fill_rect(mut frame, left + px, top + 2i32 * px, px, px, col_hi)
-    fill_rect(mut frame, left + 5i32 * px, top + 5i32 * px, px, px, col_dark)
-    fill_rect(mut frame, left + 6i32 * px, top + 4i32 * px, px, px, col_dark)
-}
-
-/// One-cell halo around the 9x8 heart; draw it first, then the heart on top.
-priv fn draw_heart_outline(mut frame: [u32], cx: i32, cy: i32, px: i32, col: u32) {
-    let left = cx - 4 * px
-    let top = cy - 4 * px
+/// Fills the 9x8 Heart around its centre, with cells of `px` pixels grown by `rim` pixels each way.
+priv fn fill_heart(mut frame: [u32], cx: i32, cy: i32, px: i32, rim: i32, col: u32) {
+    let left = cx - 4 * px - rim
+    let top = cy - 4 * px - rim
+    let size = px + 2 * rim
     for row in 0u32..8 {
         for bit in 0u32..9 {
-            if ((HEART_ROWS[row] >> bit) & 1) != 0u32 {
-                fill_rect(mut frame, left + (bit.to_i32() - 1) * px, top + (row.to_i32() - 1) * px, 3 * px, 3 * px, col)
+            if (HEART_ROWS[row] >> bit) & 1 != 0 {
+                fill_rect(mut frame, left + bit.to_i32() * px, top + row.to_i32() * px, size, size, col)
             }
         }
     }
 }
 
-pub fn draw_bat(mut frame: [u32], x: i32, y: i32, up: bool, col: u32) {
-    fill_rect(mut frame, x - 1i32, y - 1i32, 3i32, 4i32, col)
-    put_px(mut frame, x - 1i32, y - 2i32, col)
-    put_px(mut frame, x + 1i32, y - 2i32, col)
-    if up {
-        put_px(mut frame, x - 2i32, y - 2i32, col)
-        put_px(mut frame, x - 3i32, y - 3i32, col)
-        put_px(mut frame, x - 4i32, y - 4i32, col)
-        put_px(mut frame, x - 5i32, y - 4i32, col)
-        put_px(mut frame, x + 2i32, y - 2i32, col)
-        put_px(mut frame, x + 3i32, y - 3i32, col)
-        put_px(mut frame, x + 4i32, y - 4i32, col)
-        put_px(mut frame, x + 5i32, y - 4i32, col)
-    } else {
-        put_px(mut frame, x - 2i32, y + 2i32, col)
-        put_px(mut frame, x - 3i32, y + 3i32, col)
-        put_px(mut frame, x - 4i32, y + 3i32, col)
-        put_px(mut frame, x - 5i32, y + 2i32, col)
-        put_px(mut frame, x + 2i32, y + 2i32, col)
-        put_px(mut frame, x + 3i32, y + 3i32, col)
-        put_px(mut frame, x + 4i32, y + 3i32, col)
-        put_px(mut frame, x + 5i32, y + 2i32, col)
+priv fn draw_heart(mut frame: [u32], cx: i32, cy: i32, px: i32, col_main: u32, col_hi: u32, col_dark: u32) {
+    let left = cx - 4 * px
+    let top = cy - 4 * px
+    fill_heart(mut frame, cx, cy, px, 0, col_main)
+    // highlight (upper-left) and shade (lower-right)
+    fill_rect(mut frame, left + px, top + px, px, px, col_hi)
+    fill_rect(mut frame, left + 2 * px, top + px, px, px, col_hi)
+    fill_rect(mut frame, left + px, top + 2 * px, px, px, col_hi)
+    fill_rect(mut frame, left + 5 * px, top + 5 * px, px, px, col_dark)
+    fill_rect(mut frame, left + 6 * px, top + 4 * px, px, px, col_dark)
+}
+
+priv fn draw_bat(mut frame: [u32], x: i32, y: i32, up: bool, col: u32) {
+    fill_rect(mut frame, x - 1, y - 1, 3, 4, col)
+    put_px(mut frame, x - 1, y - 2, col)
+    put_px(mut frame, x + 1, y - 2, col)
+    let wing = if up { BAT_WING_UP } else { BAT_WING_DOWN }
+    for i in 0u32..4 {
+        let dx = 2 + i.to_i32()
+        put_px(mut frame, x - dx, y + wing[i], col)
+        put_px(mut frame, x + dx, y + wing[i], col)
     }
 }
 
@@ -312,145 +222,114 @@ pub fn draw_bat(mut frame: [u32], x: i32, y: i32, up: bool, col: u32) {
 // Bitmap text
 // ---------------------------------------------------------------------------
 
-pub fn glyph_index(ch: u8) -> u32 {
-    if ch == ' ' { return 0u32 }
-    if ch >= 'A' && ch <= 'Z' { return 1u32 + (ch - 'A').to_u32() }
-    if ch >= 'a' && ch <= 'z' { return 1u32 + (ch - 'a').to_u32() }
-    if ch >= '0' && ch <= '9' { return 27u32 + (ch - '0').to_u32() }
-    if ch == '.' { 37u32 }
-    else if ch == ',' { 38u32 }
-    else if ch == ':' { 39u32 }
-    else if ch == ';' { 40u32 }
-    else if ch == '!' { 41u32 }
-    else if ch == '?' { 42u32 }
-    else if ch == '\'' { 43u32 }
-    else if ch == '"' { 44u32 }
-    else if ch == '-' { 45u32 }
-    else if ch == '+' { 46u32 }
-    else if ch == '/' { 47u32 }
-    else if ch == '(' { 48u32 }
-    else if ch == ')' { 49u32 }
-    else if ch == '%' { 50u32 }
-    else if ch == '&' { 51u32 }
-    else if ch == '#' { 52u32 }
-    else if ch == '_' { 53u32 }
-    else { 0u32 }
+priv fn glyph_index(ch: u8) -> u32 {
+    match ch {
+        c if c >= 'A' && c <= 'Z' => 1 + (c - 'A').to_u32(),
+        c if c >= 'a' && c <= 'z' => 1 + (c - 'a').to_u32(),
+        c if c >= '0' && c <= '9' => GLYPH_DIGIT_0 + (c - '0').to_u32(),
+        '.' => 37,
+        ',' => 38,
+        ':' => GLYPH_COLON,
+        ';' => 40,
+        '!' => 41,
+        '?' => 42,
+        '\'' => 43,
+        '"' => 44,
+        '-' => GLYPH_DASH,
+        '+' => 46,
+        '/' => 47,
+        '(' => 48,
+        ')' => 49,
+        '%' => 50,
+        '&' => 51,
+        '#' => 52,
+        '_' => 53,
+        _ => 0,
+    }
 }
 
-pub fn draw_char(mut frame: [u32], x: i32, y: i32, gi: u32, col: u32, scale: i32) {
-    let base = (gi % 54u32) * 5u32
-    let cx: u32 = 0u32
-    while cx < 5u32 {
-        let bits = FONT_DATA[(base + cx) % 270u32].to_u32()
-        let ry: u32 = 0u32
-        while ry < 7u32 {
-            if (bits & (1u32 << ry)) != 0u32 {
-                fill_rect(mut frame, x + (cx.to_i32()) * scale, y + (ry.to_i32()) * scale, scale, scale, col)
+priv fn draw_char(mut frame: [u32], x: i32, y: i32, glyph: u32, col: u32, scale: i32) {
+    for cx in 0u32..5 {
+        let bits = FONT_DATA[glyph * 5 + cx].to_u32()
+        for cy in 0u32..7 {
+            if (bits >> cy) & 1 != 0 {
+                fill_rect(mut frame, x + cx.to_i32() * scale, y + cy.to_i32() * scale, scale, scale, col)
             }
-            ry += 1u32
         }
-        cx += 1u32
     }
 }
 
-pub fn text_w(s: str, scale: i32) -> i32 {
-    let n = s.len().to_i32()
-    if n <= 0i32 { return 0i32 }
-    (n * 6i32 - 1i32) * scale
+priv fn text_w(s: str, scale: i32) -> i32 {
+    (s.len().to_i32() * 6 - 1) * scale
 }
 
-pub fn draw_text(mut frame: [u32], x: i32, y: i32, s: str, col: u32, scale: i32) -> i32 {
-    let n = s.len()
-    let i: u64 = 0u64
+/// Draws text and returns the x where the next character would go.
+priv fn draw_text(mut frame: [u32], x: i32, y: i32, s: str, col: u32, scale: i32) -> i32 {
     let cx = x
-    while i < n {
-        let ch = s.byte(i)
-        draw_char(mut frame, cx, y, glyph_index(ch), col, scale)
-        cx += 6i32 * scale
-        i += 1u64
+    for i in 0..s.len() {
+        draw_char(mut frame, cx, y, glyph_index(s.byte(i)), col, scale)
+        cx += 6 * scale
     }
     cx
 }
 
-pub fn draw_text_c(mut frame: [u32], cx: i32, y: i32, s: str, col: u32, scale: i32) {
-    let w = text_w(s, scale)
-    let _ = draw_text(mut frame, cx - w / 2i32, y, s, col, scale)
+priv fn draw_text_c(mut frame: [u32], cx: i32, y: i32, s: str, col: u32, scale: i32) {
+    let _ = draw_text(mut frame, cx - text_w(s, scale) / 2, y, s, col, scale)
 }
 
-pub fn draw_text_right(mut frame: [u32], rx: i32, y: i32, s: str, col: u32, scale: i32) {
-    let w = text_w(s, scale)
-    let _ = draw_text(mut frame, rx - w, y, s, col, scale)
+priv fn draw_text_right(mut frame: [u32], rx: i32, y: i32, s: str, col: u32, scale: i32) {
+    let _ = draw_text(mut frame, rx - text_w(s, scale), y, s, col, scale)
 }
 
-pub fn draw_text_outline_c(mut frame: [u32], cx: i32, y: i32, s: str, col: u32, outline: u32, scale: i32) {
-    let w = text_w(s, scale)
-    let x = cx - w / 2i32
-    let o = if scale < 1i32 { 1i32 } else { scale }
-    draw_text(mut frame, x - o, y, s, outline, scale)
-    draw_text(mut frame, x + o, y, s, outline, scale)
-    draw_text(mut frame, x, y - o, s, outline, scale)
-    draw_text(mut frame, x, y + o, s, outline, scale)
-    draw_text(mut frame, x - o, y - o, s, outline, scale)
-    draw_text(mut frame, x + o, y - o, s, outline, scale)
-    draw_text(mut frame, x - o, y + o, s, outline, scale)
-    draw_text(mut frame, x + o, y + o, s, outline, scale)
-    let _ = draw_text(mut frame, x, y, s, col, scale)
-}
-
-pub fn draw_u32(mut frame: [u32], x: i32, y: i32, v: u32, col: u32, scale: i32) -> i32 {
-    let val = v
-    if val == 0u32 {
-        draw_char(mut frame, x, y, 27u32, col, scale)
-        return x + 6i32 * scale
+priv fn draw_text_outline_c(mut frame: [u32], cx: i32, y: i32, s: str, col: u32, outline: u32, scale: i32) {
+    for dy in -1i32..=1 {
+        for dx in -1i32..=1 {
+            if dx != 0 || dy != 0 {
+                draw_text_c(mut frame, cx + dx * scale, y + dy * scale, s, outline, scale)
+            }
+        }
     }
-    let digs: [u32; 10] = [0u32; 10]
-    let n: u32 = 0u32
-    while val > 0u32 && n < 10u32 {
-        digs[n] = val % 10u32
-        val = val / 10u32
-        n += 1u32
-    }
+    draw_text_c(mut frame, cx, y, s, col, scale)
+}
+
+/// Draws a number and returns the x where the next character would go.
+priv fn draw_u32(mut frame: [u32], x: i32, y: i32, v: u32, col: u32, scale: i32) -> i32 {
+    let power: u32 = 1
+    while v / power >= 10 { power *= 10 }
     let cx = x
-    let k: u32 = n
-    while k > 0u32 {
-        k -= 1u32
-        draw_char(mut frame, cx, y, 27u32 + digs[k], col, scale)
-        cx += 6i32 * scale
+    while power > 0 {
+        draw_char(mut frame, cx, y, GLYPH_DIGIT_0 + v / power % 10, col, scale)
+        cx += 6 * scale
+        power /= 10
     }
     cx
 }
 
-pub fn draw_score(mut frame: [u32], cx: i32, y: i32, a: u32, b: u32, col: u32, scale: i32) {
-    let total = 21i32 * scale
-    let left = cx - total / 2i32
-    draw_char(mut frame, left, y, 27u32 + (a % 10u32), col, scale)
-    draw_char(mut frame, left + 8i32 * scale, y, 45u32, col, scale)
-    draw_char(mut frame, left + 16i32 * scale, y, 27u32 + (b % 10u32), col, scale)
+priv fn draw_score(mut frame: [u32], cx: i32, y: i32, score: [u32; 2], col: u32, scale: i32) {
+    let left = cx - 21 * scale / 2
+    draw_char(mut frame, left, y, GLYPH_DIGIT_0 + score[VAMPIRE] % 10, col, scale)
+    draw_char(mut frame, left + 8 * scale, y, GLYPH_DASH, col, scale)
+    draw_char(mut frame, left + 16 * scale, y, GLYPH_DIGIT_0 + score[PLASMA] % 10, col, scale)
 }
 
-pub fn draw_clock_c(mut frame: [u32], s: State, cx: i32, y: i32, col: u32) {
-    let label = "1ST"
-    if s.golden == 1u32 {
-        label = "GOLDEN"
-    } else if s.half == 2u32 {
-        label = "2ND"
-    } else if s.phase == PHASE_HALF_TIME {
-        label = "HALF"
+priv fn draw_clock_c(mut frame: [u32], s: State, cx: i32, y: i32, col: u32) {
+    let label = if s.golden {
+        "GOLDEN"
+    } else if s.half == 2 {
+        "2ND"
+    } else if s.phase is .HalfTime {
+        "HALF"
+    } else {
+        "1ST"
     }
-    let ln = label.len().to_i32()
-    let lw = ln * 6i32
-    let total = lw + 5i32 * 6i32 - 1i32
-    let x0 = cx - total / 2i32
-    draw_text(mut frame, x0, y, label, col, 1i32)
-    let x = x0 + lw + 3i32
-    let t = s.clock
-    let mins = t / 3600u32
-    let secs = (t / 60u32) % 60u32
-    x = draw_u32(mut frame, x, y, mins, col, 1i32)
-    draw_char(mut frame, x, y, 39u32, col, 1i32)
-    x += 6i32
-    draw_char(mut frame, x, y, 27u32 + (secs / 10u32) % 10u32, col, 1i32)
-    draw_char(mut frame, x + 6i32, y, 27u32 + secs % 10u32, col, 1i32)
+    let label_w = label.len().to_i32() * 6
+    let x0 = cx - (label_w + 5 * 6 - 1) / 2
+    draw_text(mut frame, x0, y, label, col, 1)
+    let secs = s.clock / 60 % 60
+    let x = draw_u32(mut frame, x0 + label_w + 3, y, s.clock / 3600, col, 1)
+    draw_char(mut frame, x, y, GLYPH_COLON, col, 1)
+    draw_char(mut frame, x + 6, y, GLYPH_DIGIT_0 + secs / 10, col, 1)
+    draw_char(mut frame, x + 12, y, GLYPH_DIGIT_0 + secs % 10, col, 1)
 }
 
 // ---------------------------------------------------------------------------
@@ -458,518 +337,493 @@ pub fn draw_clock_c(mut frame: [u32], s: State, cx: i32, y: i32, col: u32) {
 // ---------------------------------------------------------------------------
 
 priv fn stand_cell(s: State, id: u32) -> u32 {
-    let h = rng_step((s.tick / 9u32) ^ (id.wrapping_mul(2654435761u32)))
-    if (h % 5u32) == 0u32 {
-        COL_LIT[(h >> 8u32) % 6u32]
-    } else if (h % 11u32) == 0u32 {
+    let h = rng_step((s.tick / 9) ^ id.wrapping_mul(2654435761))
+    if h % 5 == 0 {
+        COL_LIT[(h >> 8) % 6]
+    } else if h % 11 == 0 {
         COL_STAND_B
     } else {
         COL_STAND_A
     }
 }
 
-priv fn draw_side_stands(mut frame: [u32], s: State, y0: i32, y1: i32) {
-    let side: u32 = 0u32
-    while side < 2u32 {
-        let base_x = if side == 0u32 { 3i32 } else { 479i32 }
-        let col: u32 = 0u32
-        while col < 4u32 {
-            let cx = base_x + col.to_i32() * 8i32
-            let row: u32 = 0u32
-            let yy = y0
-            while yy < y1 {
-                let id = side * 4096u32 + row * 4u32 + col
-                let c = stand_cell(s, id)
-                fill_rect(mut frame, cx, yy, 5i32, 5i32, c)
-                yy += 8i32
-                row += 1u32
+/// Four columns of blinking fans down each side of the screen.
+priv fn draw_side_stands(mut frame: [u32], s: State) {
+    for side in 0u32..2 {
+        let base_x = if side == 0 { 3 } else { 479 }
+        for col in 0u32..4 {
+            for row in 0u32..35 {
+                let id = side * 4096 + row * 4 + col
+                fill_rect(mut frame, base_x + col.to_i32() * 8, 4 + row.to_i32() * 8, 5, 5, stand_cell(s, id))
             }
-            col += 1u32
         }
-        side += 1u32
     }
 }
 
+/// One row of fans across the whole screen.
 priv fn draw_strip_cells(mut frame: [u32], s: State, y: i32, row_id: u32) {
-    let col: u32 = 0u32
-    let x = 4i32
-    while x < 504i32 {
-        let id = 8192u32 + row_id * 128u32 + col
-        fill_rect(mut frame, x, y, 5i32, 5i32, stand_cell(s, id))
-        x += 8i32
-        col += 1u32
+    for col in 0u32..63 {
+        let id = 8192 + row_id * 128 + col
+        fill_rect(mut frame, 4 + col.to_i32() * 8, y, 5, 5, stand_cell(s, id))
     }
 }
 
-priv fn draw_stands(mut frame: [u32], s: State, golden: bool) {
+priv fn draw_stands(mut frame: [u32], s: State) {
     fill_rect(mut frame, 0, 0, 512, 288, COL_STAND_B)
-    draw_side_stands(mut frame, s, 4i32, 284i32)
-    draw_strip_cells(mut frame, s, 38i32, 0u32)
-    draw_strip_cells(mut frame, s, 260i32, 1u32)
+    draw_side_stands(mut frame, s)
+    draw_strip_cells(mut frame, s, 38, 0)
+    draw_strip_cells(mut frame, s, 260, 1)
     // animated bats fluttering in the side stands
     let t = s.tick
-    let b1 = (t.wrapping_add(5u32) % 30u32).to_i32()
-    let bat_col = if golden { COL_MOON } else { COL_CRIMSON_DARK }
-    draw_bat(mut frame, 8i32 + b1, 62i32 + (((t / 7u32) % 5u32).to_i32()), ((t / 6u32) & 1u32) == 0u32, bat_col)
-    let b2 = (t.wrapping_add(17u32) % 30u32).to_i32()
-    draw_bat(mut frame, 496i32 - b2, 204i32 - (((t / 6u32) % 6u32).to_i32()), ((t / 5u32) & 1u32) == 0u32, bat_col)
+    let bat_col = if s.golden { COL_MOON } else { COL_CRIMSON_DARK }
+    draw_bat(mut frame, 8 + cycle(t.wrapping_add(5), 1, 30), 62 + cycle(t, 7, 5), blink(t, 6), bat_col)
+    draw_bat(mut frame, 496 - cycle(t.wrapping_add(17), 1, 30), 204 - cycle(t, 6, 6), blink(t, 5), bat_col)
 }
 
-priv fn draw_pitch(mut frame: [u32], s: State, ox: i32, oy: i32, golden: bool) {
+/// Wavy artery down the stripe seam at `x`; `seam` shifts the wave.
+priv fn draw_vein(mut frame: [u32], x: i32, top: i32, bottom: i32, seam: i32, col: u32) {
+    for y in top + 2..bottom - 2 {
+        let wave = (y - top + seam * 11) % 24
+        let vx = x + if wave < 12 { wave / 5 } else { (24 - wave) / 5 } - 1
+        put_px(mut frame, vx, y, col)
+        if y & 3 != 0 {
+            put_px(mut frame, vx + 1, y, col)
+        }
+        if y % 29 == 0 {
+            fill_rect(mut frame, vx - 3, y + 2, 3, 1, col)
+            fill_rect(mut frame, vx + 2, y + 5, 4, 1, col)
+        }
+    }
+}
+
+priv fn draw_pitch(mut frame: [u32], s: State, ox: i32, oy: i32) {
     let pl = PITCH_L.to_i32() + ox
     let pr = PITCH_R.to_i32() + ox
     let pt = PITCH_T.to_i32() + oy
     let pb = PITCH_B.to_i32() + oy
-    let pw = pr - pl
     let ph = pb - pt
-    let turf_a = if golden { COL_TURF_GA } else { COL_TURF_A }
-    let turf_b = if golden { COL_TURF_GB } else { COL_TURF_B }
-    let vein = if golden { COL_TURF_VEIN_G } else { COL_TURF_VEIN }
-    let ln = if golden { COL_LINE_GOLD } else { COL_LINE }
-    let dim = if golden { scale_color(COL_LINE_GOLD, 62u32, 100u32) } else { COL_LINE_DIM }
-    // ten 44-px stripes
-    let i: u32 = 0u32
-    while i < 10u32 {
-        fill_rect(mut frame, pl + i.to_i32() * 44i32, pt, 44i32, ph, if (i & 1u32) == 0u32 { turf_a } else { turf_b })
-        i += 1u32
+    let turf_a = if s.golden { COL_TURF_GA } else { COL_TURF_A }
+    let turf_b = if s.golden { COL_TURF_GB } else { COL_TURF_B }
+    let vein = if s.golden { COL_TURF_VEIN_G } else { COL_TURF_VEIN }
+    let line = if s.golden { COL_LINE_GOLD } else { COL_LINE }
+    let dim = if s.golden { scale_color(COL_LINE_GOLD, 62, 100) } else { COL_LINE_DIM }
+    // ten 44-px stripes, with arterial veins along every other seam
+    for i in 0i32..10 {
+        fill_rect(mut frame, pl + i * 44, pt, 44, ph, if i & 1 == 0 { turf_a } else { turf_b })
     }
-    // arterial veins along stripe seams
-    let k: u32 = 1u32
-    while k < 10u32 {
-        if (k & 1u32) == 1u32 {
-            let vx = pl + k.to_i32() * 44i32
-            let yy = pt + 2i32
-            while yy < pb - 2i32 {
-                let w1 = ((yy - pt + k.to_i32() * 11i32) % 24i32 + 24i32) % 24i32
-                let off = if w1 < 12i32 { w1 / 5i32 } else { (24i32 - w1) / 5i32 } - 1i32
-                put_px(mut frame, vx + off, yy, vein)
-                if (yy & 3i32) != 0i32 {
-                    put_px(mut frame, vx + off + 1i32, yy, vein)
-                }
-                if (yy % 29i32) == 0i32 {
-                    fill_rect(mut frame, vx + off - 3i32, yy + 2i32, 3i32, 1i32, vein)
-                    fill_rect(mut frame, vx + off + 2i32, yy + 5i32, 4i32, 1i32, vein)
-                }
-                yy += 1i32
-            }
-        }
-        k += 1u32
+    for pair in 0i32..5 {
+        let seam = pair * 2 + 1
+        draw_vein(mut frame, pl + seam * 44, pt, pb, seam, vein)
     }
     // plasma lines
-    draw_rect_outline(mut frame, pl, pt, pw, ph, ln, 2i32)
+    draw_rect_outline(mut frame, pl, pt, pr - pl, ph, line, 2)
     let midx = MID_X.to_i32() + ox
     let midy = MID_Y.to_i32() + oy
-    fill_rect(mut frame, midx - 1i32, pt + 2i32, 2i32, ph - 4i32, dim)
-    ring_circle(mut frame, midx, midy, 26i32, 2i32, ln)
-    fill_circle(mut frame, midx, midy, 2i32, ln)
+    fill_rect(mut frame, midx - 1, pt + 2, 2, ph - 4, dim)
+    ring_circle(mut frame, midx, midy, 26, 2, line)
+    fill_circle(mut frame, midx, midy, 2, line)
     // penalty and six-yard boxes
-    draw_rect_outline(mut frame, pl + 2i32, midy - 46i32, 60i32, 92i32, dim, 2i32)
-    draw_rect_outline(mut frame, pr - 62i32, midy - 46i32, 60i32, 92i32, dim, 2i32)
-    draw_rect_outline(mut frame, pl + 2i32, midy - 26i32, 22i32, 52i32, dim, 2i32)
-    draw_rect_outline(mut frame, pr - 24i32, midy - 26i32, 22i32, 52i32, dim, 2i32)
-    fill_circle(mut frame, pl + 46i32, midy, 2i32, ln)
-    fill_circle(mut frame, pr - 46i32, midy, 2i32, ln)
+    draw_rect_outline(mut frame, pl + 2, midy - 46, 60, 92, dim, 2)
+    draw_rect_outline(mut frame, pr - 62, midy - 46, 60, 92, dim, 2)
+    draw_rect_outline(mut frame, pl + 2, midy - 26, 22, 52, dim, 2)
+    draw_rect_outline(mut frame, pr - 24, midy - 26, 22, 52, dim, 2)
+    fill_circle(mut frame, pl + 46, midy, 2, line)
+    fill_circle(mut frame, pr - 46, midy, 2, line)
     // corner arcs
-    ring_circle(mut frame, pl, pt, 9i32, 2i32, dim)
-    ring_circle(mut frame, pr, pt, 9i32, 2i32, dim)
-    ring_circle(mut frame, pl, pb, 9i32, 2i32, dim)
-    ring_circle(mut frame, pr, pb, 9i32, 2i32, dim)
+    ring_circle(mut frame, pl, pt, 9, 2, dim)
+    ring_circle(mut frame, pr, pt, 9, 2, dim)
+    ring_circle(mut frame, pl, pb, 9, 2, dim)
+    ring_circle(mut frame, pr, pb, 9, 2, dim)
 }
 
 priv fn draw_stains(mut frame: [u32], s: State, ox: i32, oy: i32) {
-    let i: u32 = 0u32
-    while i < STAIN_COUNT {
-        let st = s.stains[i]
-        if st.life > 0u32 && st.r > 0.5f32 {
-            let col = if st.life * 4u32 > st.max_life * 3u32 {
+    for st in s.stains {
+        if st.life > 0 && st.r > 0.5 {
+            let col = if st.life * 4 > st.max_life * 3 {
                 COL_STAIN_A
-            } else if st.life * 2u32 > st.max_life {
+            } else if st.life * 2 > st.max_life {
                 COL_STAIN_B
             } else {
                 COL_STAIN_C
             }
             let cx = st.x.to_i32() + ox
             let cy = st.y.to_i32() + oy
-            let rr = st.r.to_i32()
-            let b: u32 = 0u32
-            while b < 5u32 {
-                let h1 = rng_step(st.seed ^ (b.wrapping_mul(2654435761u32) + 17u32))
-                let bx = (((h1 & 31u32).to_i32()) - 15i32) * rr / 20i32
-                let by = ((((h1 >> 5u32) & 31u32).to_i32()) - 15i32) * rr / 20i32
-                let br = rr * (5i32 + ((h1 >> 10u32) & 3u32).to_i32()) / 10i32
-                if br < 1i32 { br = 1i32 }
-                fill_circle(mut frame, cx + bx, cy + by, br, col)
-                b += 1u32
+            let r = st.r.to_i32()
+            // five blots scattered by the stain's own seed
+            for blot in 0u32..5 {
+                let h = rng_step(st.seed ^ (blot.wrapping_mul(2654435761) + 17))
+                let dx = ((h & 31).to_i32() - 15) * r / 20
+                let dy = (((h >> 5) & 31).to_i32() - 15) * r / 20
+                let blot_r = r * (5 + ((h >> 10) & 3).to_i32()) / 10
+                fill_circle(mut frame, cx + dx, cy + dy, std.num.max(blot_r, 1), col)
             }
         }
-        i += 1u32
     }
 }
 
-priv fn draw_goal(mut frame: [u32], s: State, ox: i32, oy: i32, golden: bool, left: bool) {
+priv fn draw_goal(mut frame: [u32], s: State, ox: i32, oy: i32, left: bool) {
     let gy0 = GOAL_Y0.to_i32() + oy
     let gy1 = GOAL_Y1.to_i32() + oy
-    let gx = if left { PITCH_L.to_i32() + ox } else { PITCH_R.to_i32() + ox }
-    let x0 = if left { gx - 14i32 } else { gx }
+    let x0 = ox + if left { PITCH_L.to_i32() - 14 } else { PITCH_R.to_i32() }
     // maw interior
-    fill_rect(mut frame, x0, gy0, 14i32, gy1 - gy0, COL_NET_BG)
-    let pulse = ((s.tick / 8u32) & 1u32) == 0u32
-    let netc = if golden { if pulse { COL_GOLD } else { COL_LINE_GOLD } } else if pulse { COL_PINK } else { COL_CRIMSON }
-    let netd = if golden { COL_CRIMSON_DARK } else if pulse { COL_CRIMSON } else { COL_CRIMSON_DARK }
-    // net grid
-    let vx = x0 + 2i32
-    while vx < x0 + 14i32 {
-        fill_rect(mut frame, vx, gy0 + 2i32, 1i32, gy1 - gy0 - 4i32, netd)
-        vx += 4i32
+    fill_rect(mut frame, x0, gy0, 14, gy1 - gy0, COL_NET_BG)
+    let pulse = blink(s.tick, 8)
+    let glow = if s.golden {
+        if pulse { COL_GOLD } else { COL_LINE_GOLD }
+    } else if pulse {
+        COL_PINK
+    } else {
+        COL_CRIMSON
     }
-    let hy = gy0 + 5i32
-    while hy < gy1 - 2i32 {
-        fill_rect(mut frame, x0 + 1i32, hy, 12i32, 1i32, netd)
-        hy += 8i32
+    let net = if pulse && !s.golden { COL_CRIMSON } else { COL_CRIMSON_DARK }
+    // net grid
+    for i in 0i32..3 {
+        fill_rect(mut frame, x0 + 2 + i * 4, gy0 + 2, 1, gy1 - gy0 - 4, net)
+    }
+    for i in 0i32..8 {
+        fill_rect(mut frame, x0 + 1, gy0 + 5 + i * 8, 12, 1, net)
     }
     // heart in the net
-    let hcx = x0 + 7i32
-    let hcy = (gy0 + gy1) / 2i32
-    let big = (s.tick % 36u32) < 5u32
-    draw_heart(mut frame, hcx, hcy, 1i32, if big { COL_BLOOD_BRIGHT } else { netc }, COL_PINK, COL_CRIMSON_DARK)
-    if big {
-        ring_circle(mut frame, hcx, hcy, 7i32, 1i32, netc)
+    let heart_x = x0 + 7
+    let heart_y = (gy0 + gy1) / 2
+    let beat = s.tick % 36 < 5
+    draw_heart(mut frame, heart_x, heart_y, 1, if beat { COL_BLOOD_BRIGHT } else { glow }, COL_PINK, COL_CRIMSON_DARK)
+    if beat {
+        ring_circle(mut frame, heart_x, heart_y, 7, 1, glow)
     }
     // fanged jaws
-    let gum = COL_CRIMSON_DARK
-    let bone = COL_BONE
-    fill_rect(mut frame, x0 - 2i32, gy0 - 2i32, 17i32, 2i32, gum)
-    fill_rect(mut frame, x0 - 2i32, gy1, 17i32, 2i32, gum)
-    fill_fang_down(mut frame, x0 + 0i32, gy0, 4i32, 6i32, bone)
-    fill_fang_down(mut frame, x0 + 5i32, gy0, 4i32, 9i32, bone)
-    fill_fang_down(mut frame, x0 + 10i32, gy0, 4i32, 5i32, bone)
-    fill_fang_up(mut frame, x0 + 0i32, gy1 - 5i32, 4i32, 5i32, bone)
-    fill_fang_up(mut frame, x0 + 5i32, gy1 - 9i32, 4i32, 9i32, bone)
-    fill_fang_up(mut frame, x0 + 10i32, gy1 - 6i32, 4i32, 6i32, bone)
+    fill_rect(mut frame, x0 - 2, gy0 - 2, 17, 2, COL_CRIMSON_DARK)
+    fill_rect(mut frame, x0 - 2, gy1, 17, 2, COL_CRIMSON_DARK)
+    fill_fang_down(mut frame, x0, gy0, 4, 6, COL_BONE)
+    fill_fang_down(mut frame, x0 + 5, gy0, 4, 9, COL_BONE)
+    fill_fang_down(mut frame, x0 + 10, gy0, 4, 5, COL_BONE)
+    fill_fang_up(mut frame, x0, gy1 - 5, 4, 5, COL_BONE)
+    fill_fang_up(mut frame, x0 + 5, gy1 - 9, 4, 9, COL_BONE)
+    fill_fang_up(mut frame, x0 + 10, gy1 - 6, 4, 6, COL_BONE)
     // fang glints
-    put_px(mut frame, x0 + 7i32, gy0 + 7i32, COL_WHITE)
-    put_px(mut frame, x0 + 6i32, gy1 - 7i32, COL_WHITE)
+    put_px(mut frame, x0 + 7, gy0 + 7, COL_WHITE)
+    put_px(mut frame, x0 + 6, gy1 - 7, COL_WHITE)
 }
 
 priv fn draw_blood_moon(mut frame: [u32], s: State, ox: i32, oy: i32) {
     let mx = MID_X.to_i32() + ox
-    let my = PITCH_T.to_i32() + 42i32 + oy
-    fill_circle(mut frame, mx, my, 28i32, COL_MOON_DARK)
-    fill_circle(mut frame, mx, my, 23i32, COL_MOON)
-    ring_circle(mut frame, mx, my, 23i32, 2i32, COL_BLOOD_BRIGHT)
-    fill_circle(mut frame, mx - 9i32, my - 7i32, 4i32, COL_MOON_DARK)
-    fill_circle(mut frame, mx + 8i32, my + 5i32, 5i32, COL_MOON_DARK)
-    fill_circle(mut frame, mx - 3i32, my + 11i32, 3i32, COL_MOON_DARK)
-    put_px(mut frame, mx - 12i32, my - 10i32, COL_PINK)
-    put_px(mut frame, mx - 11i32, my - 11i32, COL_PINK)
+    let my = PITCH_T.to_i32() + 42 + oy
+    fill_circle(mut frame, mx, my, 28, COL_MOON_DARK)
+    fill_circle(mut frame, mx, my, 23, COL_MOON)
+    ring_circle(mut frame, mx, my, 23, 2, COL_BLOOD_BRIGHT)
+    fill_circle(mut frame, mx - 9, my - 7, 4, COL_MOON_DARK)
+    fill_circle(mut frame, mx + 8, my + 5, 5, COL_MOON_DARK)
+    fill_circle(mut frame, mx - 3, my + 11, 3, COL_MOON_DARK)
+    put_px(mut frame, mx - 12, my - 10, COL_PINK)
+    put_px(mut frame, mx - 11, my - 11, COL_PINK)
     // bats circling the moon
     let t = s.tick
-    let bx = mx - 40i32 + ((t.wrapping_mul(2u32)) % 80u32).to_i32()
-    let by = my - 18i32 + (((t / 5u32) % 9u32).to_i32()) - 4i32
-    draw_bat(mut frame, bx, by, ((t / 4u32) & 1u32) == 0u32, COL_BLACK)
-    let bx2 = mx + 40i32 - ((t.wrapping_mul(2u32).wrapping_add(30u32)) % 80u32).to_i32()
-    let by2 = my - 8i32 + (((t / 6u32) % 11u32).to_i32()) - 5i32
-    draw_bat(mut frame, bx2, by2, ((t / 5u32) & 1u32) == 0u32, COL_BLACK)
+    let flight = t.wrapping_mul(2)
+    let right_bat = cycle(flight, 1, 80) - 40
+    let left_bat = 40 - cycle(flight.wrapping_add(30), 1, 80)
+    draw_bat(mut frame, mx + right_bat, my - 22 + cycle(t, 5, 9), blink(t, 4), COL_BLACK)
+    draw_bat(mut frame, mx + left_bat, my - 13 + cycle(t, 6, 11), blink(t, 5), COL_BLACK)
 }
 
+/// The streak behind a moving Heart: thin and dark at the tail, thick at the head.
 priv fn draw_trail(mut frame: [u32], s: State, ox: i32, oy: i32) {
-    let speed = len_xy(s.ball.vx, s.ball.vy)
-    let rocket = s.ball.rocket > 0u32
-    if s.trail_count < 2u32 { return }
-    if speed < 1.6f32 && !rocket { return }
+    let rocket = s.ball.rocket > 0
     let n = s.trail_count
-    let k: u32 = 0u32
-    while k < n {
-        let idx = (s.trail_head + TRAIL_COUNT - n + k) % TRAIL_COUNT
-        let tp = s.trail[idx]
-        let r = 1i32 + (k.to_i32() * (if rocket { 6i32 } else { 3i32 })) / n.to_i32()
-        if r > 7i32 { r = 7i32 }
-        let c = if rocket {
-            if (k & 1u32) == 0u32 { COL_BLOOD_B } else { COL_CRIMSON_DARK }
-        } else if k * 2u32 < n {
-            COL_CRIMSON_DARK
-        } else {
-            COL_BLOOD_B
-        }
-        fill_circle(mut frame, tp.x.to_i32() + ox, tp.y.to_i32() + oy, r, c)
-        k += 1u32
+    if n < 2 || (len_xy(s.ball.vx, s.ball.vy) < 1.6 && !rocket) { return }
+    for k in 0..n {
+        let dot = s.trail[(s.trail_head + TRAIL_COUNT - n + k) % TRAIL_COUNT]
+        let growth = k.to_i32() * (if rocket { 6 } else { 3 }) / n.to_i32()
+        let bright = if rocket { k & 1 == 0 } else { k * 2 >= n }
+        let col = if bright { COL_BLOOD_B } else { COL_CRIMSON_DARK }
+        fill_circle(mut frame, dot.x.to_i32() + ox, dot.y.to_i32() + oy, 1 + growth, col)
     }
 }
 
 priv fn draw_bag(mut frame: [u32], s: State, ox: i32, oy: i32) {
-    if s.bag_active == 0u32 { return }
-    let bob = (((s.tick / 10u32) & 1u32).to_i32()) * 2i32 - 1i32
+    if !s.bag_active { return }
     let bx = s.bag_x.to_i32() + ox
-    let by = s.bag_y.to_i32() + oy + bob
-    fill_ellipse(mut frame, bx, by + 10i32, 6i32, 2i32, COL_SHADOW)
-    let pr = 11i32 + (((s.tick / 5u32) & 1u32).to_i32()) * 2i32
-    ring_circle(mut frame, bx, by, pr, 1i32, COL_BLOOD_A)
-    ring_circle(mut frame, bx, by, pr + 3i32, 1i32, COL_DEEP)
+    let by = s.bag_y.to_i32() + oy + cycle(s.tick, 10, 2) * 2 - 1
+    fill_ellipse(mut frame, bx, by + 10, 6, 2, COL_SHADOW)
+    let halo = 11 + cycle(s.tick, 5, 2) * 2
+    ring_circle(mut frame, bx, by, halo, 1, COL_BLOOD_A)
+    ring_circle(mut frame, bx, by, halo + 3, 1, COL_DEEP)
     // hanger + tab
-    fill_rect(mut frame, bx - 4i32, by - 11i32, 9i32, 2i32, COL_BONE_DIM)
-    fill_rect(mut frame, bx - 2i32, by - 13i32, 5i32, 2i32, COL_BONE)
-    fill_rect(mut frame, bx - 5i32, by - 9i32, 11i32, 2i32, COL_CRIMSON_DARK)
+    fill_rect(mut frame, bx - 4, by - 11, 9, 2, COL_BONE_DIM)
+    fill_rect(mut frame, bx - 2, by - 13, 5, 2, COL_BONE)
+    fill_rect(mut frame, bx - 5, by - 9, 11, 2, COL_CRIMSON_DARK)
     // pouch
-    fill_rect(mut frame, bx - 5i32, by - 7i32, 11i32, 13i32, COL_BLOOD_BRIGHT)
-    fill_rect(mut frame, bx - 5i32, by - 7i32, 11i32, 2i32, COL_PINK)
-    fill_rect(mut frame, bx - 5i32, by + 4i32, 11i32, 2i32, COL_CRIMSON_DARK)
-    fill_rect(mut frame, bx - 4i32, by - 5i32, 2i32, 8i32, COL_PINK)
+    fill_rect(mut frame, bx - 5, by - 7, 11, 13, COL_BLOOD_BRIGHT)
+    fill_rect(mut frame, bx - 5, by - 7, 11, 2, COL_PINK)
+    fill_rect(mut frame, bx - 5, by + 4, 11, 2, COL_CRIMSON_DARK)
+    fill_rect(mut frame, bx - 4, by - 5, 2, 8, COL_PINK)
     // cross
-    fill_rect(mut frame, bx - 1i32, by - 4i32, 3i32, 7i32, COL_BONE)
-    fill_rect(mut frame, bx - 3i32, by - 2i32, 7i32, 3i32, COL_BONE)
+    fill_rect(mut frame, bx - 1, by - 4, 3, 7, COL_BONE)
+    fill_rect(mut frame, bx - 3, by - 2, 7, 3, COL_BONE)
     // twinkles
-    put_px(mut frame, bx + 8i32, by - 9i32, COL_WHITE)
-    put_px(mut frame, bx - 9i32, by - 2i32, COL_GOLD)
+    put_px(mut frame, bx + 8, by - 9, COL_WHITE)
+    put_px(mut frame, bx - 9, by - 2, COL_GOLD)
 }
 
 priv fn draw_player(mut frame: [u32], s: State, i: u32, ox: i32, oy: i32) {
     let p = s.players[i]
     let px = p.x.to_i32() + ox
     let py = p.y.to_i32() + oy
-    let team = p.team
-    let moving = (p.vx * p.vx + p.vy * p.vy) > 0.04f32
-    let gait = if moving { ((p.anim * 0.5f32).to_i32()) & 1i32 } else { 0i32 }
-    // active human indicator (drawn first so it floats above the head)
-    if p.slot != 0u32 && is_human_team(s, team) && s.active[team] == p.slot {
-        let bounce = (((s.tick / 7u32) & 1u32).to_i32()) * 2i32
-        let acol = if team == 0u32 { COL_GOLD } else { COL_PLASMA_A }
-        let ay = py - 20i32 - bounce
-        fill_fang_down(mut frame, px - 4i32, ay, 9i32, 6i32, COL_BLACK)
-        fill_fang_down(mut frame, px - 3i32, ay, 7i32, 5i32, acol)
+    if !p.is_keeper() && is_human_team(s, p.team) && s.active[p.team] == p.slot {
+        draw_active_marker(mut frame, px, py - 20 - cycle(s.tick, 7, 2) * 2, p.team)
     }
-    fill_ellipse(mut frame, px, py + 8i32, 6i32, 2i32, COL_SHADOW)
-    // rage aura
-    if s.rage[team] > 0u32 {
-        let ph = ((s.tick / 3u32) + i) & 1u32
-        let ac = if ph == 0u32 { COL_BLOOD_BRIGHT } else { COL_AMBER }
-        ring_circle(mut frame, px, py - 1i32, 11i32, 2i32, ac)
-        ring_circle(mut frame, px, py - 1i32, 15i32, 1i32, COL_BLOOD_A)
-        let ex = px + (((s.tick.wrapping_mul(5u32).wrapping_add(i.wrapping_mul(13u32))) % 13u32).to_i32()) - 6i32
-        let ey = py - 14i32 - (((s.tick.wrapping_mul(3u32).wrapping_add(i.wrapping_mul(7u32))) % 9u32).to_i32())
-        put_px(mut frame, ex, ey, COL_BLOOD_BRIGHT)
-        put_px(mut frame, ex + 2i32, ey - 2i32, COL_AMBER)
+    fill_ellipse(mut frame, px, py + 8, 6, 2, COL_SHADOW)
+    if s.rage[p.team] > 0 {
+        draw_rage_aura(mut frame, s.tick, i, px, py)
     }
-    if p.stun > 0u32 {
-        // knocked down, dizzy
-        fill_ellipse(mut frame, px, py + 4i32, 8i32, 4i32, if team == 0u32 { COL_CRIMSON_DARK } else { COL_CYAN_DARK })
-        fill_ellipse(mut frame, px, py + 3i32, 6i32, 3i32, if team == 0u32 { COL_CRIMSON } else { COL_BONE })
-        if team == 0u32 {
-            fill_circle(mut frame, px - 7i32, py + 2i32, 3i32, COL_SKIN)
-            fill_rect(mut frame, px - 9i32, py - 1i32, 5i32, 2i32, COL_HAIR)
-            put_px(mut frame, px - 8i32, py + 2i32, COL_BLOOD_BRIGHT)
-        } else {
-            fill_circle(mut frame, px - 7i32, py + 2i32, 3i32, COL_CYAN_DARK)
-            fill_circle(mut frame, px - 7i32, py + 2i32, 2i32, COL_CYAN)
-        }
-        let sx1 = px + 3i32 + (((s.tick / 4u32) % 3u32).to_i32())
-        let sy1 = py - 9i32 + (((s.tick / 3u32) % 3u32).to_i32())
-        put_px(mut frame, sx1, sy1, COL_GOLD)
-        put_px(mut frame, sx1 + 4i32, sy1 + 2i32, COL_GOLD)
-        put_px(mut frame, sx1 + 2i32, sy1 - 4i32, COL_AMBER)
-        return
-    }
-    if p.tackle_ticks > 0u32 {
-        // sliding bite tackle, stretched along the lunge direction
-        let dirx: i32 = if p.tackle_dx >= 0.0f32 { 1i32 } else { -1i32 }
-        let streak = if (s.tick & 1u32) == 0u32 { COL_BONE_DIM } else { COL_BONE }
-        fill_rect(mut frame, px - dirx * 16i32, py + 1i32, 7i32, 1i32, streak)
-        fill_rect(mut frame, px - dirx * 14i32, py + 4i32, 6i32, 1i32, COL_CRIMSON_DARK)
-        if team == 0u32 {
-            fill_rect(mut frame, px - dirx * 11i32 - 5i32, py - 3i32, 12i32, 6i32, COL_CAPE)
-            fill_rect(mut frame, px - 5i32, py - 2i32, 10i32, 6i32, COL_CRIMSON)
-            fill_rect(mut frame, px - 4i32, py + 1i32, 8i32, 2i32, COL_CRIMSON_DARK)
-            fill_rect(mut frame, px + dirx * 5i32 - 2i32, py - 5i32, 5i32, 5i32, COL_SKIN)
-            fill_rect(mut frame, px + dirx * 5i32 - 3i32, py - 7i32, 7i32, 2i32, COL_HAIR)
-            put_px(mut frame, px + dirx * 8i32, py - 2i32, COL_WHITE)
-            put_px(mut frame, px + dirx * 7i32, py, COL_WHITE)
-            put_px(mut frame, px + dirx * 6i32, py - 3i32, COL_BLOOD_BRIGHT)
-        } else {
-            fill_ellipse(mut frame, px - 2i32, py + 1i32, 8i32, 4i32, COL_CYAN_DARK)
-            fill_ellipse(mut frame, px - 1i32, py, 6i32, 3i32, COL_BONE)
-            fill_ellipse(mut frame, px + 2i32, py, 3i32, 2i32, COL_CYAN)
-            put_px(mut frame, px + dirx * 8i32, py - 1i32, COL_WHITE)
-            put_px(mut frame, px + dirx * 8i32, py + 1i32, COL_WHITE)
-            put_px(mut frame, px + dirx * 5i32, py - 2i32, COL_CYAN_DARK)
-        }
-        return
-    }
-    if team == 0u32 {
-        // ---- Vampire FC: crimson jersey, black cape, pale face, fangs ----
-        let flutter = if moving { ((p.anim * 0.6f32).to_i32()) & 1i32 } else { 0i32 }
-        fill_rect(mut frame, px - 7i32 - flutter, py - 4i32, 14i32 + flutter, 10i32, COL_CAPE)
-        fill_rect(mut frame, px - 8i32 - flutter, py + 3i32, 16i32 + flutter, 3i32, COL_CAPE)
-        fill_rect(mut frame, px - 8i32 - flutter, py + 3i32, 2i32, 4i32, COL_CRIMSON_DARK)
-        fill_rect(mut frame, px + 6i32, py + 3i32, 2i32, 4i32, COL_CRIMSON_DARK)
-        // legs + boots
-        let l_off = if gait == 0i32 { 0i32 } else { 1i32 }
-        fill_rect(mut frame, px - 4i32 - l_off, py + 3i32, 3i32, 5i32, COL_CAPE)
-        fill_rect(mut frame, px + 1i32 + l_off, py + 3i32, 3i32, 5i32, COL_CAPE)
-        fill_rect(mut frame, px - 4i32 - l_off, py + 8i32, 3i32, 2i32, COL_CRIMSON_DARK)
-        fill_rect(mut frame, px + 1i32 + l_off, py + 8i32, 3i32, 2i32, COL_CRIMSON_DARK)
-        // torso
-        fill_rect(mut frame, px - 4i32, py - 4i32, 9i32, 8i32, COL_CRIMSON)
-        fill_rect(mut frame, px - 4i32, py - 4i32, 2i32, 8i32, COL_CRIMSON_DARK)
-        put_px(mut frame, px, py - 3i32, COL_BONE)
-        put_px(mut frame, px + 2i32, py - 2i32, COL_BLACK)
-        // arms
-        let arm_f = if p.kick_anim > 0u32 || p.charging != 0u32 { 3i32 } else { 0i32 }
-        fill_rect(mut frame, px - 6i32, py - 3i32, 2i32, 5i32, COL_CRIMSON_DARK)
-        fill_rect(mut frame, px + 5i32, py - 3i32 - arm_f, 2i32, 5i32, COL_CRIMSON_DARK)
-        if p.kick_anim > 0u32 {
-            fill_rect(mut frame, px + 5i32, py + 2i32, 3i32, 2i32, COL_BONE)
-        }
-        // head: pale, dark hair, red eyes, little fangs
-        fill_rect(mut frame, px - 3i32, py - 10i32, 7i32, 6i32, COL_SKIN)
-        fill_rect(mut frame, px - 4i32, py - 11i32, 9i32, 3i32, COL_HAIR)
-        fill_rect(mut frame, px - 4i32, py - 9i32, 2i32, 4i32, COL_HAIR)
-        fill_rect(mut frame, px + 3i32, py - 9i32, 2i32, 4i32, COL_HAIR)
-        put_px(mut frame, px - 2i32, py - 7i32, COL_BLOOD_BRIGHT)
-        put_px(mut frame, px + 2i32, py - 7i32, COL_BLOOD_BRIGHT)
-        put_px(mut frame, px - 1i32, py - 5i32, COL_WHITE)
-        put_px(mut frame, px + 1i32, py - 5i32, COL_WHITE)
-        if p.slot == 0u32 {
-            fill_rect(mut frame, px - 8i32, py + 1i32, 3i32, 3i32, COL_AMBER)
-            fill_rect(mut frame, px + 6i32, py + 1i32, 3i32, 3i32, COL_AMBER)
-        }
+    if p.stun > 0 {
+        draw_knocked_down(mut frame, s.tick, p.team, px, py)
+    } else if p.tackle_ticks > 0 {
+        draw_sliding(mut frame, s.tick, p, px, py)
     } else {
-        // ---- Plasma FC: bone-white blood cell with cyan nucleus ----
-        let l_off = if gait == 0i32 { 0i32 } else { 1i32 }
-        fill_rect(mut frame, px - 4i32 + l_off, py + 5i32, 3i32, 4i32, COL_CYAN_DARK)
-        fill_rect(mut frame, px + 1i32 - l_off, py + 5i32, 3i32, 4i32, COL_CYAN_DARK)
-        fill_rect(mut frame, px - 4i32 + l_off, py + 8i32, 3i32, 2i32, COL_CYAN)
-        fill_rect(mut frame, px + 1i32 - l_off, py + 8i32, 3i32, 2i32, COL_CYAN)
-        fill_ellipse(mut frame, px, py - 2i32, 7i32, 8i32, COL_CYAN_DARK)
-        fill_ellipse(mut frame, px, py - 2i32, 6i32, 7i32, COL_BONE)
-        fill_ellipse(mut frame, px, py - 2i32, 4i32, 5i32, COL_CYAN)
-        fill_ellipse(mut frame, px, py - 2i32, 2i32, 3i32, COL_BONE_DIM)
-        put_px(mut frame, px - 3i32, py - 5i32, COL_WHITE)
-        put_px(mut frame, px - 2i32, py - 6i32, COL_WHITE)
-        put_px(mut frame, px - 2i32, py - 4i32, COL_CYAN_DARK)
-        put_px(mut frame, px + 2i32, py - 4i32, COL_CYAN_DARK)
-        let wig = ((s.tick / 8u32 + i) & 1u32).to_i32()
-        fill_rect(mut frame, px - 9i32, py - 2i32 - wig, 2i32, 3i32, COL_CYAN_DARK)
-        fill_rect(mut frame, px + 7i32, py - 2i32 - (1i32 - wig), 2i32, 3i32, COL_CYAN_DARK)
-        if p.slot == 0u32 {
-            fill_rect(mut frame, px - 10i32, py, 3i32, 3i32, COL_AMBER)
-            fill_rect(mut frame, px + 7i32, py, 3i32, 3i32, COL_AMBER)
-        }
-    }
-    // charge indicator
-    if p.charging != 0u32 {
-        let by = py - 17i32
-        fill_rect(mut frame, px - 10i32, by - 1i32, 21i32, 5i32, COL_BLACK)
-        fill_rect(mut frame, px - 9i32, by, 19i32, 3i32, COL_PANEL_EDGE)
-        let cw = (p.charge * 18.0f32).to_i32() + 1i32
-        if cw < 1i32 { cw = 1i32 }
-        if cw > 18i32 { cw = 18i32 }
-        let blink = ((s.tick / 2u32) & 1u32) == 0u32
-        let cc = if p.charge >= 0.99f32 {
-            if blink { COL_WHITE } else { COL_GOLD }
-        } else if p.charge > 0.65f32 {
-            COL_AMBER
+        if p.team == VAMPIRE {
+            draw_vampire(mut frame, p, px, py)
         } else {
-            COL_BLOOD_BRIGHT
+            draw_plasma(mut frame, p, px, py, cycle(s.tick / 8 + i, 1, 2))
         }
-        fill_rect(mut frame, px - 9i32, by, cw, 3i32, cc)
-    } else if p.kick_anim > 0u32 {
-        let kx = px + (p.face_x * 8.0f32).to_i32()
-        let ky = py + (p.face_y * 6.0f32).to_i32()
-        put_px(mut frame, kx, ky, COL_WHITE)
-        put_px(mut frame, kx + 1i32, ky - 1i32, COL_AMBER)
-        put_px(mut frame, kx - 1i32, ky + 1i32, COL_AMBER)
+        if p.charging {
+            draw_charge_bar(mut frame, s.tick, p.charge, px, py - 17)
+        } else if p.kick_anim > 0 {
+            let kx = px + (p.face_x * 8.0).to_i32()
+            let ky = py + (p.face_y * 6.0).to_i32()
+            put_px(mut frame, kx, ky, COL_WHITE)
+            put_px(mut frame, kx + 1, ky - 1, COL_AMBER)
+            put_px(mut frame, kx - 1, ky + 1, COL_AMBER)
+        }
     }
+}
+
+/// The arrow over the outfielder a human controls.
+priv fn draw_active_marker(mut frame: [u32], px: i32, y: i32, team: u32) {
+    fill_fang_down(mut frame, px - 4, y, 9, 6, COL_BLACK)
+    fill_fang_down(mut frame, px - 3, y, 7, 5, if team == VAMPIRE { COL_GOLD } else { COL_PLASMA_A })
+}
+
+priv fn draw_rage_aura(mut frame: [u32], t: u32, i: u32, px: i32, py: i32) {
+    ring_circle(mut frame, px, py - 1, 11, 2, if blink(t / 3 + i, 1) { COL_BLOOD_BRIGHT } else { COL_AMBER })
+    ring_circle(mut frame, px, py - 1, 15, 1, COL_BLOOD_A)
+    // embers
+    let ex = px - 6 + cycle(t.wrapping_mul(5).wrapping_add(i * 13), 1, 13)
+    let ey = py - 14 - cycle(t.wrapping_mul(3).wrapping_add(i * 7), 1, 9)
+    put_px(mut frame, ex, ey, COL_BLOOD_BRIGHT)
+    put_px(mut frame, ex + 2, ey - 2, COL_AMBER)
+}
+
+/// Flat on the turf, seeing stars.
+priv fn draw_knocked_down(mut frame: [u32], t: u32, team: u32, px: i32, py: i32) {
+    if team == VAMPIRE {
+        fill_ellipse(mut frame, px, py + 4, 8, 4, COL_CRIMSON_DARK)
+        fill_ellipse(mut frame, px, py + 3, 6, 3, COL_CRIMSON)
+        fill_circle(mut frame, px - 7, py + 2, 3, COL_SKIN)
+        fill_rect(mut frame, px - 9, py - 1, 5, 2, COL_HAIR)
+        put_px(mut frame, px - 8, py + 2, COL_BLOOD_BRIGHT)
+    } else {
+        fill_ellipse(mut frame, px, py + 4, 8, 4, COL_CYAN_DARK)
+        fill_ellipse(mut frame, px, py + 3, 6, 3, COL_BONE)
+        fill_circle(mut frame, px - 7, py + 2, 3, COL_CYAN_DARK)
+        fill_circle(mut frame, px - 7, py + 2, 2, COL_CYAN)
+    }
+    let star_x = px + 3 + cycle(t, 4, 3)
+    let star_y = py - 9 + cycle(t, 3, 3)
+    put_px(mut frame, star_x, star_y, COL_GOLD)
+    put_px(mut frame, star_x + 4, star_y + 2, COL_GOLD)
+    put_px(mut frame, star_x + 2, star_y - 4, COL_AMBER)
+}
+
+/// Sliding bite tackle, stretched along the lunge direction.
+priv fn draw_sliding(mut frame: [u32], t: u32, p: Player, px: i32, py: i32) {
+    let dir: i32 = if p.tackle_dx >= 0.0 { 1 } else { -1 }
+    fill_rect(mut frame, px - dir * 16, py + 1, 7, 1, if blink(t, 1) { COL_BONE_DIM } else { COL_BONE })
+    fill_rect(mut frame, px - dir * 14, py + 4, 6, 1, COL_CRIMSON_DARK)
+    if p.team == VAMPIRE {
+        fill_rect(mut frame, px - dir * 11 - 5, py - 3, 12, 6, COL_CAPE)
+        fill_rect(mut frame, px - 5, py - 2, 10, 6, COL_CRIMSON)
+        fill_rect(mut frame, px - 4, py + 1, 8, 2, COL_CRIMSON_DARK)
+        fill_rect(mut frame, px + dir * 5 - 2, py - 5, 5, 5, COL_SKIN)
+        fill_rect(mut frame, px + dir * 5 - 3, py - 7, 7, 2, COL_HAIR)
+        put_px(mut frame, px + dir * 8, py - 2, COL_WHITE)
+        put_px(mut frame, px + dir * 7, py, COL_WHITE)
+        put_px(mut frame, px + dir * 6, py - 3, COL_BLOOD_BRIGHT)
+    } else {
+        fill_ellipse(mut frame, px - 2, py + 1, 8, 4, COL_CYAN_DARK)
+        fill_ellipse(mut frame, px - 1, py, 6, 3, COL_BONE)
+        fill_ellipse(mut frame, px + 2, py, 3, 2, COL_CYAN)
+        put_px(mut frame, px + dir * 8, py - 1, COL_WHITE)
+        put_px(mut frame, px + dir * 8, py + 1, COL_WHITE)
+        put_px(mut frame, px + dir * 5, py - 2, COL_CYAN_DARK)
+    }
+}
+
+/// Alternates 0 and 1 as a running player's animation advances; `rate` sets the speed.
+priv fn stride(p: Player, rate: f32) -> i32 {
+    let moving = p.vx * p.vx + p.vy * p.vy > 0.04
+    if moving { (p.anim * rate).to_i32() & 1 } else { 0 }
+}
+
+/// Vampire FC: crimson jersey, black cape, pale face, fangs.
+priv fn draw_vampire(mut frame: [u32], p: Player, px: i32, py: i32) {
+    let step = stride(p, 0.5)
+    let flutter = stride(p, 0.6)
+    fill_rect(mut frame, px - 7 - flutter, py - 4, 14 + flutter, 10, COL_CAPE)
+    fill_rect(mut frame, px - 8 - flutter, py + 3, 16 + flutter, 3, COL_CAPE)
+    fill_rect(mut frame, px - 8 - flutter, py + 3, 2, 4, COL_CRIMSON_DARK)
+    fill_rect(mut frame, px + 6, py + 3, 2, 4, COL_CRIMSON_DARK)
+    // legs + boots
+    fill_rect(mut frame, px - 4 - step, py + 3, 3, 5, COL_CAPE)
+    fill_rect(mut frame, px + 1 + step, py + 3, 3, 5, COL_CAPE)
+    fill_rect(mut frame, px - 4 - step, py + 8, 3, 2, COL_CRIMSON_DARK)
+    fill_rect(mut frame, px + 1 + step, py + 8, 3, 2, COL_CRIMSON_DARK)
+    // torso
+    fill_rect(mut frame, px - 4, py - 4, 9, 8, COL_CRIMSON)
+    fill_rect(mut frame, px - 4, py - 4, 2, 8, COL_CRIMSON_DARK)
+    put_px(mut frame, px, py - 3, COL_BONE)
+    put_px(mut frame, px + 2, py - 2, COL_BLACK)
+    // arms, the right one raised to strike
+    let raised = if p.kick_anim > 0 || p.charging { 3 } else { 0 }
+    fill_rect(mut frame, px - 6, py - 3, 2, 5, COL_CRIMSON_DARK)
+    fill_rect(mut frame, px + 5, py - 3 - raised, 2, 5, COL_CRIMSON_DARK)
+    if p.kick_anim > 0 {
+        fill_rect(mut frame, px + 5, py + 2, 3, 2, COL_BONE)
+    }
+    // head: pale, dark hair, red eyes, little fangs
+    fill_rect(mut frame, px - 3, py - 10, 7, 6, COL_SKIN)
+    fill_rect(mut frame, px - 4, py - 11, 9, 3, COL_HAIR)
+    fill_rect(mut frame, px - 4, py - 9, 2, 4, COL_HAIR)
+    fill_rect(mut frame, px + 3, py - 9, 2, 4, COL_HAIR)
+    put_px(mut frame, px - 2, py - 7, COL_BLOOD_BRIGHT)
+    put_px(mut frame, px + 2, py - 7, COL_BLOOD_BRIGHT)
+    put_px(mut frame, px - 1, py - 5, COL_WHITE)
+    put_px(mut frame, px + 1, py - 5, COL_WHITE)
+    if p.is_keeper() {
+        // gloves
+        fill_rect(mut frame, px - 8, py + 1, 3, 3, COL_AMBER)
+        fill_rect(mut frame, px + 6, py + 1, 3, 3, COL_AMBER)
+    }
+}
+
+/// Plasma FC: bone-white blood cell with a cyan nucleus and wiggling arms.
+priv fn draw_plasma(mut frame: [u32], p: Player, px: i32, py: i32, wiggle: i32) {
+    let step = stride(p, 0.5)
+    fill_rect(mut frame, px - 4 + step, py + 5, 3, 4, COL_CYAN_DARK)
+    fill_rect(mut frame, px + 1 - step, py + 5, 3, 4, COL_CYAN_DARK)
+    fill_rect(mut frame, px - 4 + step, py + 8, 3, 2, COL_CYAN)
+    fill_rect(mut frame, px + 1 - step, py + 8, 3, 2, COL_CYAN)
+    fill_ellipse(mut frame, px, py - 2, 7, 8, COL_CYAN_DARK)
+    fill_ellipse(mut frame, px, py - 2, 6, 7, COL_BONE)
+    fill_ellipse(mut frame, px, py - 2, 4, 5, COL_CYAN)
+    fill_ellipse(mut frame, px, py - 2, 2, 3, COL_BONE_DIM)
+    put_px(mut frame, px - 3, py - 5, COL_WHITE)
+    put_px(mut frame, px - 2, py - 6, COL_WHITE)
+    put_px(mut frame, px - 2, py - 4, COL_CYAN_DARK)
+    put_px(mut frame, px + 2, py - 4, COL_CYAN_DARK)
+    fill_rect(mut frame, px - 9, py - 2 - wiggle, 2, 3, COL_CYAN_DARK)
+    fill_rect(mut frame, px + 7, py - 3 + wiggle, 2, 3, COL_CYAN_DARK)
+    if p.is_keeper() {
+        // gloves
+        fill_rect(mut frame, px - 10, py, 3, 3, COL_AMBER)
+        fill_rect(mut frame, px + 7, py, 3, 3, COL_AMBER)
+    }
+}
+
+priv fn draw_charge_bar(mut frame: [u32], t: u32, charge: f32, px: i32, y: i32) {
+    fill_rect(mut frame, px - 10, y - 1, 21, 5, COL_BLACK)
+    fill_rect(mut frame, px - 9, y, 19, 3, COL_PANEL_EDGE)
+    let col = if charge >= 0.99 {
+        if blink(t, 2) { COL_WHITE } else { COL_GOLD }
+    } else if charge > 0.65 {
+        COL_AMBER
+    } else {
+        COL_BLOOD_BRIGHT
+    }
+    fill_rect(mut frame, px - 9, y, std.num.clamp((charge * 18.0).to_i32() + 1, 1, 18), 3, col)
+}
+
+/// Ticks between heartbeats of the ball: the bigger the moment, the faster it races.
+priv fn heartbeat_period(s: State) -> u32 {
+    let goal_dist = std.num.min((s.ball.x - PITCH_L).abs(), (s.ball.x - PITCH_R).abs())
+    if s.phase is .Goal { 16 }
+    else if s.ball.rocket > 0 { 8 }
+    else if s.is_raging() { 14 }
+    else if goal_dist < 60.0 { 18 }
+    else if goal_dist < 120.0 { 30 }
+    else if s.golden { 36 }
+    else { 50 }
 }
 
 priv fn draw_ball(mut frame: [u32], s: State, ox: i32, oy: i32) {
     let bx = s.ball.x.to_i32() + ox
     let by = s.ball.y.to_i32() + oy
-    let dmin = minf(absf(s.ball.x - PITCH_L), absf(s.ball.x - PITCH_R))
-    let period: u32 = 50u32
-    if s.golden == 1u32 { period = 36u32 }
-    if dmin < 120.0f32 { period = 30u32 }
-    if dmin < 60.0f32 { period = 18u32 }
-    if s.rage[0] > 0u32 || s.rage[1] > 0u32 { period = 14u32 }
-    if s.ball.rocket > 0u32 { period = 8u32 }
-    if s.phase == PHASE_GOAL { period = 16u32 }
+    let period = heartbeat_period(s)
     let ph = s.tick % period
-    let strong = ph < 3u32
-    let weak = period > 12u32 && ph >= 7u32 && ph < 9u32
-    fill_ellipse(mut frame, bx + 1i32, by + 5i32, 5i32, 2i32, COL_SHADOW)
+    let strong = ph < 3
+    let weak = period > 12 && ph >= 7 && ph < 9
+    fill_ellipse(mut frame, bx + 1, by + 5, 5, 2, COL_SHADOW)
     if strong {
-        ring_circle(mut frame, bx, by, 8i32, 1i32, COL_PINK)
-        ring_circle(mut frame, bx, by, 11i32, 1i32, COL_BLOOD_A)
+        ring_circle(mut frame, bx, by, 8, 1, COL_PINK)
+        ring_circle(mut frame, bx, by, 11, 1, COL_BLOOD_A)
     } else if weak {
-        ring_circle(mut frame, bx, by, 7i32, 1i32, COL_CRIMSON_DARK)
+        ring_circle(mut frame, bx, by, 7, 1, COL_CRIMSON_DARK)
     }
-    let rocket = s.ball.rocket > 0u32
-    let mainc = if rocket { COL_AMBER } else if strong { COL_BLOOD_BRIGHT } else { COL_CRIMSON }
-    let hic = if strong { COL_WHITE } else if rocket { COL_GOLD } else { COL_PINK }
+    let rocket = s.ball.rocket > 0
+    let col_main = if rocket { COL_AMBER } else if strong { COL_BLOOD_BRIGHT } else { COL_CRIMSON }
+    let col_hi = if strong { COL_WHITE } else if rocket { COL_GOLD } else { COL_PINK }
     // The Heart shares its crimson with the Vampire kit, so a bone rim keeps it readable everywhere.
-    draw_heart_outline(mut frame, bx, by, 1i32, COL_BONE)
-    draw_heart(mut frame, bx, by, 1i32, mainc, hic, COL_CRIMSON_DARK)
+    fill_heart(mut frame, bx, by, 1, 1, COL_BONE)
+    draw_heart(mut frame, bx, by, 1, col_main, col_hi, COL_CRIMSON_DARK)
     if strong {
-        put_px(mut frame, bx - 6i32, by - 6i32, COL_WHITE)
-        put_px(mut frame, bx + 6i32, by - 5i32, COL_PINK)
+        put_px(mut frame, bx - 6, by - 6, COL_WHITE)
+        put_px(mut frame, bx + 6, by - 5, COL_PINK)
     }
     if rocket {
-        let dirx: i32 = if s.ball.vx >= 0.0f32 { -1i32 } else { 1i32 }
-        fill_rect(mut frame, bx + dirx * 8i32 - 2i32, by - 2i32, 3i32, 4i32, COL_AMBER)
-        fill_rect(mut frame, bx + dirx * 11i32 - 1i32, by - 1i32, 2i32, 2i32, COL_BLOOD_BRIGHT)
-        put_px(mut frame, bx + dirx * 13i32, by, COL_GOLD)
+        // flames trailing behind
+        let back: i32 = if s.ball.vx >= 0.0 { -1 } else { 1 }
+        fill_rect(mut frame, bx + back * 8 - 2, by - 2, 3, 4, COL_AMBER)
+        fill_rect(mut frame, bx + back * 11 - 1, by - 1, 2, 2, COL_BLOOD_BRIGHT)
+        put_px(mut frame, bx + back * 13, by, COL_GOLD)
     }
 }
 
 priv fn draw_particles(mut frame: [u32], s: State, ox: i32, oy: i32) {
-    let i: u32 = 0u32
-    while i < PARTICLE_COUNT {
-        let p = s.particles[i]
-        if p.life > 0u32 {
-            let sz = p.size.to_i32()
-            if sz < 1i32 { sz = 1i32 }
-            let col = if p.life * 3u32 < p.max_life {
-                scale_color(p.color, 7u32, 10u32)
-            } else {
-                p.color
-            }
-            fill_circle(mut frame, p.x.to_i32() + ox, p.y.to_i32() + oy, sz, col)
+    for p in s.particles {
+        if p.life > 0 {
+            let fading = p.life * 3 < p.max_life
+            let col = if fading { scale_color(p.color, 7, 10) } else { p.color }
+            let size = std.num.max(p.size, 1).to_i32()
+            fill_circle(mut frame, p.x.to_i32() + ox, p.y.to_i32() + oy, size, col)
         }
-        i += 1u32
     }
 }
 
+/// Bats streaming across the screen while a goal is celebrated.
 priv fn draw_goal_bats(mut frame: [u32], s: State) {
-    let i: u32 = 0u32
-    while i < 12u32 {
-        let sp = 3u32 + (i % 3u32)
-        let x = ((s.step_in_phase * sp + i * 57u32) % 552u32).to_i32() - 20i32
-        let y = if (i & 1u32) == 0u32 {
-            50i32 + ((i * 5u32 + (s.step_in_phase / 3u32)) % 26u32).to_i32()
-        } else {
-            182i32 + ((i * 9u32 + (s.step_in_phase / 2u32)) % 60u32).to_i32()
-        }
-        let up = ((s.step_in_phase / 3u32 + i) & 1u32) == 0u32
-        draw_bat(mut frame, x, y, up, if (i & 1u32) == 0u32 { COL_CRIMSON } else { COL_CRIMSON_DARK })
-        i += 1u32
+    let t = s.step_in_phase
+    for i in 0u32..12 {
+        let x = cycle(t * (3 + i % 3) + i * 57, 1, 552) - 20
+        let upper = i & 1 == 0
+        let y = if upper { 50 + cycle(i * 5 + t / 3, 1, 26) } else { 182 + cycle(i * 9 + t / 2, 1, 60) }
+        draw_bat(mut frame, x, y, blink(t / 3 + i, 1), if upper { COL_CRIMSON } else { COL_CRIMSON_DARK })
     }
 }
 
-priv fn draw_world(mut frame: [u32], s: State, ox: i32, oy: i32, golden: bool) {
-    draw_stands(mut frame, s, golden)
-    draw_pitch(mut frame, s, ox, oy, golden)
+priv fn draw_world(mut frame: [u32], s: State, ox: i32, oy: i32) {
+    draw_stands(mut frame, s)
+    draw_pitch(mut frame, s, ox, oy)
     draw_stains(mut frame, s, ox, oy)
-    draw_goal(mut frame, s, ox, oy, golden, true)
-    draw_goal(mut frame, s, ox, oy, golden, false)
-    if golden {
+    draw_goal(mut frame, s, ox, oy, true)
+    draw_goal(mut frame, s, ox, oy, false)
+    if s.golden {
         draw_blood_moon(mut frame, s, ox, oy)
     }
     draw_trail(mut frame, s, ox, oy)
     draw_bag(mut frame, s, ox, oy)
-    let i: u32 = 0u32
-    while i < 6u32 {
-        // keepers first, then outfielders
-        let idx = if i < 2u32 { i * 3u32 } else if i < 4u32 { (i - 2u32) * 3u32 + 1u32 } else { (i - 4u32) * 3u32 + 2u32 }
-        draw_player(mut frame, s, idx, ox, oy)
-        i += 1u32
+    // keepers first, then outfielders
+    for slot in 0..TEAM_SIZE {
+        draw_player(mut frame, s, slot, ox, oy)
+        draw_player(mut frame, s, TEAM_SIZE + slot, ox, oy)
     }
     draw_ball(mut frame, s, ox, oy)
     draw_particles(mut frame, s, ox, oy)
@@ -980,128 +834,110 @@ priv fn draw_world(mut frame: [u32], s: State, ox: i32, oy: i32, golden: bool) {
 // ---------------------------------------------------------------------------
 
 priv fn draw_meter(mut frame: [u32], s: State, team: u32) {
-    let x0 = if team == 0u32 { 8i32 } else { 366i32 }
-    let w = 138i32
-    let y = 14i32
-    let h = 8i32
-    let rage = s.rage[team] > 0u32
-    let blood = s.blood[team]
-    let blink = ((s.tick / 5u32) & 1u32) == 0u32
-    let col_a = if team == 0u32 { COL_CRIMSON } else { COL_CYAN }
-    fill_rect(mut frame, x0 - 2i32, y - 2i32, w + 4i32, h + 4i32, if rage { COL_BLOOD_BRIGHT } else if blood >= BLOOD_MAX { if blink { COL_AMBER } else { COL_WHITE } } else { COL_PANEL_EDGE })
-    fill_rect(mut frame, x0, y, w, h, COL_BLACK)
-    let fill = (blood * w.to_u32()) / BLOOD_MAX
-    let fc = col_a
-    if rage {
-        let wu = w.to_u32()
-        fill = if blink { wu } else { (wu * 3u32) / 4u32 }
-        fc = if blink { COL_BLOOD_BRIGHT } else { COL_AMBER }
-    } else if blood >= BLOOD_MAX {
-        fc = if blink { COL_AMBER } else { COL_WHITE }
+    let x = if team == VAMPIRE { 8 } else { 366 }
+    let y = 14
+    let w = 138
+    let h = 8
+    let rage = s.rage[team] > 0
+    let full = s.blood[team] >= BLOOD_MAX
+    let on = blink(s.tick, 5)
+    let edge = if rage { COL_BLOOD_BRIGHT }
+        else if !full { COL_PANEL_EDGE }
+        else if on { COL_AMBER }
+        else { COL_WHITE }
+    fill_rect(mut frame, x - 2, y - 2, w + 4, h + 4, edge)
+    fill_rect(mut frame, x, y, w, h, COL_BLACK)
+    let fill = if !rage { (s.blood[team] * 138 / BLOOD_MAX).to_i32() } else if on { w } else { w * 3 / 4 }
+    let col = if rage {
+        if on { COL_BLOOD_BRIGHT } else { COL_AMBER }
+    } else if full {
+        if on { COL_AMBER } else { COL_WHITE }
+    } else if team == VAMPIRE {
+        COL_CRIMSON
+    } else {
+        COL_CYAN
     }
-    if fill > 0u32 {
-        fill_rect(mut frame, x0, y, fill.to_i32(), h, fc)
-        fill_rect(mut frame, x0, y, fill.to_i32(), 2i32, if rage { COL_PINK } else { COL_PINK })
-    }
+    fill_rect(mut frame, x, y, fill, h, col)
+    fill_rect(mut frame, x, y, fill, 2, COL_PINK)
     // tick marks at 25/50/75%
-    let m: u32 = 1u32
-    while m < 4u32 {
-        let tx = x0 + (w * m.to_i32()) / 4i32
-        fill_rect(mut frame, tx, y + h - 2i32, 1i32, 2i32, COL_DARK_TICK)
-        m += 1u32
+    for quarter in 1i32..4 {
+        fill_rect(mut frame, x + w * quarter / 4, y + h - 2, 1, 2, COL_DARK_TICK)
     }
     // status text under the bar
-    if rage {
-        let rc = if blink { COL_GOLD } else { COL_BLOOD_BRIGHT }
-        if team == 0u32 {
-            let _ = draw_text(mut frame, x0, 25i32, "BLOODY HELL!", rc, 1i32)
-        } else {
-            draw_text_right(mut frame, x0 + w, 25i32, "BLOODY HELL!", rc, 1i32)
-        }
-    } else if blood >= BLOOD_MAX && blink {
-        if team == 0u32 {
-            let _ = draw_text(mut frame, x0, 25i32, "RAGE READY!", COL_AMBER, 1i32)
-        } else {
-            draw_text_right(mut frame, x0 + w, 25i32, "RAGE READY!", COL_AMBER, 1i32)
-        }
-    } else if team == 0u32 {
-        let _ = draw_text(mut frame, x0, 25i32, "HAEMOGLOBIN", COL_BONE_DIM, 1i32)
+    let (text, text_col) = if rage {
+        ("BLOODY HELL!", if on { COL_GOLD } else { COL_BLOOD_BRIGHT })
+    } else if full && on {
+        ("RAGE READY!", COL_AMBER)
     } else {
-        draw_text_right(mut frame, x0 + w, 25i32, "HAEMOGLOBIN", COL_BONE_DIM, 1i32)
+        ("HAEMOGLOBIN", COL_BONE_DIM)
+    }
+    if team == VAMPIRE {
+        let _ = draw_text(mut frame, x, 25, text, text_col, 1)
+    } else {
+        draw_text_right(mut frame, x + w, 25, text, text_col, 1)
     }
 }
-
-priv const COL_DARK_TICK: u32 = 0xff30181cu32
 
 priv fn draw_hud(mut frame: [u32], s: State) {
     fill_rect(mut frame, 0, 0, 512, 36, COL_PANEL)
     fill_rect(mut frame, 0, 0, 512, 2, COL_DEEP)
     fill_rect(mut frame, 0, 35, 512, 1, COL_PANEL_EDGE)
     // team names
-    draw_text(mut frame, 8i32, 3i32, "VAMPIRE FC", COL_BLOOD_BRIGHT, 1i32)
-    draw_text_right(mut frame, 504i32, 3i32, "PLASMA FC", COL_CYAN, 1i32)
-    draw_meter(mut frame, s, 0u32)
-    draw_meter(mut frame, s, 1u32)
+    draw_text(mut frame, 8, 3, "VAMPIRE FC", COL_BLOOD_BRIGHT, 1)
+    draw_text_right(mut frame, 504, 3, "PLASMA FC", COL_CYAN, 1)
+    draw_meter(mut frame, s, VAMPIRE)
+    draw_meter(mut frame, s, PLASMA)
     // glowing divider dots
-    fill_circle(mut frame, 172i32, 18i32, 2i32, COL_PANEL_EDGE)
-    fill_circle(mut frame, 340i32, 18i32, 2i32, COL_PANEL_EDGE)
+    fill_circle(mut frame, 172, 18, 2, COL_PANEL_EDGE)
+    fill_circle(mut frame, 340, 18, 2, COL_PANEL_EDGE)
     // score + clock
-    draw_score(mut frame, 256i32, 3i32, s.score[0], s.score[1], if s.golden == 1u32 { COL_GOLD } else { COL_BONE }, 2i32)
-    let clk_col = if s.phase == PHASE_PAUSED && ((s.tick / 12u32) & 1u32) == 0u32 { COL_GOLD } else { COL_BONE_DIM }
-    draw_clock_c(mut frame, s, 256i32, 22i32, clk_col)
+    draw_score(mut frame, 256, 3, s.score, if s.golden { COL_GOLD } else { COL_BONE }, 2)
+    let clock_lit = s.phase is .Paused && blink(s.tick, 12)
+    draw_clock_c(mut frame, s, 256, 22, if clock_lit { COL_GOLD } else { COL_BONE_DIM })
 }
 
-priv fn commentary_text(id: u32) -> str {
-    if id == C_KICKOFF { "KICK OFF!" }
-    else if id == C_VENOM { "A VENOMOUS STRIKE!" }
-    else if id == C_NOBLOOD { "HE'S GOT NO BLOOD LEFT!" }
-    else if id == C_CLOT { "THAT'S A CLOT!" }
-    else if id == C_PLASMA { "PLASMA'S PULSING!" }
-    else if id == C_BHELL { "BLOODY HELL!" }
-    else if id == C_BLOODMOON { "BLOOD MOON RISING!" }
-    else if id == C_SAVE { "WHAT A SAVE!" }
-    else if id == C_ERUPTS { "ARTERIAL PARK ERUPTS!" }
-    else if id == C_FANG { "FANG-TASTIC FINISH!" }
-    else if id == C_BAG { "BLOOD BAG!" }
-    else if id == C_HALFTIME { "HALF TIME!" }
-    else if id == C_SECOND { "SECOND HALF UNDERWAY!" }
-    else if id == C_FULLTIME { "FULL TIME!" }
-    else if id == C_GOLDENWIN { "GOLDEN GOAL!" }
-    else if id == C_IDLE0 { "ARTERIAL PARK IS PUMPING!" }
-    else if id == C_IDLE1 { "THE BEAUTIFUL GAME NEEDS A TRANSFUSION." }
-    else if id == C_IDLE2 { "WHO WILL DRAW FIRST BLOOD?" }
-    else { "ARTERIAL PARK IS PUMPING!" }
+priv fn commentary_text(c: Commentary) -> str {
+    match c {
+        .Kickoff => "KICK OFF!",
+        .Venom => "A VENOMOUS STRIKE!",
+        .NoBlood => "HE'S GOT NO BLOOD LEFT!",
+        .Clot => "THAT'S A CLOT!",
+        .Plasma => "PLASMA'S PULSING!",
+        .BloodyHell => "BLOODY HELL!",
+        .BloodMoon => "BLOOD MOON RISING!",
+        .Save => "WHAT A SAVE!",
+        .Erupts => "ARTERIAL PARK ERUPTS!",
+        .FangTastic => "FANG-TASTIC FINISH!",
+        .Bag => "BLOOD BAG!",
+        .HalfTime => "HALF TIME!",
+        .SecondHalf => "SECOND HALF UNDERWAY!",
+        .FullTime => "FULL TIME!",
+        .GoldenGoal => "GOLDEN GOAL!",
+    }
+}
+
+priv fn commentary_color(c: Commentary, t: u32) -> u32 {
+    match c {
+        .BloodyHell | .Plasma | .Erupts | .BloodMoon | .GoldenGoal =>
+            if blink(t, 6) { COL_GOLD } else { COL_BLOOD_BRIGHT },
+        .Clot | .NoBlood | .Venom => COL_BLOOD_BRIGHT,
+        .Save | .Bag => COL_CYAN,
+        .Kickoff | .HalfTime | .SecondHalf | .FullTime => COL_BONE,
+        .FangTastic => COL_AMBER,
+    }
 }
 
 priv fn draw_ticker(mut frame: [u32], s: State) {
     fill_rect(mut frame, 0, 268, 512, 20, COL_PANEL)
     fill_rect(mut frame, 0, 268, 512, 2, COL_PANEL_EDGE)
     fill_rect(mut frame, 0, 270, 512, 1, COL_DEEP)
-    let id = s.commentary_id
-    let active = s.commentary_timer > 0u32 && id != C_NONE
-    if !active {
-        let cyc = (s.tick / 200u32) % 3u32
-        id = if cyc == 0u32 { C_IDLE0 } else if cyc == 1u32 { C_IDLE1 } else { C_IDLE2 }
-    }
-    let txt = commentary_text(id)
     // little hearts at both ends
-    draw_heart(mut frame, 12i32, 279i32, 1i32, COL_CRIMSON, COL_PINK, COL_CRIMSON_DARK)
-    draw_heart(mut frame, 500i32, 279i32, 1i32, COL_CRIMSON, COL_PINK, COL_CRIMSON_DARK)
-    if active {
-        let blink = ((s.tick / 6u32) & 1u32) == 0u32
-        let col = COL_AMBER
-        if id == C_BHELL || id == C_PLASMA || id == C_ERUPTS || id == C_BLOODMOON || id == C_GOLDENWIN {
-            col = if blink { COL_GOLD } else { COL_BLOOD_BRIGHT }
-        } else if id == C_CLOT || id == C_NOBLOOD || id == C_VENOM {
-            col = COL_BLOOD_BRIGHT
-        } else if id == C_SAVE || id == C_BAG {
-            col = COL_CYAN
-        } else if id == C_KICKOFF || id == C_HALFTIME || id == C_SECOND || id == C_FULLTIME {
-            col = COL_BONE
-        }
-        draw_text_c(mut frame, 256i32, 273i32, txt, col, 2i32)
-    } else {
-        draw_text_c(mut frame, 256i32, 276i32, txt, COL_BONE_DIM, 1i32)
+    draw_heart(mut frame, 12, 279, 1, COL_CRIMSON, COL_PINK, COL_CRIMSON_DARK)
+    draw_heart(mut frame, 500, 279, 1, COL_CRIMSON, COL_PINK, COL_CRIMSON_DARK)
+    let speaking: Option<Commentary> = if s.commentary_timer > 0 { s.commentary } else { .None }
+    match speaking {
+        .Some(c) => draw_text_c(mut frame, 256, 273, commentary_text(c), commentary_color(c, s.tick), 2),
+        .None => draw_text_c(mut frame, 256, 276, IDLE_LINES[s.tick / 200 % 3], COL_BONE_DIM, 1),
     }
 }
 
@@ -1109,302 +945,267 @@ priv fn draw_ticker(mut frame: [u32], s: State) {
 // Overlays
 // ---------------------------------------------------------------------------
 
-priv fn panel(mut frame: [u32], x: i32, y: i32, w: i32, h: i32) {
-    fill_rect(mut frame, x + 3i32, y + 3i32, w, h, COL_BLACK)
+priv fn draw_panel(mut frame: [u32], x: i32, y: i32, w: i32, h: i32) {
+    fill_rect(mut frame, x + 3, y + 3, w, h, COL_BLACK)
     fill_rect(mut frame, x, y, w, h, COL_PANEL)
-    draw_rect_outline(mut frame, x, y, w, h, COL_PANEL_EDGE, 2i32)
-    draw_rect_outline(mut frame, x + 5i32, y + 5i32, w - 10i32, h - 10i32, COL_DEEP, 1i32)
+    draw_rect_outline(mut frame, x, y, w, h, COL_PANEL_EDGE, 2)
+    draw_rect_outline(mut frame, x + 5, y + 5, w - 10, h - 10, COL_DEEP, 1)
     // corner fangs
-    fill_fang_down(mut frame, x + 5i32, y + 5i32, 7i32, 7i32, COL_CRIMSON)
-    fill_fang_down(mut frame, x + w - 12i32, y + 5i32, 7i32, 7i32, COL_CRIMSON)
-    fill_fang_up(mut frame, x + 5i32, y + h - 12i32, 7i32, 7i32, COL_CRIMSON)
-    fill_fang_up(mut frame, x + w - 12i32, y + h - 12i32, 7i32, 7i32, COL_CRIMSON)
+    fill_fang_down(mut frame, x + 5, y + 5, 7, 7, COL_CRIMSON)
+    fill_fang_down(mut frame, x + w - 12, y + 5, 7, 7, COL_CRIMSON)
+    fill_fang_up(mut frame, x + 5, y + h - 12, 7, 7, COL_CRIMSON)
+    fill_fang_up(mut frame, x + w - 12, y + h - 12, 7, 7, COL_CRIMSON)
 }
 
-priv fn sound_label(s: State) -> str {
-    if s.muted == 1u32 { "SOUND: MUTED (M)" } else { "SOUND: ON (M)" }
+priv fn sound_label(muted: bool) -> str {
+    if muted { "SOUND: MUTED (M)" } else { "SOUND: ON (M)" }
+}
+
+/// The sound line, coloured so a muted game stands out.
+priv fn draw_sound_status(mut frame: [u32], s: State, y: i32) {
+    draw_text_c(mut frame, 256, y, sound_label(s.muted), if s.muted { COL_BLOOD_BRIGHT } else { COL_CYAN }, 1)
 }
 
 priv fn draw_kickoff_overlay(mut frame: [u32], s: State) {
     // Kept clear of the Heart and both formations: above them, or below when the moon is up there.
-    let y = if s.golden == 1u32 { 210i32 } else { 48i32 }
-    panel(mut frame, 126i32, y, 260i32, 45i32)
-    if s.golden == 1u32 {
-        draw_text_outline_c(mut frame, 256i32, y + 8i32, "BLOOD MOON", COL_GOLD, COL_BLACK, 3i32)
-        let blink = ((s.tick / 10u32) & 1u32) == 0u32
-        draw_text_c(mut frame, 256i32, y + 33i32, "SUDDEN DEATH - NEXT GOAL WINS", if blink { COL_BLOOD_BRIGHT } else { COL_BONE }, 1i32)
+    let y = if s.golden { 210 } else { 48 }
+    draw_panel(mut frame, 126, y, 260, 45)
+    if s.golden {
+        draw_text_outline_c(mut frame, 256, y + 8, "BLOOD MOON", COL_GOLD, COL_BLACK, 3)
+        let col = if blink(s.tick, 10) { COL_BLOOD_BRIGHT } else { COL_BONE }
+        draw_text_c(mut frame, 256, y + 33, "SUDDEN DEATH - NEXT GOAL WINS", col, 1)
     } else {
-        draw_text_outline_c(mut frame, 256i32, y + 8i32, "KICK OFF!", COL_GOLD, COL_BLACK, 3i32)
-        let sub = if s.half == 2u32 { "SECOND HALF" } else { "FIRST HALF" }
-        draw_text_c(mut frame, 256i32, y + 33i32, sub, COL_BONE_DIM, 1i32)
+        draw_text_outline_c(mut frame, 256, y + 8, "KICK OFF!", COL_GOLD, COL_BLACK, 3)
+        draw_text_c(mut frame, 256, y + 33, if s.half == 2 { "SECOND HALF" } else { "FIRST HALF" }, COL_BONE_DIM, 1)
     }
 }
 
 priv fn draw_goal_overlay(mut frame: [u32], s: State) {
     // See-through and above the goal mouth, so the Heart in the net stays the star of the moment.
     // The ticker already carries the commentary line.
-    dim_rows(mut frame, 38u32, 110u32)
+    dim_rows(mut frame, 38, 110)
     fill_rect(mut frame, 0, 38, 512, 1, COL_PANEL_EDGE)
     fill_rect(mut frame, 0, 109, 512, 1, COL_PANEL_EDGE)
-    let pop = if s.step_in_phase < 8u32 { (8u32 - s.step_in_phase).to_i32() } else { 0i32 }
-    draw_text_outline_c(mut frame, 256i32, 46i32 + pop, "GOAL!", COL_GOLD, COL_BLACK, 5i32)
-    let wteam = if s.goal_team == 0u32 { "VAMPIRE FC SCORES!" } else { "PLASMA FC SCORES!" }
-    let wcol = if s.goal_team == 0u32 { COL_BLOOD_BRIGHT } else { COL_CYAN }
-    draw_text_outline_c(mut frame, 256i32, 90i32, wteam, wcol, COL_BLACK, 2i32)
+    let drop = 8 - std.num.min(s.step_in_phase, 8).to_i32()
+    draw_text_outline_c(mut frame, 256, 46 + drop, "GOAL!", COL_GOLD, COL_BLACK, 5)
+    if s.goal_team == .Some(VAMPIRE) {
+        draw_text_outline_c(mut frame, 256, 90, "VAMPIRE FC SCORES!", COL_BLOOD_BRIGHT, COL_BLACK, 2)
+    } else {
+        draw_text_outline_c(mut frame, 256, 90, "PLASMA FC SCORES!", COL_CYAN, COL_BLACK, 2)
+    }
 }
 
 priv fn draw_halftime_overlay(mut frame: [u32], s: State) {
     dim_frame(mut frame)
-    panel(mut frame, 92i32, 60i32, 328i32, 168i32)
-    draw_text_outline_c(mut frame, 256i32, 72i32, "HALF TIME", COL_GOLD, COL_BLACK, 4i32)
-    draw_score(mut frame, 256i32, 112i32, s.score[0], s.score[1], COL_BONE, 3i32)
-    draw_text_c(mut frame, 256i32, 142i32, "SIDES SWAPPED AFTER THE BREAK", COL_BONE_DIM, 1i32)
-    let blink = ((s.tick / 14u32) & 1u32) == 0u32
-    if blink {
-        draw_text_c(mut frame, 256i32, 156i32, "SECOND HALF SOON...", COL_BLOOD_BRIGHT, 1i32)
+    draw_panel(mut frame, 92, 60, 328, 168)
+    draw_text_outline_c(mut frame, 256, 72, "HALF TIME", COL_GOLD, COL_BLACK, 4)
+    draw_score(mut frame, 256, 112, s.score, COL_BONE, 3)
+    draw_text_c(mut frame, 256, 142, "SIDES SWAPPED AFTER THE BREAK", COL_BONE_DIM, 1)
+    let on = blink(s.tick, 14)
+    draw_text_c(mut frame, 256, 156, "SECOND HALF SOON...", if on { COL_BLOOD_BRIGHT } else { COL_CRIMSON_DARK }, 1)
+    let skip_col = if s.step_in_phase <= HALF_TIME_SKIP_AFTER {
+        COL_BONE_DIM
+    } else if on {
+        COL_GOLD
     } else {
-        draw_text_c(mut frame, 256i32, 156i32, "SECOND HALF SOON...", COL_CRIMSON_DARK, 1i32)
+        COL_AMBER
     }
-    let ready = s.step_in_phase > HALF_TIME_SKIP_AFTER
-    let pcol = if ready { if blink { COL_GOLD } else { COL_AMBER } } else { COL_BONE_DIM }
-    draw_text_c(mut frame, 256i32, 176i32, "ENTER OR SHOOT TO SKIP", pcol, 2i32)
-    draw_text_c(mut frame, 256i32, 200i32, sound_label(s), COL_BONE_DIM, 1i32)
+    draw_text_c(mut frame, 256, 176, "ENTER OR SHOOT TO SKIP", skip_col, 2)
+    draw_text_c(mut frame, 256, 200, sound_label(s.muted), COL_BONE_DIM, 1)
 }
 
 priv fn draw_paused_overlay(mut frame: [u32], s: State) {
     dim_frame(mut frame)
-    panel(mut frame, 56i32, 40i32, 400i32, 208i32)
-    draw_text_outline_c(mut frame, 256i32, 50i32, "PAUSED", COL_GOLD, COL_BLACK, 4i32)
-    draw_text_c(mut frame, 256i32, 88i32, "P1: WASD/ARROWS MOVE  SPACE/J SHOOT (HOLD TO CHARGE)", COL_BONE, 1i32)
-    draw_text_c(mut frame, 256i32, 100i32, "Z/K PASS & SWITCH  X/L SLIDE TACKLE  C RAGE", COL_BONE, 1i32)
-    draw_text_c(mut frame, 256i32, 114i32, "P2: ARROWS MOVE  NUM0 SHOOT  NUM1 PASS  NUM2 TACKLE", COL_BONE_DIM, 1i32)
-    draw_text_c(mut frame, 256i32, 126i32, "NUM3 RAGE  NUM7 CONFIRM", COL_BONE_DIM, 1i32)
-    draw_text_c(mut frame, 256i32, 144i32, "FULL BLOOD METER? PRESS C OR ENTER FOR BLOODY HELL!", COL_AMBER, 1i32)
-    draw_text_c(mut frame, 256i32, 156i32, "FIRST TO 5 WINS - TIED AT FULL TIME MEANS BLOOD MOON", COL_AMBER, 1i32)
-    let scol = if s.muted == 1u32 { COL_BLOOD_BRIGHT } else { COL_CYAN }
-    draw_text_c(mut frame, 256i32, 170i32, sound_label(s), scol, 1i32)
-    let blink = ((s.tick / 16u32) & 1u32) == 0u32
-    draw_text_outline_c(mut frame, 256i32, 192i32, "ENTER, P OR PAUSE TO RESUME", if blink { COL_GOLD } else { COL_AMBER }, COL_BLACK, 2i32)
-    draw_text_c(mut frame, 256i32, 218i32, "M: MUTE   P: PAUSE", COL_BONE_DIM, 1i32)
+    draw_panel(mut frame, 56, 40, 400, 208)
+    draw_text_outline_c(mut frame, 256, 50, "PAUSED", COL_GOLD, COL_BLACK, 4)
+    draw_text_c(mut frame, 256, 88, "P1: WASD/ARROWS MOVE  SPACE/J SHOOT (HOLD TO CHARGE)", COL_BONE, 1)
+    draw_text_c(mut frame, 256, 100, "Z/K PASS & SWITCH  X/L SLIDE TACKLE  C RAGE", COL_BONE, 1)
+    draw_text_c(mut frame, 256, 114, "P2: ARROWS MOVE  NUM0 SHOOT  NUM1 PASS  NUM2 TACKLE", COL_BONE_DIM, 1)
+    draw_text_c(mut frame, 256, 126, "NUM3 RAGE  NUM7 CONFIRM", COL_BONE_DIM, 1)
+    draw_text_c(mut frame, 256, 144, "FULL BLOOD METER? PRESS C OR ENTER FOR BLOODY HELL!", COL_AMBER, 1)
+    draw_text_c(mut frame, 256, 156, "FIRST TO 5 WINS - TIED AT FULL TIME MEANS BLOOD MOON", COL_AMBER, 1)
+    draw_sound_status(mut frame, s, 170)
+    let col = if blink(s.tick, 16) { COL_GOLD } else { COL_AMBER }
+    draw_text_outline_c(mut frame, 256, 192, "ENTER, P OR PAUSE TO RESUME", col, COL_BLACK, 2)
+    draw_text_c(mut frame, 256, 218, "M: MUTE   P: PAUSE", COL_BONE_DIM, 1)
+}
+
+/// Draws a label and both teams' numbers; returns the x where the next one starts.
+priv fn draw_stat(mut frame: [u32], x: i32, y: i32, label: str, stat: [u32; 2]) -> i32 {
+    let cx = draw_text(mut frame, x, y, label, COL_BONE_DIM, 1)
+    cx = draw_u32(mut frame, cx, y, stat[VAMPIRE], COL_BLOOD_BRIGHT, 1)
+    cx = draw_text(mut frame, cx, y, " - ", COL_BONE_DIM, 1)
+    draw_u32(mut frame, cx, y, stat[PLASMA], COL_CYAN, 1)
 }
 
 priv fn draw_result_overlay(mut frame: [u32], s: State) {
     dim_frame(mut frame)
-    panel(mut frame, 56i32, 34i32, 400i32, 214i32)
-    let gold = s.golden == 1u32
-    let title = if gold { "GOLDEN GOAL!" } else { "FULL TIME" }
-    draw_text_outline_c(mut frame, 256i32, 46i32, title, COL_GOLD, COL_BLACK, 4i32)
-    let w0 = s.score[0]
-    let w1 = s.score[1]
-    if w0 > w1 {
-        draw_text_outline_c(mut frame, 256i32, 90i32, "VAMPIRE FC WIN!", COL_BLOOD_BRIGHT, COL_BLACK, 2i32)
-    } else if w1 > w0 {
-        draw_text_outline_c(mut frame, 256i32, 90i32, "PLASMA FC WIN!", COL_CYAN, COL_BLACK, 2i32)
+    draw_panel(mut frame, 56, 34, 400, 214)
+    let title = if s.golden { "GOLDEN GOAL!" } else { "FULL TIME" }
+    draw_text_outline_c(mut frame, 256, 46, title, COL_GOLD, COL_BLACK, 4)
+    if s.score[VAMPIRE] > s.score[PLASMA] {
+        draw_text_outline_c(mut frame, 256, 90, "VAMPIRE FC WIN!", COL_BLOOD_BRIGHT, COL_BLACK, 2)
+    } else if s.score[PLASMA] > s.score[VAMPIRE] {
+        draw_text_outline_c(mut frame, 256, 90, "PLASMA FC WIN!", COL_CYAN, COL_BLACK, 2)
     } else {
-        draw_text_outline_c(mut frame, 256i32, 90i32, "NO WINNER?", COL_BONE, COL_BLACK, 2i32)
+        draw_text_outline_c(mut frame, 256, 90, "NO WINNER?", COL_BONE, COL_BLACK, 2)
     }
-    draw_score(mut frame, 256i32, 114i32, w0, w1, COL_BONE, 3i32)
-    let sy = 148i32
-    let x = 121i32
-    x = draw_text(mut frame, x, sy, "SHOTS ", COL_BONE_DIM, 1i32)
-    x = draw_u32(mut frame, x, sy, s.stat_shots[0], COL_BLOOD_BRIGHT, 1i32)
-    x = draw_text(mut frame, x, sy, " - ", COL_BONE_DIM, 1i32)
-    x = draw_u32(mut frame, x, sy, s.stat_shots[1], COL_CYAN, 1i32)
-    x = draw_text(mut frame, x, sy, "  TACKLES ", COL_BONE_DIM, 1i32)
-    x = draw_u32(mut frame, x, sy, s.stat_tackles[0], COL_BLOOD_BRIGHT, 1i32)
-    x = draw_text(mut frame, x, sy, " - ", COL_BONE_DIM, 1i32)
-    x = draw_u32(mut frame, x, sy, s.stat_tackles[1], COL_CYAN, 1i32)
-    x = draw_text(mut frame, x, sy, "  SAVES ", COL_BONE_DIM, 1i32)
-    x = draw_u32(mut frame, x, sy, s.stat_saves[0], COL_BLOOD_BRIGHT, 1i32)
-    x = draw_text(mut frame, x, sy, " - ", COL_BONE_DIM, 1i32)
-    x = draw_u32(mut frame, x, sy, s.stat_saves[1], COL_CYAN, 1i32)
-    let blink = ((s.tick / 16u32) & 1u32) == 0u32
-    draw_text_outline_c(mut frame, 256i32, 172i32, "ENTER / SHOOT: REMATCH", if blink { COL_GOLD } else { COL_AMBER }, COL_BLACK, 2i32)
-    draw_text_c(mut frame, 256i32, 196i32, "P / ESC / PAUSE: BACK TO TITLE", COL_BONE_DIM, 1i32)
-    let scol = if s.muted == 1u32 { COL_BLOOD_BRIGHT } else { COL_CYAN }
-    draw_text_c(mut frame, 256i32, 210i32, sound_label(s), scol, 1i32)
-    let note = if gold { "BLOOD MOON DECIDED IT!" } else { "WHAT A MATCH!" }
-    draw_text_c(mut frame, 256i32, 224i32, note, COL_BLOOD_BRIGHT, 1i32)
+    draw_score(mut frame, 256, 114, s.score, COL_BONE, 3)
+    let x = draw_stat(mut frame, 121, 148, "SHOTS ", s.stat_shots)
+    x = draw_stat(mut frame, x, 148, "  TACKLES ", s.stat_tackles)
+    draw_stat(mut frame, x, 148, "  SAVES ", s.stat_saves)
+    let col = if blink(s.tick, 16) { COL_GOLD } else { COL_AMBER }
+    draw_text_outline_c(mut frame, 256, 172, "ENTER / SHOOT: REMATCH", col, COL_BLACK, 2)
+    draw_text_c(mut frame, 256, 196, "P / ESC / PAUSE: BACK TO TITLE", COL_BONE_DIM, 1)
+    draw_sound_status(mut frame, s, 210)
+    let note = if s.golden { "BLOOD MOON DECIDED IT!" } else { "WHAT A MATCH!" }
+    draw_text_c(mut frame, 256, 224, note, COL_BLOOD_BRIGHT, 1)
 }
 
-priv fn draw_ecg(mut frame: [u32], s: State, yb: i32, col: u32) {
-    let prev_y = yb
-    let x = 0i32
-    while x < 512i32 {
-        let ph = ((x.to_u32().wrapping_add(s.tick.wrapping_mul(3u32)) % 128u32).to_i32())
-        let dy = 0i32
-        if ph >= 60i32 && ph < 64i32 {
-            dy = -2i32
-        } else if ph >= 64i32 && ph < 68i32 {
-            dy = 4i32
-        } else if ph >= 68i32 && ph < 72i32 {
-            dy = -10i32
-        } else if ph >= 72i32 && ph < 76i32 {
-            dy = 5i32
-        } else if ph >= 76i32 && ph < 80i32 {
-            dy = -2i32
-        }
-        let y = yb + dy
-        let lo = if prev_y < y { prev_y } else { y }
-        let hi = if prev_y < y { y } else { prev_y }
-        let yy = lo
-        while yy <= hi {
-            put_px(mut frame, x, yy, col)
-            yy += 1i32
+// ---------------------------------------------------------------------------
+// Title screen
+// ---------------------------------------------------------------------------
+
+/// Height of the ECG trace at a point of its 128-pixel beat.
+priv fn ecg_height(ph: u32) -> i32 {
+    match ph / 4 {
+        15 | 19 => -2,
+        16 => 4,
+        17 => -10,
+        18 => 5,
+        _ => 0,
+    }
+}
+
+priv fn draw_ecg(mut frame: [u32], t: u32, base_y: i32, col: u32) {
+    let prev_y = base_y
+    for x in 0u32..FRAME_W {
+        let y = base_y + ecg_height(x.wrapping_add(t.wrapping_mul(3)) % 128)
+        for yy in std.num.min(prev_y, y)..=std.num.max(prev_y, y) {
+            put_px(mut frame, x.to_i32(), yy, col)
         }
         prev_y = y
-        x += 1i32
     }
+}
+
+/// The drippy logo with a pulsing Heart either side.
+priv fn draw_logo(mut frame: [u32], t: u32) {
+    draw_text_c(mut frame, 259, 17, "FOOTBALL:", COL_DEEP, 4)
+    draw_text_outline_c(mut frame, 256, 14, "FOOTBALL:", COL_BONE, COL_BLACK, 4)
+    draw_text_c(mut frame, 259, 51, "BLOODY HELL!", COL_DEEP, 5)
+    draw_text_outline_c(mut frame, 256, 46, "BLOODY HELL!", COL_BLOOD_BRIGHT, COL_BLACK, 5)
+    for drip in 0u32..16 {
+        let x = 84 + drip.to_i32() * 22 + (drip * 7 % 5).to_i32()
+        let len = 3 + cycle(t / 5 + drip * 11, 1, 22) / 2
+        fill_rect(mut frame, x, 81, 2, len, COL_CRIMSON)
+        fill_rect(mut frame, x - 1, 81 + len, 4, 3, COL_BLOOD_BRIGHT)
+        put_px(mut frame, x, 84 + len, COL_BLOOD_A)
+    }
+    let beat = t % 48 < 4
+    for x in [58i32, 454] {
+        draw_heart(mut frame, x, 58, if beat { 3 } else { 2 }, COL_CRIMSON, COL_PINK, COL_CRIMSON_DARK)
+        if beat {
+            ring_circle(mut frame, x, 58, 18, 2, COL_BLOOD_A)
+        }
+    }
+}
+
+priv fn difficulty_label(d: Difficulty, selected: bool) -> str {
+    match d {
+        .Practice => if selected { "DIFFICULTY: -PRACTICE-" } else { "DIFFICULTY: PRACTICE" },
+        .Normal => if selected { "DIFFICULTY: -NORMAL-" } else { "DIFFICULTY: NORMAL" },
+        .Brutal => if selected { "DIFFICULTY: -BRUTAL-" } else { "DIFFICULTY: BRUTAL" },
+    }
+}
+
+priv fn draw_menu_row(mut frame: [u32], s: State, item: MenuItem, y: i32) {
+    let selected = s.menu_item == item
+    if selected {
+        fill_rect(mut frame, 108, y - 5, 296, 20, COL_DEEP)
+        draw_rect_outline(mut frame, 108, y - 5, 296, 20, COL_AMBER, 1)
+        fill_fang_right(mut frame, 116 + cycle(s.tick, 6, 2), y, 6, 9, COL_GOLD)
+    }
+    let label = match item {
+        .OnePlayer => "KICK OFF - 1 PLAYER",
+        .TwoPlayers => "KICK OFF - 2 PLAYERS",
+        .Difficulty => difficulty_label(s.difficulty, selected),
+    }
+    draw_text_c(mut frame, 256, y, label, if selected { COL_GOLD } else { COL_BONE_DIM }, 2)
 }
 
 priv fn draw_title(mut frame: [u32], s: State) {
+    let t = s.tick
     fill_rect(mut frame, 0, 0, 512, 288, COL_BG)
     // pulsing rings behind the logo
-    let beat_big = (s.tick % 48u32) < 4u32
-    let r1 = 118i32 + (((s.tick / 3u32) % 34u32).to_i32())
-    ring_circle(mut frame, 256i32, 64i32, r1, 2i32, COL_DEEP)
-    ring_circle(mut frame, 256i32, 64i32, r1 + 24i32, 2i32, COL_PANEL)
-    ring_circle(mut frame, 256i32, 64i32, r1 + 48i32, 1i32, COL_PANEL)
-    // side stands with blinking cells
-    draw_side_stands(mut frame, s, 4i32, 284i32)
+    let r = 118 + cycle(t, 3, 34)
+    ring_circle(mut frame, 256, 64, r, 2, COL_DEEP)
+    ring_circle(mut frame, 256, 64, r + 24, 2, COL_PANEL)
+    ring_circle(mut frame, 256, 64, r + 48, 1, COL_PANEL)
+    draw_side_stands(mut frame, s)
     // fluttering bats
-    let bi: u32 = 0u32
-    while bi < 3u32 {
-        let bx = (((s.tick.wrapping_mul(2u32).wrapping_add(bi.wrapping_mul(173u32))) % 540u32).to_i32()) - 14i32
-        let by = 20i32 + bi.to_i32() * 12i32 + (((s.tick / 7u32 + bi) % 6u32).to_i32())
-        draw_bat(mut frame, bx, by, ((s.tick / 4u32 + bi) & 1u32) == 0u32, COL_CRIMSON)
-        bi += 1u32
+    for bat in 0u32..3 {
+        let x = cycle(t.wrapping_mul(2).wrapping_add(bat * 173), 1, 540) - 14
+        let y = 20 + bat.to_i32() * 12 + cycle(t / 7 + bat, 1, 6)
+        draw_bat(mut frame, x, y, blink(t / 4 + bat, 1), COL_CRIMSON)
     }
-    // ECG trace
     fill_rect(mut frame, 0, 108, 512, 10, COL_BG)
-    draw_ecg(mut frame, s, 115i32, COL_CRIMSON)
-    // drippy logo
-    draw_text_c(mut frame, 259i32, 17i32, "FOOTBALL:", COL_DEEP, 4i32)
-    draw_text_outline_c(mut frame, 256i32, 14i32, "FOOTBALL:", COL_BONE, COL_BLACK, 4i32)
-    draw_text_c(mut frame, 259i32, 51i32, "BLOODY HELL!", COL_DEEP, 5i32)
-    draw_text_outline_c(mut frame, 256i32, 46i32, "BLOODY HELL!", COL_BLOOD_BRIGHT, COL_BLACK, 5i32)
-    // drips hanging off the logo
-    let k: u32 = 0u32
-    while k < 16u32 {
-        let dx = 84i32 + k.to_i32() * 22i32 + ((k * 7u32) % 5u32).to_i32()
-        let phase = (s.tick / 5u32 + k * 11u32) % 22u32
-        let len = 3i32 + (phase.to_i32() / 2i32)
-        fill_rect(mut frame, dx, 81i32, 2i32, len, COL_CRIMSON)
-        fill_rect(mut frame, dx - 1i32, 81i32 + len, 4i32, 3i32, COL_BLOOD_BRIGHT)
-        put_px(mut frame, dx, 84i32 + len, COL_BLOOD_A)
-        k += 1u32
-    }
-    // pulsing hearts either side of the logo
-    let hpx = if beat_big { 3i32 } else { 2i32 }
-    draw_heart(mut frame, 58i32, 58i32, hpx, COL_CRIMSON, COL_PINK, COL_CRIMSON_DARK)
-    draw_heart(mut frame, 454i32, 58i32, hpx, COL_CRIMSON, COL_PINK, COL_CRIMSON_DARK)
-    if beat_big {
-        ring_circle(mut frame, 58i32, 58i32, 18i32, 2i32, COL_BLOOD_A)
-        ring_circle(mut frame, 454i32, 58i32, 18i32, 2i32, COL_BLOOD_A)
-    }
-    // tagline
-    draw_text_c(mut frame, 256i32, 100i32, "THE BEAUTIFUL GAME NEEDS A TRANSFUSION.", COL_BONE, 1i32)
-    // menu
-    panel(mut frame, 92i32, 120i32, 328i32, 76i32)
-    let sel = s.menu_item % 3u32
-    let item: u32 = 0u32
-    while item < 3u32 {
-        let iy = 132i32 + item.to_i32() * 22i32
-        let selected = item == sel
-        if selected {
-            fill_rect(mut frame, 108i32, iy - 5i32, 296i32, 20i32, COL_DEEP)
-            draw_rect_outline(mut frame, 108i32, iy - 5i32, 296i32, 20i32, COL_AMBER, 1i32)
-            let ppx = 116i32 + (((s.tick / 6u32) & 1u32).to_i32())
-            fill_fang_right(mut frame, ppx, iy + 0i32, 6i32, 9i32, COL_GOLD)
-        }
-        let col = if selected { COL_GOLD } else { COL_BONE_DIM }
-        if item == 0u32 {
-            draw_text_c(mut frame, 256i32, iy, "KICK OFF - 1 PLAYER", col, 2i32)
-        } else if item == 1u32 {
-            draw_text_c(mut frame, 256i32, iy, "KICK OFF - 2 PLAYERS", col, 2i32)
-        } else if s.difficulty == 0u32 {
-            if selected {
-                draw_text_c(mut frame, 256i32, iy, "DIFFICULTY: -PRACTICE-", col, 2i32)
-            } else {
-                draw_text_c(mut frame, 256i32, iy, "DIFFICULTY: PRACTICE", col, 2i32)
-            }
-        } else if s.difficulty == 2u32 {
-            if selected {
-                draw_text_c(mut frame, 256i32, iy, "DIFFICULTY: -BRUTAL-", col, 2i32)
-            } else {
-                draw_text_c(mut frame, 256i32, iy, "DIFFICULTY: BRUTAL", col, 2i32)
-            }
-        } else {
-            if selected {
-                draw_text_c(mut frame, 256i32, iy, "DIFFICULTY: -NORMAL-", col, 2i32)
-            } else {
-                draw_text_c(mut frame, 256i32, iy, "DIFFICULTY: NORMAL", col, 2i32)
-            }
-        }
-        item += 1u32
-    }
-    // press enter prompt
-    let on = ((s.tick / 20u32) & 1u32) == 0u32
-    draw_text_outline_c(mut frame, 256i32, 204i32, "PRESS ENTER TO KICK OFF", if on { COL_GOLD } else { COL_BONE_DIM }, COL_BLACK, 2i32)
+    draw_ecg(mut frame, t, 115, COL_CRIMSON)
+    draw_logo(mut frame, t)
+    draw_text_c(mut frame, 256, 100, "THE BEAUTIFUL GAME NEEDS A TRANSFUSION.", COL_BONE, 1)
+    draw_panel(mut frame, 92, 120, 328, 76)
+    draw_menu_row(mut frame, s, .OnePlayer, 132)
+    draw_menu_row(mut frame, s, .TwoPlayers, 154)
+    draw_menu_row(mut frame, s, .Difficulty, 176)
+    let col = if blink(t, 20) { COL_GOLD } else { COL_BONE_DIM }
+    draw_text_outline_c(mut frame, 256, 204, "PRESS ENTER TO KICK OFF", col, COL_BLACK, 2)
     // controls summary
-    draw_text_c(mut frame, 256i32, 228i32, "P1: WASD/ARROWS MOVE  SPACE/J SHOOT  Z/K PASS  X/L TACKLE  C RAGE", COL_BONE_DIM, 1i32)
-    draw_text_c(mut frame, 256i32, 240i32, "P2: ARROWS MOVE  NUM0 SHOOT  NUM1 PASS  NUM2 TACKLE  NUM3 RAGE", COL_BONE_DIM, 1i32)
-    draw_text_c(mut frame, 256i32, 252i32, "P/ESC PAUSE  ENTER/NUM7 CONFIRM  M MUTE  FIRST TO 5 GOALS WINS", COL_BONE_DIM, 1i32)
-    let scol = if s.muted == 1u32 { COL_BLOOD_BRIGHT } else { COL_CYAN }
-    draw_text_c(mut frame, 256i32, 268i32, sound_label(s), scol, 1i32)
+    draw_text_c(mut frame, 256, 228, "P1: WASD/ARROWS MOVE  SPACE/J SHOOT  Z/K PASS  X/L TACKLE  C RAGE", COL_BONE_DIM, 1)
+    draw_text_c(mut frame, 256, 240, "P2: ARROWS MOVE  NUM0 SHOOT  NUM1 PASS  NUM2 TACKLE  NUM3 RAGE", COL_BONE_DIM, 1)
+    draw_text_c(mut frame, 256, 252, "P/ESC PAUSE  ENTER/NUM7 CONFIRM  M MUTE  FIRST TO 5 GOALS WINS", COL_BONE_DIM, 1)
+    draw_sound_status(mut frame, s, 268)
 }
 
+// ---------------------------------------------------------------------------
+// Whole frame
+// ---------------------------------------------------------------------------
+
 priv fn draw_match_screen(mut frame: [u32], s: State) {
-    let golden = s.golden == 1u32
-    let ox = 0i32
-    let oy = 0i32
-    if s.shake > 0u32 && (s.phase == PHASE_PLAY || s.phase == PHASE_GOLDEN_GOAL || s.phase == PHASE_GOAL) {
-        let amp = if s.shake > 20u32 { 2i32 } else { 1i32 }
-        let t = s.tick
-        ox = (((t.wrapping_mul(7u32)) % 5u32).to_i32() - 2i32) * amp
-        oy = (((t.wrapping_mul(5u32)) % 5u32).to_i32() - 2i32) * amp
+    let ox = 0
+    let oy = 0
+    if s.shake > 0 && s.phase is .Play | .GoldenGoal | .Goal {
+        let amp = if s.shake > 20 { 2 } else { 1 }
+        ox = (cycle(s.tick.wrapping_mul(7), 1, 5) - 2) * amp
+        oy = (cycle(s.tick.wrapping_mul(5), 1, 5) - 2) * amp
     }
-    draw_world(mut frame, s, ox, oy, golden)
-    if s.phase == PHASE_GOAL {
+    draw_world(mut frame, s, ox, oy)
+    if s.phase is .Goal {
         draw_goal_bats(mut frame, s)
     }
     // BLOODY HELL! screen tint over the world (HUD and ticker stay crisp)
-    if (s.rage[0] > 0u32 || s.rage[1] > 0u32) && (s.phase == PHASE_PLAY || s.phase == PHASE_GOLDEN_GOAL || s.phase == PHASE_KICKOFF || s.phase == PHASE_GOAL) {
+    if s.is_raging() && s.phase is .Play | .GoldenGoal | .Kickoff | .Goal {
         tint_crimson(mut frame)
     }
     draw_hud(mut frame, s)
     draw_ticker(mut frame, s)
-    if s.phase == PHASE_KICKOFF {
-        draw_kickoff_overlay(mut frame, s)
-    } else if s.phase == PHASE_GOAL {
-        draw_goal_overlay(mut frame, s)
-    } else if s.phase == PHASE_HALF_TIME {
-        draw_halftime_overlay(mut frame, s)
-    } else if s.phase == PHASE_PAUSED {
-        draw_paused_overlay(mut frame, s)
-    } else if s.phase == PHASE_RESULT {
-        draw_result_overlay(mut frame, s)
-    } else if golden {
-        let on = ((s.tick / 8u32) & 1u32) == 0u32
-        if on {
-            fill_rect(mut frame, 198, 37, 116, 9, COL_BLACK)
-            draw_text_c(mut frame, 256i32, 38i32, "BLOOD MOON", COL_GOLD, 1i32)
-        }
+    match s.phase {
+        .Kickoff => draw_kickoff_overlay(mut frame, s),
+        .Goal => draw_goal_overlay(mut frame, s),
+        .HalfTime => draw_halftime_overlay(mut frame, s),
+        .Paused => draw_paused_overlay(mut frame, s),
+        .Result => draw_result_overlay(mut frame, s),
+        .Play | .GoldenGoal => {
+            if s.golden && blink(s.tick, 8) {
+                fill_rect(mut frame, 198, 37, 116, 9, COL_BLACK)
+                draw_text_c(mut frame, 256, 38, "BLOOD MOON", COL_GOLD, 1)
+            }
+        },
+        .Title => {},
     }
 }
 
-pub fn render_frame(s: State, mut frame: [u32]) {
-    if frame.len() < 1u64 { return }
-    let n = min_u32(frame.len().to_u32(), FRAME_WORDS)
-    let i: u32 = 0u32
-    while i < n {
-        frame[i] = COL_BG
-        i += 1u32
-    }
-    if n < FRAME_WORDS {
-        // small partial buffers are still filled as far as they go
-    }
-    if s.phase == PHASE_TITLE {
+/// Draws the whole frame; every pixel is overwritten.
+priv fn render_frame(s: State, mut frame: [u32]) {
+    if s.phase is .Title {
         draw_title(mut frame, s)
     } else {
         draw_match_screen(mut frame, s)

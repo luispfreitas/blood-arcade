@@ -4,17 +4,17 @@ namespace football_bloody_hell
 // Test helpers
 // ---------------------------------------------------------------------------
 
-priv fn check_play_state(seed: u32, mode: u32, diff: u32) -> State {
+priv fn check_play_state(seed: u32, mode: Mode, difficulty: Difficulty) -> State {
     let s = state_init(seed)
     s.mode = mode
-    s.difficulty = diff
+    s.difficulty = difficulty
     start_match(mut s)
-    let t: u32 = 0u32
-    while t < KICKOFF_TICKS + 2u32 && s.phase == PHASE_KICKOFF {
+    let t: u32 = 0
+    while t < KICKOFF_TICKS + 2 && s.phase == .Kickoff {
         s.prev_buttons = s.buttons
-        s.buttons = 0u32
+        s.buttons = 0
         sim_tick(mut s)
-        t += 1u32
+        t += 1
     }
     s
 }
@@ -28,101 +28,96 @@ priv fn check_tick(mut s: State, mask: u32) {
 // Press then release a mask with single-tick edges.
 priv fn check_tap(mut s: State, mask: u32) {
     check_tick(mut s, mask)
-    check_tick(mut s, 0u32)
+    check_tick(mut s, 0)
 }
 
 priv fn check_park_players(mut s: State, left_side: bool) {
-    let i: u32 = 0u32
-    while i < 6u32 {
-        s.players[i].x = if left_side { 70.0f32 + i.to_f32() * 9.0f32 } else { 370.0f32 + i.to_f32() * 9.0f32 }
-        s.players[i].y = if (i & 1u32) == 0u32 { 76.0f32 } else { 228.0f32 }
-        s.players[i].vx = 0.0f32
-        s.players[i].vy = 0.0f32
-        s.players[i].charging = 0u32
-        s.players[i].charge = 0.0f32
-        s.players[i].tackle_ticks = 0u32
-        s.players[i].tackle_cd = 0u32
-        s.players[i].stun = 0u32
-        i += 1u32
+    let base_x = if left_side { 70.0 } else { 370.0 }
+    for i in 0..PLAYER_COUNT {
+        s.players[i].halt()
+        s.players[i].x = base_x + i.to_f32() * 9.0
+        s.players[i].y = if i & 1 == 0 { 76.0 } else { 228.0 }
+        s.players[i].tackle_cd = 0
+        s.players[i].stun = 0
     }
 }
 
-// Scores for the team attacking right (dir > 0) on this tick.
+// Scores in the right-hand goal on this tick.
 priv fn check_score_right(mut s: State) {
     check_park_players(mut s, true)
-    s.ball = zero_ball()
-    s.ball.x = PITCH_R - 5.0f32
-    s.ball.y = MID_Y + 8.0f32
-    s.ball.vx = 11.0f32
-    s.ball.vy = 0.0f32
+    s.ball = Ball { x: PITCH_R - 5.0, y: MID_Y + 8.0, vx: 11.0 }
     sim_tick(mut s)
 }
 
+// Scores in the left-hand goal on this tick.
 priv fn check_score_left(mut s: State) {
     check_park_players(mut s, false)
-    s.ball = zero_ball()
-    s.ball.x = PITCH_L + 5.0f32
-    s.ball.y = MID_Y - 8.0f32
-    s.ball.vx = -11.0f32
-    s.ball.vy = 0.0f32
+    s.ball = Ball { x: PITCH_L + 5.0, y: MID_Y - 8.0, vx: -11.0 }
     sim_tick(mut s)
 }
 
-// Full 64-bit state equality by canonical hash (plus key fields for diffs).
-priv fn check_same_state(a: State, b: State) -> bool {
-    state_hash(a) == state_hash(b)
-}
+// A cleared frame and audio buffer of the sizes the ABI uses.
+priv fn check_frame() -> Vec<u32> { Vec.filled<u32>(147456, 0) }
+
+priv fn check_audio() -> Vec<i16> { Vec.filled<i16>(2048, 0) }
 
 // ---------------------------------------------------------------------------
 // Constants, state layout and determinism
 // ---------------------------------------------------------------------------
 
 test "abi constants and state size" {
-    assert FRAME_W == 512u32 && FRAME_H == 288u32 && FRAME_WORDS == 147456u32
-    assert AUDIO_RATE == 32768u32
-    assert HALF_TICKS == 2700u32
-    assert KICKOFF_TICKS == 75u32
-    assert GOAL_TICKS == 120u32
-    assert HALF_TIME_TICKS == 180u32 && HALF_TIME_SKIP_AFTER == 30u32
-    assert RAGE_TICKS == 360u32 && FIRST_TO == 5u32 && BLOOD_MAX == 1000u32
-    assert BLOOD_BAG_RESPAWN_TICKS == 720u32
-    let sz: u64 = std.mem.size_of<State>()
-    assert sz > 0u64 && sz <= 32768u64
-    assert fbh_abi_version() == 1u32
+    assert FRAME_W == 512 && FRAME_H == 288 && FRAME_WORDS == 147456
+    assert AUDIO_RATE == 32768
+    assert HALF_TICKS == 2700
+    assert KICKOFF_TICKS == 75
+    assert GOAL_TICKS == 120
+    assert HALF_TIME_TICKS == 180 && HALF_TIME_SKIP_AFTER == 30
+    assert RAGE_TICKS == 360 && FIRST_TO == 5 && BLOOD_MAX == 1000
+    assert BLOOD_BAG_RESPAWN_TICKS == 720
+    let size: u64 = std.mem.size_of<State>()
+    assert size > 0 && size <= 32768
+    assert fbh_abi_version() == 1
+}
+
+test "enum numbers follow the ABI" {
+    assert Phase.Title.id() == 0 && Phase.Kickoff.id() == 1 && Phase.Play.id() == 2 && Phase.Goal.id() == 3
+    assert Phase.HalfTime.id() == 4 && Phase.Result.id() == 5
+    assert Phase.Paused.id() == 6 && Phase.GoldenGoal.id() == 7
+    for id in 0u32..2 { assert (Mode.from_id(id) ?? .OnePlayer).id() == id }
+    for id in 0u32..3 { assert (Difficulty.from_id(id) ?? .Practice).id() == id }
+    assert Mode.from_id(2) == .None && Difficulty.from_id(3) == .None
 }
 
 test "reset produces a deterministic title state" {
-    let a = state_init(42u32)
-    let b = state_init(42u32)
-    let c = state_init(43u32)
-    assert a.phase == PHASE_TITLE && a.mode == 0u32 && a.difficulty == 1u32
-    assert a.muted == 0u32 && a.tick == 0u32 && a.match_serial == 0u32
-    assert a.audio_frac == 0u32 && a.menu_item == 0u32
-    assert a.blood[0] == 0u32 && a.blood[1] == 0u32
+    let a = state_init(42)
+    let b = state_init(42)
+    let c = state_init(43)
+    assert a.phase == .Title && a.mode == .OnePlayer && a.difficulty == .Normal
+    assert !a.muted && a.tick == 0 && a.match_serial == 0
+    assert a.audio_frac == 0 && a.menu_item == .OnePlayer
+    assert a.blood[0] == 0 && a.blood[1] == 0
     assert state_hash(a) == state_hash(b)
     assert state_hash(a) != state_hash(c)
 }
 
 test "same seed and inputs give identical hashes" {
-    let a = check_play_state(777u32, 0u32, 1u32)
-    let b = check_play_state(777u32, 0u32, 1u32)
-    assert check_same_state(a, b)
-    let t: u32 = 0u32
-    while t < 900u32 {
-        let phase = t % 90u32
-        let mask: u32 = if phase < 20u32 { BTN_RIGHT | BTN_DOWN }
-            else if phase < 40u32 { BTN_RIGHT | BTN_SHOOT }
-            else if phase < 55u32 { BTN_UP | BTN_RIGHT | BTN_SHOOT }
-            else if phase < 65u32 { BTN_PASS | BTN_RIGHT }
-            else if phase < 75u32 { BTN_TACKLE }
-            else if phase < 80u32 { BTN_LEFT }
-            else { 0u32 }
+    let a = check_play_state(777, .OnePlayer, .Normal)
+    let b = check_play_state(777, .OnePlayer, .Normal)
+    assert state_hash(a) == state_hash(b)
+    for t in 0u32..900 {
+        let phase = t % 90
+        let mask: u32 = if phase < 20 { BTN_RIGHT | BTN_DOWN }
+            else if phase < 40 { BTN_RIGHT | BTN_SHOOT }
+            else if phase < 55 { BTN_UP | BTN_RIGHT | BTN_SHOOT }
+            else if phase < 65 { BTN_PASS | BTN_RIGHT }
+            else if phase < 75 { BTN_TACKLE }
+            else if phase < 80 { BTN_LEFT }
+            else { 0 }
         // Use the latched-mask path so both states see identical edges.
         a.buttons = mask
         b.buttons = mask
         sim_tick(mut a)
         sim_tick(mut b)
-        t += 1u32
     }
     assert state_hash(a) == state_hash(b)
     assert a.phase == b.phase && a.score[0] == b.score[0] && a.score[1] == b.score[1]
@@ -131,14 +126,13 @@ test "same seed and inputs give identical hashes" {
 }
 
 test "mute toggles are hash independent and silence audio" {
-    let a = check_play_state(2024u32, 0u32, 1u32)
-    let b = check_play_state(2024u32, 0u32, 1u32)
-    let au = Vec.filled<i16>(2048u64, 0i16)
-    let bu = Vec.filled<i16>(2048u64, 0i16)
-    let t: u32 = 0u32
-    while t < 400u32 {
-        let base: u32 = if t % 40u32 < 25u32 { BTN_RIGHT } else { BTN_UP | BTN_RIGHT }
-        let ma = if t == 30u32 || t == 150u32 || t == 260u32 { base | BTN_MUTE } else { base }
+    let a = check_play_state(2024, .OnePlayer, .Normal)
+    let b = check_play_state(2024, .OnePlayer, .Normal)
+    let au = check_audio()
+    let bu = check_audio()
+    for t in 0u32..400 {
+        let base: u32 = if t % 40 < 25 { BTN_RIGHT } else { BTN_UP | BTN_RIGHT }
+        let ma = if t == 30 || t == 150 || t == 260 { base | BTN_MUTE } else { base }
         a.buttons = ma
         b.buttons = base
         sim_tick(mut a)
@@ -146,70 +140,65 @@ test "mute toggles are hash independent and silence audio" {
         // the synth runs identically regardless of mute (muted output is zeroed at write time)
         let _ = audio_fill(mut a, mut au.view_of_mut())
         let _ = audio_fill(mut b, mut bu.view_of_mut())
-        t += 1u32
     }
-    assert a.muted == 1u32 && b.muted == 0u32
+    assert a.muted && !b.muted
     assert state_hash(a) == state_hash(b)
     // muted synth still reports frames and writes exact zeros
     let zeros_ok = true
-    let frames: u32 = 0u32
-    let cu = Vec.filled<i16>(2048u64, 7i16)
-    let k: u32 = 0u32
-    while k < 10u32 {
+    let frames: u32 = 0
+    let cu = Vec.filled<i16>(2048, 7)
+    for _ in 0..10 {
         let nf = audio_fill(mut a, mut cu.view_of_mut())
         frames += nf
-        let j: u32 = 0u32
+        let j: u32 = 0
         let view = cu.view_of()
-        while j < nf * 2u32 {
-            if view[j] != 0i16 { zeros_ok = false }
-            j += 1u32
+        while j < nf * 2 {
+            if view[j] != 0 { zeros_ok = false }
+            j += 1
         }
-        k += 1u32
     }
     assert zeros_ok
-    assert frames >= 546u32 * 10u32 && frames <= 547u32 * 10u32
+    assert frames >= 546 * 10 && frames <= 547 * 10
 }
 
 test "audio cadence sums to 32768 per 60 ticks and never clips" {
-    let s = check_play_state(5u32, 0u32, 1u32)
-    let buf = Vec.filled<i16>(2048u64, 0i16)
-    let total: u32 = 0u32
-    let tick: u32 = 0u32
-    let peak: i32 = 0i32
-    let nonzero: u32 = 0u32
-    while tick < 120u32 {
-        s.buttons = if tick % 50u32 < 30u32 { BTN_RIGHT | BTN_SHOOT } else { BTN_LEFT }
+    let s = check_play_state(5, .OnePlayer, .Normal)
+    let buf = check_audio()
+    let total: u32 = 0
+    let tick: u32 = 0
+    let peak: i32 = 0
+    let nonzero: u32 = 0
+    while tick < 120 {
+        s.buttons = if tick % 50 < 30 { BTN_RIGHT | BTN_SHOOT } else { BTN_LEFT }
         sim_tick(mut s)
         let nf = audio_fill(mut s, mut buf.view_of_mut())
-        assert nf == 546u32 || nf == 547u32
-        assert buf.len() == 2048u64
+        assert nf == 546 || nf == 547
+        assert buf.len() == 2048
         let view = buf.view_of()
-        let j: u32 = 0u32
-        while j < nf * 2u32 {
+        for j in 0..nf * 2 {
             let v = view[j].to_i32()
             if v > peak { peak = v }
             if -v > peak { peak = -v }
-            if v != 0i32 { nonzero += 1u32 }
-            j += 1u32
+            if v != 0 { nonzero += 1 }
         }
-        if tick < 60u32 { total += nf }
-        tick += 1u32
+        if tick < 60 { total += nf }
+        tick += 1
     }
-    assert total == 32768u32
-    assert peak > 1000i32 && peak <= 32767i32
-    assert nonzero > 40000u32
+    assert total == 32768
+    assert peak > 1000 && peak <= 32767
+    assert nonzero > 40000
     // Short buffers cap the write count and never overrun.
-    let small = Vec.filled<i16>(64u64, 0i16)
-    s.buttons = 0u32
+    let small = Vec.filled<i16>(64, 0)
+    s.buttons = 0
     sim_tick(mut s)
     let written = audio_fill(mut s, mut small.view_of_mut())
-    assert written == 32u32
+    assert written == 32
     // Empty audio buffer returns 0 frames but still advances the synth.
-    let empty = Vec.filled<i16>(0u64, 0i16)
+    let empty = Vec.filled<i16>(0, 0)
     let h_before = state_hash(s)
     sim_tick(mut s)
     let w0 = audio_fill(mut s, mut empty.view_of_mut())
-    assert w0 == 0u32
+    assert w0 == 0
     assert state_hash(s) != h_before
 }
 
@@ -218,245 +207,210 @@ test "audio cadence sums to 32768 per 60 ticks and never clips" {
 // ---------------------------------------------------------------------------
 
 test "players and ball stay in bounds under random play" {
-    let seed: u32 = 99u32
-    let cfg: u32 = 0u32
-    while cfg < 4u32 {
-        let s = check_play_state(11u32 + cfg, cfg % 2u32, cfg / 2u32)
-        let t: u32 = 0u32
-        let prev0: u32 = 0u32
-        let prev1: u32 = 0u32
-        while t < 2200u32 {
-            seed = rng_step(seed ^ t.wrapping_mul(2654435761u32))
-            let mask = seed & 0xfffffu32 & (BTN_START ^ 0xffffffffu32) // no START (rematch/rage)
-            s.buttons = mask & (BTN_PAUSE ^ 0xffffffffu32) // no pause
+    let seed: u32 = 99
+    for cfg in 0u32..4 {
+        let mode: Mode = if cfg % 2 == 0 { .OnePlayer } else { .TwoPlayer }
+        let s = check_play_state(11 + cfg, mode, if cfg < 2 { .Practice } else { .Normal })
+        let t: u32 = 0
+        let prev0: u32 = 0
+        let prev1: u32 = 0
+        while t < 2200 {
+            seed = rng_step(seed ^ t.wrapping_mul(2654435761))
+            let mask = seed & BUTTON_MASK & ~BTN_START // no START (rematch/rage)
+            s.buttons = mask & ~BTN_PAUSE // no pause
             sim_tick(mut s)
-            let i: u32 = 0u32
-            while i < 6u32 {
-                let p = s.players[i]
-                assert p.x >= PITCH_L + PLAYER_R - 0.01f32 && p.x <= PITCH_R - PLAYER_R + 0.01f32
-                assert p.y >= PITCH_T + PLAYER_R - 0.01f32 && p.y <= PITCH_B - PLAYER_R + 0.01f32
+            for p in s.players {
+                assert p.x >= PITCH_L + PLAYER_R - 0.01 && p.x <= PITCH_R - PLAYER_R + 0.01
+                assert p.y >= PITCH_T + PLAYER_R - 0.01 && p.y <= PITCH_B - PLAYER_R + 0.01
                 assert p.vx.is_finite() && p.vy.is_finite()
-                i += 1u32
             }
             let b = s.ball
-            assert b.x >= PITCH_L - GOAL_DEPTH - 0.01f32 && b.x <= PITCH_R + GOAL_DEPTH + 0.01f32
-            assert b.y >= PITCH_T - 0.01f32 && b.y <= PITCH_B + 0.01f32
+            assert b.x >= PITCH_L - GOAL_DEPTH - 0.01 && b.x <= PITCH_R + GOAL_DEPTH + 0.01
+            assert b.y >= PITCH_T - 0.01 && b.y <= PITCH_B + 0.01
             assert b.vx.is_finite() && b.vy.is_finite()
             assert s.blood[0] <= BLOOD_MAX && s.blood[1] <= BLOOD_MAX
             assert s.rage[0] <= RAGE_TICKS && s.rage[1] <= RAGE_TICKS
             assert s.score[0] >= prev0 && s.score[1] >= prev1
             assert s.score[0] <= FIRST_TO && s.score[1] <= FIRST_TO
-            if s.phase == PHASE_PLAY && s.golden == 0u32 { assert s.clock <= HALF_TICKS }
-            if s.phase == PHASE_PAUSED || s.phase == PHASE_TITLE || s.phase == PHASE_RESULT { break }
+            if s.phase == .Play && !s.golden { assert s.clock <= HALF_TICKS }
+            if s.phase is .Paused | .Title | .Result { break }
             prev0 = s.score[0]
             prev1 = s.score[1]
-            t += 1u32
+            t += 1
         }
-        cfg += 1u32
     }
 }
 
 test "ball bounces off walls and stays in the field" {
-    let s = check_play_state(31u32, 0u32, 1u32)
+    let s = check_play_state(31, .OnePlayer, .Normal)
     check_park_players(mut s, true)
-    s.phase = PHASE_PLAY
-    s.ball = zero_ball()
-    s.ball.x = 200.0f32
-    s.ball.y = PITCH_T + 4.0f32
-    s.ball.vx = 0.0f32
-    s.ball.vy = -9.0f32
-    let t: u32 = 0u32
-    while t < 6u32 {
-        s.ball.owner = BALL_NONE
+    s.phase = .Play
+    s.ball = Ball { x: 200.0, y: PITCH_T + 4.0, vy: -9.0 }
+    for _ in 0..6 {
+        s.ball.owner = .None
         sim_tick(mut s)
-        t += 1u32
     }
-    assert s.ball.vy > 0.0f32
-    assert s.ball.y >= PITCH_T + BALL_R - 0.01f32
+    assert s.ball.vy > 0.0
+    assert s.ball.y >= PITCH_T + BALL_R - 0.01
     // shot wide of the mouth bounces off the end line, no goal
-    s.ball.x = PITCH_L + 4.0f32
-    s.ball.y = GOAL_Y0 - 25.0f32
-    s.ball.vx = -12.0f32
-    s.ball.vy = 0.0f32
-    s.ball.owner = BALL_NONE
-    s.ball.lock_player = BALL_NONE
-    s.ball.lock_ticks = 0u32
+    s.ball.x = PITCH_L + 4.0
+    s.ball.y = GOAL_Y0 - 25.0
+    s.ball.vx = -12.0
+    s.ball.vy = 0.0
+    s.ball.owner = .None
+    s.ball.lock_player = .None
+    s.ball.lock_ticks = 0
     let before = s.score[1]
     sim_tick(mut s)
-    assert s.score[1] == before && s.phase == PHASE_PLAY
-    assert s.ball.vx > 0.0f32
-    assert s.ball.x >= PITCH_L + BALL_R - 0.01f32
+    assert s.score[1] == before && s.phase == .Play
+    assert s.ball.vx > 0.0
+    assert s.ball.x >= PITCH_L + BALL_R - 0.01
     // absolute safety reset: a wild velocity is clamped into the world
-    s.ball.x = 250.0f32
-    s.ball.y = 150.0f32
-    s.ball.vx = 120.0f32
-    s.ball.vy = -90.0f32
+    s.ball.x = 250.0
+    s.ball.y = 150.0
+    s.ball.vx = 120.0
+    s.ball.vy = -90.0
     // stay behind the walls this tick then verify bounds after several ticks
-    let k: u32 = 0u32
-    while k < 12u32 && s.phase == PHASE_PLAY {
-        s.ball.owner = BALL_NONE
+    let k: u32 = 0
+    while k < 12 && s.phase == .Play {
+        s.ball.owner = .None
         sim_tick(mut s)
-        k += 1u32
+        k += 1
     }
-    assert s.ball.x >= PITCH_L - GOAL_DEPTH - 0.01f32 && s.ball.x <= PITCH_R + GOAL_DEPTH + 0.01f32
-    assert s.ball.y >= PITCH_T - 0.01f32 && s.ball.y <= PITCH_B + 0.01f32
+    assert s.ball.x >= PITCH_L - GOAL_DEPTH - 0.01 && s.ball.x <= PITCH_R + GOAL_DEPTH + 0.01
+    assert s.ball.y >= PITCH_T - 0.01 && s.ball.y <= PITCH_B + 0.01
 }
 
 test "goal only counts in live play, then kickoff resets everything" {
-    let s = check_play_state(17u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.clock = 100u32
-    s.dir[0] = 1.0f32
-    s.dir[1] = -1.0f32
+    let s = check_play_state(17, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.clock = 100
+    s.dir[0] = 1.0
+    s.dir[1] = -1.0
     check_park_players(mut s, true)
-    s.ball = zero_ball()
-    s.ball.x = PITCH_R - 5.0f32
-    s.ball.y = MID_Y + 8.0f32
-    s.ball.vx = 11.0f32
-    s.ball.owner = BALL_NONE
-    s.ball.lock_player = BALL_NONE
-    s.ball.lock_ticks = 0u32
-    check_tick(mut s, 0u32)
-    assert s.phase == PHASE_GOAL
-    assert s.score[0] == 1u32 && s.score[1] == 0u32
-    assert s.clock == 101u32
+    s.ball = Ball { x: PITCH_R - 5.0, y: MID_Y + 8.0, vx: 11.0 }
+    check_tick(mut s, 0)
+    assert s.phase == .Goal
+    assert s.score[0] == 1 && s.score[1] == 0
+    assert s.clock == 101
     // No second goal during the celebration, even with the ball parked in the mouth.
-    let t: u32 = 0u32
-    while t < 30u32 {
-        check_tick(mut s, 0u32)
-        assert s.score[0] == 1u32 && s.score[1] == 0u32
-        assert s.phase == PHASE_GOAL
-        t += 1u32
+    for _ in 0..30 {
+        check_tick(mut s, 0)
+        assert s.score[0] == 1 && s.score[1] == 0
+        assert s.phase == .Goal
     }
-    while s.phase == PHASE_GOAL {
-        check_tick(mut s, 0u32)
+    while s.phase == .Goal {
+        check_tick(mut s, 0)
     }
-    assert s.phase == PHASE_KICKOFF
-    assert s.kickoff_team == 1u32
+    assert s.phase == .Kickoff
+    assert s.kickoff_team == 1
     assert s.ball.x == MID_X && s.ball.y == MID_Y
-    assert s.ball.vx == 0.0f32 && s.ball.vy == 0.0f32 && s.ball.owner == BALL_NONE
+    assert s.ball.vx == 0.0 && s.ball.vy == 0.0 && s.ball.owner == .None
     assert s.players[1].x < MID_X && s.players[4].x > MID_X
     // countdown freezes play, then kickoff -> play
-    check_tick(mut s, 0u32)
-    assert s.phase == PHASE_KICKOFF && s.clock == 101u32
-    let k: u32 = 1u32
-    while k < KICKOFF_TICKS {
-        check_tick(mut s, 0u32)
-        k += 1u32
+    check_tick(mut s, 0)
+    assert s.phase == .Kickoff && s.clock == 101
+    for _ in 1..KICKOFF_TICKS {
+        check_tick(mut s, 0)
     }
-    assert s.phase == PHASE_PLAY
-    assert s.clock == 101u32
+    assert s.phase == .Play
+    assert s.clock == 101
 }
 
 test "both teams can score and score never decrements" {
     // team 0 attacks right in the first half
-    let s = check_play_state(21u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.clock = 50u32
+    let s = check_play_state(21, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.clock = 50
     check_score_right(mut s)
-    assert s.phase == PHASE_GOAL && s.score[0] == 1u32 && s.score[1] == 0u32
-    assert s.goal_team == 0u32
+    assert s.phase == .Goal && s.score[0] == 1 && s.score[1] == 0
+    assert s.goal_team == .Some(0)
     // team 1 attacks left
-    let s2 = check_play_state(22u32, 0u32, 1u32)
-    s2.phase = PHASE_PLAY
-    s2.clock = 50u32
+    let s2 = check_play_state(22, .OnePlayer, .Normal)
+    s2.phase = .Play
+    s2.clock = 50
     check_score_left(mut s2)
-    assert s2.phase == PHASE_GOAL && s2.score[0] == 0u32 && s2.score[1] == 1u32
-    assert s2.goal_team == 1u32
+    assert s2.phase == .Goal && s2.score[0] == 0 && s2.score[1] == 1
+    assert s2.goal_team == .Some(1)
     // after the goal, finishing the celebration never lowers the score
-    let t: u32 = 0u32
-    while t < 200u32 && s2.phase == PHASE_GOAL {
+    let t: u32 = 0
+    while t < 200 && s2.phase == .Goal {
         let before = s2.score[1]
-        check_tick(mut s2, 0u32)
+        check_tick(mut s2, 0)
         assert s2.score[1] >= before
-        t += 1u32
+        t += 1
     }
-    assert s2.phase == PHASE_KICKOFF && s2.score[1] == 1u32
+    assert s2.phase == .Kickoff && s2.score[1] == 1
 }
 
 test "no goal outside live play phases" {
     // KICKOFF
-    let a = check_play_state(23u32, 0u32, 1u32)
-    a.phase = PHASE_KICKOFF
-    a.step_in_phase = 10u32
-    a.ball.x = PITCH_R - 5.0f32
+    let a = check_play_state(23, .OnePlayer, .Normal)
+    a.phase = .Kickoff
+    a.step_in_phase = 10
+    a.ball.x = PITCH_R - 5.0
     a.ball.y = MID_Y
-    a.ball.vx = 12.0f32
-    let t: u32 = 0u32
-    while t < 10u32 {
-        check_tick(mut a, 0u32)
-        t += 1u32
+    a.ball.vx = 12.0
+    for _ in 0..10 {
+        check_tick(mut a, 0)
     }
-    assert a.score[0] == 0u32 && a.score[1] == 0u32 && a.phase == PHASE_KICKOFF
-    assert a.clock == 0u32
+    assert a.score[0] == 0 && a.score[1] == 0 && a.phase == .Kickoff
+    assert a.clock == 0
     // GOAL celebration
-    let g = check_play_state(24u32, 0u32, 1u32)
-    g.phase = PHASE_GOAL
-    g.step_in_phase = 20u32
-    g.score[0] = 1u32
-    g.goal_team = 0u32
-    g.ball = zero_ball()
-    g.ball.x = PITCH_L - 4.0f32
-    g.ball.y = MID_Y
-    g.ball.vx = -12.0f32
-    let t2: u32 = 0u32
-    while t2 < 20u32 {
-        check_tick(mut g, 0u32)
-        assert g.score[0] == 1u32 && g.score[1] == 0u32
-        t2 += 1u32
+    let g = check_play_state(24, .OnePlayer, .Normal)
+    g.phase = .Goal
+    g.step_in_phase = 20
+    g.score[0] = 1
+    g.goal_team = .Some(0)
+    g.ball = Ball { x: PITCH_L - 4.0, y: MID_Y, vx: -12.0 }
+    for _ in 0..20 {
+        check_tick(mut g, 0)
+        assert g.score[0] == 1 && g.score[1] == 0
     }
     // HALF_TIME
-    let h = check_play_state(25u32, 0u32, 1u32)
-    h.phase = PHASE_HALF_TIME
-    h.step_in_phase = 5u32
-    h.half = 1u32
+    let h = check_play_state(25, .OnePlayer, .Normal)
+    h.phase = .HalfTime
+    h.step_in_phase = 5
+    h.half = 1
     h.clock = HALF_TICKS
-    h.ball.x = PITCH_R - 5.0f32
+    h.ball.x = PITCH_R - 5.0
     h.ball.y = MID_Y
-    h.ball.vx = 12.0f32
-    let t3: u32 = 0u32
-    while t3 < 10u32 {
-        check_tick(mut h, 0u32)
-        t3 += 1u32
+    h.ball.vx = 12.0
+    for _ in 0..10 {
+        check_tick(mut h, 0)
     }
-    assert h.score[0] == 0u32 && h.score[1] == 0u32 && h.phase == PHASE_HALF_TIME
+    assert h.score[0] == 0 && h.score[1] == 0 && h.phase == .HalfTime
     // PAUSED
-    let p = check_play_state(26u32, 0u32, 1u32)
-    p.phase = PHASE_PAUSED
-    p.paused_from = PHASE_PLAY
-    p.ball.x = PITCH_R - 5.0f32
+    let p = check_play_state(26, .OnePlayer, .Normal)
+    p.phase = .Paused
+    p.paused_from = .Play
+    p.ball.x = PITCH_R - 5.0
     p.ball.y = MID_Y
-    p.ball.vx = 12.0f32
-    let t4: u32 = 0u32
-    while t4 < 10u32 {
-        check_tick(mut p, 0u32)
-        t4 += 1u32
+    p.ball.vx = 12.0
+    for _ in 0..10 {
+        check_tick(mut p, 0)
     }
-    assert p.score[0] == 0u32 && p.phase == PHASE_PAUSED
+    assert p.score[0] == 0 && p.phase == .Paused
     // TITLE
-    let ti = state_init(27u32)
-    ti.ball.x = PITCH_R - 5.0f32
+    let ti = state_init(27)
+    ti.ball.x = PITCH_R - 5.0
     ti.ball.y = MID_Y
-    ti.ball.vx = 12.0f32
-    let t5: u32 = 0u32
-    while t5 < 10u32 {
-        check_tick(mut ti, 0u32)
-        t5 += 1u32
+    ti.ball.vx = 12.0
+    for _ in 0..10 {
+        check_tick(mut ti, 0)
     }
-    assert ti.score[0] == 0u32 && ti.score[1] == 0u32 && ti.phase == PHASE_TITLE
+    assert ti.score[0] == 0 && ti.score[1] == 0 && ti.phase == .Title
     // RESULT
-    let r = state_init(28u32)
-    r.phase = PHASE_RESULT
-    r.score[0] = 2u32
-    r.ball.x = PITCH_R - 5.0f32
+    let r = state_init(28)
+    r.phase = .Result
+    r.score[0] = 2
+    r.ball.x = PITCH_R - 5.0
     r.ball.y = MID_Y
-    r.ball.vx = 12.0f32
-    let t6: u32 = 0u32
-    while t6 < 10u32 {
-        check_tick(mut r, 0u32)
-        t6 += 1u32
+    r.ball.vx = 12.0
+    for _ in 0..10 {
+        check_tick(mut r, 0)
     }
-    assert r.score[0] == 2u32 && r.score[1] == 0u32 && r.phase == PHASE_RESULT
+    assert r.score[0] == 2 && r.score[1] == 0 && r.phase == .Result
 }
 
 // ---------------------------------------------------------------------------
@@ -464,243 +418,223 @@ test "no goal outside live play phases" {
 // ---------------------------------------------------------------------------
 
 test "first half ends, half time swaps sides, second half kickoff" {
-    let s = check_play_state(41u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.half = 1u32
-    s.clock = HALF_TICKS - 1u32
-    s.score[0] = 2u32
-    s.score[1] = 1u32
-    s.dir[0] = 1.0f32
-    s.dir[1] = -1.0f32
+    let s = check_play_state(41, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.half = 1
+    s.clock = HALF_TICKS - 1
+    s.score[0] = 2
+    s.score[1] = 1
+    s.dir[0] = 1.0
+    s.dir[1] = -1.0
     // avoid any accidental goal this tick
     check_park_players(mut s, true)
-    s.ball = zero_ball()
-    check_tick(mut s, 0u32)
-    assert s.phase == PHASE_HALF_TIME
+    s.ball = Ball {}
+    check_tick(mut s, 0)
+    assert s.phase == .HalfTime
     assert s.clock == HALF_TICKS
-    assert s.half == 1u32
+    assert s.half == 1
     // early confirm does not skip
-    let t: u32 = 0u32
-    while t < 10u32 {
-        check_tick(mut s, 0u32)
-        t += 1u32
+    for _ in 0..10 {
+        check_tick(mut s, 0)
     }
     check_tap(mut s, BTN_START)
-    assert s.phase == PHASE_HALF_TIME
+    assert s.phase == .HalfTime
     // confirm after 30 ticks skips to second-half kickoff with sides swapped
-    let k: u32 = 0u32
-    while k < 25u32 {
-        check_tick(mut s, 0u32)
-        k += 1u32
+    for _ in 0..25 {
+        check_tick(mut s, 0)
     }
     assert s.step_in_phase > HALF_TIME_SKIP_AFTER
     check_tap(mut s, BTN_START)
-    assert s.phase == PHASE_KICKOFF
-    assert s.half == 2u32 && s.clock == 0u32
-    assert s.dir[0] == -1.0f32 && s.dir[1] == 1.0f32
-    assert s.kickoff_team == 1u32
-    assert s.score[0] == 2u32 && s.score[1] == 1u32
+    assert s.phase == .Kickoff
+    assert s.half == 2 && s.clock == 0
+    assert s.dir[0] == -1.0 && s.dir[1] == 1.0
+    assert s.kickoff_team == 1
+    assert s.score[0] == 2 && s.score[1] == 1
     // team 0 now defends the right goal and attacks left
-    assert own_goal_x(s, 0u32) == PITCH_R && target_goal_x(s, 0u32) == PITCH_L
+    assert own_goal_x(s, 0) == PITCH_R && target_goal_x(s, 0) == PITCH_L
     // second-half kickoff: team 1 (attacking right) starts on the left half, team 0 on the right half
     assert s.players[1].x > MID_X && s.players[4].x < MID_X
-    let kk: u32 = 0u32
-    while kk < KICKOFF_TICKS && s.phase == PHASE_KICKOFF {
-        check_tick(mut s, 0u32)
-        kk += 1u32
+    let kk: u32 = 0
+    while kk < KICKOFF_TICKS && s.phase == .Kickoff {
+        check_tick(mut s, 0)
+        kk += 1
     }
-    assert s.phase == PHASE_PLAY && s.clock == 0u32
+    assert s.phase == .Play && s.clock == 0
 }
 
 test "half time auto resumes and accepts shoot/P2 confirm" {
-    let s = check_play_state(42u32, 1u32, 1u32)
-    s.phase = PHASE_HALF_TIME
-    s.step_in_phase = 0u32
+    let s = check_play_state(42, .TwoPlayer, .Normal)
+    s.phase = .HalfTime
+    s.step_in_phase = 0
     s.clock = HALF_TICKS
     // P1 SHOOT (touch) skips after 30 ticks
-    let t: u32 = 0u32
-    while t < 35u32 {
-        check_tick(mut s, 0u32)
-        t += 1u32
+    for _ in 0..35 {
+        check_tick(mut s, 0)
     }
     check_tap(mut s, BTN_SHOOT)
-    assert s.phase == PHASE_KICKOFF && s.half == 2u32
+    assert s.phase == .Kickoff && s.half == 2
     // auto resume after HALF_TIME_TICKS
-    let s2 = check_play_state(43u32, 0u32, 1u32)
-    s2.phase = PHASE_HALF_TIME
-    s2.step_in_phase = 0u32
-    s2.half = 1u32
+    let s2 = check_play_state(43, .OnePlayer, .Normal)
+    s2.phase = .HalfTime
+    s2.step_in_phase = 0
+    s2.half = 1
     s2.clock = HALF_TICKS
-    let k: u32 = 0u32
-    while k < HALF_TIME_TICKS - 1u32 {
-        check_tick(mut s2, 0u32)
-        assert s2.phase == PHASE_HALF_TIME
-        k += 1u32
+    for _ in 0..HALF_TIME_TICKS - 1 {
+        check_tick(mut s2, 0)
+        assert s2.phase == .HalfTime
     }
-    check_tick(mut s2, 0u32)
-    assert s2.phase == PHASE_KICKOFF && s2.half == 2u32 && s2.clock == 0u32
+    check_tick(mut s2, 0)
+    assert s2.phase == .Kickoff && s2.half == 2 && s2.clock == 0
     // P2 START also skips
-    let s3 = check_play_state(44u32, 1u32, 1u32)
-    s3.phase = PHASE_HALF_TIME
-    s3.step_in_phase = 40u32
+    let s3 = check_play_state(44, .TwoPlayer, .Normal)
+    s3.phase = .HalfTime
+    s3.step_in_phase = 40
     check_tap(mut s3, BTN2_START)
-    assert s3.phase == PHASE_KICKOFF && s3.half == 2u32
+    assert s3.phase == .Kickoff && s3.half == 2
 }
 
 test "full time tie enters golden goal and next goal wins" {
-    let s = check_play_state(51u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.half = 2u32
-    s.clock = HALF_TICKS - 1u32
-    s.score[0] = 2u32
-    s.score[1] = 2u32
-    s.dir[0] = -1.0f32
-    s.dir[1] = 1.0f32
+    let s = check_play_state(51, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.half = 2
+    s.clock = HALF_TICKS - 1
+    s.score[0] = 2
+    s.score[1] = 2
+    s.dir[0] = -1.0
+    s.dir[1] = 1.0
     check_park_players(mut s, false)
-    s.ball = zero_ball()
-    s.kickoff_team = 1u32
-    check_tick(mut s, 0u32)
-    assert s.phase == PHASE_KICKOFF
-    assert s.golden == 1u32 && s.clock == 0u32
-    assert (s.golden == 1u32) && s.dir[0] == -1.0f32 && s.dir[1] == 1.0f32
+    s.ball = Ball {}
+    s.kickoff_team = 1
+    check_tick(mut s, 0)
+    assert s.phase == .Kickoff
+    assert s.golden && s.clock == 0
+    assert s.dir[0] == -1.0 && s.dir[1] == 1.0
     // golden kickoff freezes the clock and rage
-    s.rage[0] = 50u32
-    let k: u32 = 0u32
-    while k < KICKOFF_TICKS && s.phase == PHASE_KICKOFF {
-        check_tick(mut s, 0u32)
-        assert s.clock == 0u32
-        assert s.rage[0] == 50u32
-        k += 1u32
+    s.rage[0] = 50
+    let k: u32 = 0
+    while k < KICKOFF_TICKS && s.phase == .Kickoff {
+        check_tick(mut s, 0)
+        assert s.clock == 0
+        assert s.rage[0] == 50
+        k += 1
     }
-    assert s.phase == PHASE_GOLDEN_GOAL
-    let k2: u32 = 0u32
-    while k2 < 20u32 {
-        check_tick(mut s, 0u32)
-        k2 += 1u32
+    assert s.phase == .GoldenGoal
+    for _ in 0..20 {
+        check_tick(mut s, 0)
     }
-    assert s.clock == 20u32
+    assert s.clock == 20
     // team 0 attacks left now: score the golden goal
     check_score_left(mut s)
-    assert s.phase == PHASE_GOAL
-    assert s.score[0] == 3u32 && s.score[1] == 2u32
-    assert s.match_over == 1u32 && s.golden == 1u32
-    let g: u32 = 0u32
-    while g < 40u32 {
-        check_tick(mut s, 0u32)
-        assert s.phase == PHASE_GOAL
-        g += 1u32
+    assert s.phase == .Goal
+    assert s.score[0] == 3 && s.score[1] == 2
+    assert s.match_over && s.golden
+    for _ in 0..40 {
+        check_tick(mut s, 0)
+        assert s.phase == .Goal
     }
-    while s.phase == PHASE_GOAL {
-        check_tick(mut s, 0u32)
+    while s.phase == .Goal {
+        check_tick(mut s, 0)
     }
-    assert s.phase == PHASE_RESULT
-    assert s.golden == 1u32
-    assert s.score[0] == 3u32 && s.score[1] == 2u32
+    assert s.phase == .Result
+    assert s.golden
+    assert s.score[0] == 3 && s.score[1] == 2
     // golden flag clears on rematch (Enter) and stays cleared
     check_tap(mut s, BTN_START)
-    assert s.phase == PHASE_KICKOFF
-    assert s.golden == 0u32 && s.match_over == 0u32
-    assert s.score[0] == 0u32 && s.score[1] == 0u32
-    assert s.half == 1u32 && s.clock == 0u32
+    assert s.phase == .Kickoff
+    assert !s.golden && !s.match_over
+    assert s.score[0] == 0 && s.score[1] == 0
+    assert s.half == 1 && s.clock == 0
 }
 
 test "full time with a winner goes straight to result" {
-    let s = check_play_state(52u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.half = 2u32
-    s.clock = HALF_TICKS - 1u32
-    s.score[0] = 2u32
-    s.score[1] = 1u32
+    let s = check_play_state(52, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.half = 2
+    s.clock = HALF_TICKS - 1
+    s.score[0] = 2
+    s.score[1] = 1
     check_park_players(mut s, true)
-    s.ball = zero_ball()
-    check_tick(mut s, 0u32)
-    assert s.phase == PHASE_RESULT
-    assert s.golden == 0u32 && s.match_over == 1u32
-    assert s.score[0] == 2u32 && s.score[1] == 1u32
+    s.ball = Ball {}
+    check_tick(mut s, 0)
+    assert s.phase == .Result
+    assert !s.golden && s.match_over
+    assert s.score[0] == 2 && s.score[1] == 1
     assert s.clock == HALF_TICKS
 }
 
 test "goal on the final tick counts then half ends" {
     // first half: goal on tick 2700 -> GOAL -> HALF_TIME
-    let s = check_play_state(53u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.half = 1u32
-    s.clock = HALF_TICKS - 1u32
-    s.dir[0] = 1.0f32
-    s.dir[1] = -1.0f32
+    let s = check_play_state(53, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.half = 1
+    s.clock = HALF_TICKS - 1
+    s.dir[0] = 1.0
+    s.dir[1] = -1.0
     check_park_players(mut s, true)
-    s.ball = zero_ball()
-    s.ball.x = PITCH_R - 5.0f32
-    s.ball.y = MID_Y + 9.0f32
-    s.ball.vx = 11.0f32
-    check_tick(mut s, 0u32)
-    assert s.phase == PHASE_GOAL && s.score[0] == 1u32 && s.clock == HALF_TICKS
-    while s.phase == PHASE_GOAL {
-        check_tick(mut s, 0u32)
+    s.ball = Ball { x: PITCH_R - 5.0, y: MID_Y + 9.0, vx: 11.0 }
+    check_tick(mut s, 0)
+    assert s.phase == .Goal && s.score[0] == 1 && s.clock == HALF_TICKS
+    while s.phase == .Goal {
+        check_tick(mut s, 0)
     }
-    assert s.phase == PHASE_HALF_TIME && s.half == 1u32
+    assert s.phase == .HalfTime && s.half == 1
     // second half tied on final tick: team 0 scores -> wins, no golden goal
-    let s2 = check_play_state(54u32, 0u32, 1u32)
-    s2.phase = PHASE_PLAY
-    s2.half = 2u32
-    s2.clock = HALF_TICKS - 1u32
-    s2.score[0] = 1u32
-    s2.score[1] = 1u32
-    s2.dir[0] = -1.0f32
-    s2.dir[1] = 1.0f32
+    let s2 = check_play_state(54, .OnePlayer, .Normal)
+    s2.phase = .Play
+    s2.half = 2
+    s2.clock = HALF_TICKS - 1
+    s2.score[0] = 1
+    s2.score[1] = 1
+    s2.dir[0] = -1.0
+    s2.dir[1] = 1.0
     check_park_players(mut s2, false)
-    s2.ball = zero_ball()
-    s2.ball.x = PITCH_L + 5.0f32
-    s2.ball.y = MID_Y - 9.0f32
-    s2.ball.vx = -11.0f32
-    check_tick(mut s2, 0u32)
-    assert s2.phase == PHASE_GOAL && s2.score[0] == 2u32 && s2.score[1] == 1u32 && s2.golden == 0u32
-    while s2.phase == PHASE_GOAL {
-        check_tick(mut s2, 0u32)
+    s2.ball = Ball { x: PITCH_L + 5.0, y: MID_Y - 9.0, vx: -11.0 }
+    check_tick(mut s2, 0)
+    assert s2.phase == .Goal && s2.score[0] == 2 && s2.score[1] == 1 && !s2.golden
+    while s2.phase == .Goal {
+        check_tick(mut s2, 0)
     }
-    assert s2.phase == PHASE_RESULT && s2.score[0] == 2u32 && s2.score[1] == 1u32
-    assert s2.golden == 0u32
+    assert s2.phase == .Result && s2.score[0] == 2 && s2.score[1] == 1
+    assert !s2.golden
 }
 
 test "first to five ends the match early" {
-    let s = check_play_state(55u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.half = 1u32
-    s.clock = 200u32
-    s.score[0] = 4u32
-    s.score[1] = 1u32
-    s.dir[0] = 1.0f32
-    s.dir[1] = -1.0f32
+    let s = check_play_state(55, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.half = 1
+    s.clock = 200
+    s.score[0] = 4
+    s.score[1] = 1
+    s.dir[0] = 1.0
+    s.dir[1] = -1.0
     check_score_right(mut s)
-    assert s.phase == PHASE_GOAL && s.score[0] == 5u32
-    assert s.match_over == 1u32
-    let t: u32 = 0u32
-    while t < 50u32 {
-        check_tick(mut s, 0u32)
-        assert s.phase == PHASE_GOAL
-        t += 1u32
+    assert s.phase == .Goal && s.score[0] == 5
+    assert s.match_over
+    for _ in 0..50 {
+        check_tick(mut s, 0)
+        assert s.phase == .Goal
     }
-    while s.phase == PHASE_GOAL {
-        check_tick(mut s, 0u32)
+    while s.phase == .Goal {
+        check_tick(mut s, 0)
     }
-    assert s.phase == PHASE_RESULT
-    assert s.score[0] == 5u32 && s.score[1] == 1u32
-    assert s.clock == 201u32
+    assert s.phase == .Result
+    assert s.score[0] == 5 && s.score[1] == 1
+    assert s.clock == 201
     // first-to-five also ends in the second half, and for team 1
-    let s2 = check_play_state(56u32, 0u32, 1u32)
-    s2.phase = PHASE_PLAY
-    s2.half = 2u32
-    s2.clock = 300u32
-    s2.score[0] = 2u32
-    s2.score[1] = 4u32
-    s2.dir[0] = 1.0f32
-    s2.dir[1] = -1.0f32
+    let s2 = check_play_state(56, .OnePlayer, .Normal)
+    s2.phase = .Play
+    s2.half = 2
+    s2.clock = 300
+    s2.score[0] = 2
+    s2.score[1] = 4
+    s2.dir[0] = 1.0
+    s2.dir[1] = -1.0
     check_score_left(mut s2)
-    assert s2.phase == PHASE_GOAL && s2.score[1] == 5u32 && s2.match_over == 1u32
-    while s2.phase == PHASE_GOAL {
-        check_tick(mut s2, 0u32)
+    assert s2.phase == .Goal && s2.score[1] == 5 && s2.match_over
+    while s2.phase == .Goal {
+        check_tick(mut s2, 0)
     }
-    assert s2.phase == PHASE_RESULT && s2.golden == 0u32
+    assert s2.phase == .Result && !s2.golden
 }
 
 // ---------------------------------------------------------------------------
@@ -708,303 +642,276 @@ test "first to five ends the match early" {
 // ---------------------------------------------------------------------------
 
 test "blood meter gains, caps and cannot be spent unless full" {
-    let s = check_play_state(61u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.blood = [0u32, 0u32]
-    assert !try_trigger_rage(mut s, 0u32)
-    assert s.rage[0] == 0u32 && s.blood[0] == 0u32
-    add_blood(mut s, 0u32, 400u32)
-    assert s.blood[0] == 400u32
-    assert !try_trigger_rage(mut s, 0u32)
-    assert s.rage[0] == 0u32 && s.blood[0] == 400u32
-    add_blood(mut s, 0u32, 900u32)
+    let s = check_play_state(61, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.blood = [0, 0]
+    assert !try_trigger_rage(mut s, 0)
+    assert s.rage[0] == 0 && s.blood[0] == 0
+    add_blood(mut s, 0, 400)
+    assert s.blood[0] == 400
+    assert !try_trigger_rage(mut s, 0)
+    assert s.rage[0] == 0 && s.blood[0] == 400
+    add_blood(mut s, 0, 900)
     assert s.blood[0] == BLOOD_MAX
-    add_blood(mut s, 0u32, 500u32)
+    add_blood(mut s, 0, 500)
     assert s.blood[0] == BLOOD_MAX
     // in KICKOFF a full meter still cannot be spent
-    s.phase = PHASE_KICKOFF
-    assert !try_trigger_rage(mut s, 0u32)
-    assert s.blood[0] == BLOOD_MAX && s.rage[0] == 0u32
-    s.phase = PHASE_PLAY
+    s.phase = .Kickoff
+    assert !try_trigger_rage(mut s, 0)
+    assert s.blood[0] == BLOOD_MAX && s.rage[0] == 0
+    s.phase = .Play
     s.blood[1] = BLOOD_MAX
-    assert try_trigger_rage(mut s, 0u32)
-    assert s.blood[0] == 0u32 && s.rage[0] == RAGE_TICKS
-    assert s.blood[1] == BLOOD_MAX && s.rage[1] == 0u32
+    assert try_trigger_rage(mut s, 0)
+    assert s.blood[0] == 0 && s.rage[0] == RAGE_TICKS
+    assert s.blood[1] == BLOOD_MAX && s.rage[1] == 0
     // a second press while not full does nothing
     check_tick(mut s, BTN_RAGE)
-    assert s.rage[0] >= RAGE_TICKS - 2u32
+    assert s.rage[0] >= RAGE_TICKS - 2
     // out-of-range team is rejected
-    assert !try_trigger_rage(mut s, 2u32)
+    assert !try_trigger_rage(mut s, 2)
 }
 
 test "rage speeds up movement, rockets shots, and lasts 360 play ticks" {
     // movement boost
-    let a = check_play_state(62u32, 1u32, 1u32)
-    let b = check_play_state(62u32, 1u32, 1u32)
-    a.phase = PHASE_PLAY
-    b.phase = PHASE_PLAY
-    a.clock = 50u32
-    b.clock = 50u32
-    a.blood[0] = 0u32
-    b.rage[0] = 20u32
+    let a = check_play_state(62, .TwoPlayer, .Normal)
+    let b = check_play_state(62, .TwoPlayer, .Normal)
+    a.phase = .Play
+    b.phase = .Play
+    a.clock = 50
+    b.clock = 50
+    a.blood[0] = 0
+    b.rage[0] = 20
     check_park_players(mut a, true)
     check_park_players(mut b, true)
-    a.players[1].x = 200.0f32
-    a.players[1].y = 152.0f32
-    b.players[1].x = 200.0f32
-    b.players[1].y = 152.0f32
-    a.ball = zero_ball()
-    b.ball = zero_ball()
-    let t: u32 = 0u32
-    while t < 16u32 {
+    a.players[1].x = 200.0
+    a.players[1].y = 152.0
+    b.players[1].x = 200.0
+    b.players[1].y = 152.0
+    a.ball = Ball {}
+    b.ball = Ball {}
+    for _ in 0..16 {
         a.prev_buttons = a.buttons
         a.buttons = BTN_RIGHT
         b.prev_buttons = b.buttons
         b.buttons = BTN_RIGHT
         sim_tick(mut a)
         sim_tick(mut b)
-        t += 1u32
     }
-    let da = a.players[1].x - 200.0f32
-    let db = b.players[1].x - 200.0f32
-    assert da > 0.5f32
-    assert db > da * 1.15f32
-    assert b.rage[0] == 4u32
+    let da = a.players[1].x - 200.0
+    let db = b.players[1].x - 200.0
+    assert da > 0.5
+    assert db > da * 1.15
+    assert b.rage[0] == 4
     // rocket shots
-    let c = check_play_state(63u32, 1u32, 1u32)
-    let d = check_play_state(63u32, 1u32, 1u32)
-    c.phase = PHASE_PLAY
-    d.phase = PHASE_PLAY
-    c.clock = 50u32
-    d.clock = 50u32
+    let c = check_play_state(63, .TwoPlayer, .Normal)
+    let d = check_play_state(63, .TwoPlayer, .Normal)
+    c.phase = .Play
+    d.phase = .Play
+    c.clock = 50
+    d.clock = 50
     check_park_players(mut c, true)
     check_park_players(mut d, true)
-    c.players[1].x = 200.0f32
-    c.players[1].y = 152.0f32
-    d.players[1].x = 200.0f32
-    d.players[1].y = 152.0f32
-    c.ball = zero_ball()
-    d.ball = zero_ball()
-    c.ball.x = 208.0f32
-    c.ball.y = 152.0f32
-    c.ball.owner = 1u32
-    d.ball.x = 208.0f32
-    d.ball.y = 152.0f32
-    d.ball.owner = 1u32
-    d.rage[0] = 100u32
-    do_shoot(mut c, 1u32, 0.7f32)
-    do_shoot(mut d, 1u32, 0.7f32)
-    assert c.ball.rocket == 0u32 && d.ball.rocket > 0u32
+    c.players[1].x = 200.0
+    c.players[1].y = 152.0
+    d.players[1].x = 200.0
+    d.players[1].y = 152.0
+    c.ball = Ball {}
+    d.ball = Ball {}
+    c.ball.x = 208.0
+    c.ball.y = 152.0
+    c.ball.owner = .Some(1)
+    d.ball.x = 208.0
+    d.ball.y = 152.0
+    d.ball.owner = .Some(1)
+    d.rage[0] = 100
+    do_shoot(mut c, 1, 0.7)
+    do_shoot(mut d, 1, 0.7)
+    assert c.ball.rocket == 0 && d.ball.rocket > 0
     let sp_c = len_xy(c.ball.vx, c.ball.vy)
     let sp_d = len_xy(d.ball.vx, d.ball.vy)
-    assert sp_d > sp_c * 1.2f32
-    assert d.blood[0] >= 30u32 && c.blood[0] >= 30u32
+    assert sp_d > sp_c * 1.2
+    assert d.blood[0] >= 30 && c.blood[0] >= 30
     // rage ticks down only in PLAY / GOLDEN_GOAL
-    let e = check_play_state(64u32, 0u32, 1u32)
-    e.phase = PHASE_KICKOFF
-    e.step_in_phase = 0u32
-    e.rage[0] = 100u32
-    let k: u32 = 0u32
-    while k < 20u32 {
-        check_tick(mut e, 0u32)
-        k += 1u32
+    let e = check_play_state(64, .OnePlayer, .Normal)
+    e.phase = .Kickoff
+    e.step_in_phase = 0
+    e.rage[0] = 100
+    for _ in 0..20 {
+        check_tick(mut e, 0)
     }
-    assert e.rage[0] == 100u32
-    e.phase = PHASE_PLAY
-    e.clock = 50u32
+    assert e.rage[0] == 100
+    e.phase = .Play
+    e.clock = 50
     check_park_players(mut e, true)
-    e.ball = zero_ball()
-    let m: u32 = 0u32
-    while m < 20u32 {
-        check_tick(mut e, 0u32)
-        m += 1u32
+    e.ball = Ball {}
+    for _ in 0..20 {
+        check_tick(mut e, 0)
     }
-    assert e.rage[0] == 80u32
+    assert e.rage[0] == 80
     // full 360-tick duration: trigger with a human RAGE edge, then expire
-    let f = check_play_state(65u32, 0u32, 1u32)
-    f.phase = PHASE_PLAY
-    f.clock = 50u32
+    let f = check_play_state(65, .OnePlayer, .Normal)
+    f.phase = .Play
+    f.clock = 50
     check_park_players(mut f, true)
-    f.ball = zero_ball()
+    f.ball = Ball {}
     f.blood[0] = BLOOD_MAX
     check_tick(mut f, BTN_RAGE)
-    assert f.rage[0] == RAGE_TICKS && f.blood[0] == 0u32
-    let play_ticks: u32 = 0u32
-    while play_ticks < RAGE_TICKS - 1u32 {
+    assert f.rage[0] == RAGE_TICKS && f.blood[0] == 0
+    let play_ticks: u32 = 0
+    while play_ticks < RAGE_TICKS - 1 {
         let before_phase = f.phase
-        check_tick(mut f, 0u32)
-        if before_phase == PHASE_PLAY || before_phase == PHASE_GOLDEN_GOAL {
-            play_ticks += 1u32
+        check_tick(mut f, 0)
+        if before_phase.is_live() {
+            play_ticks += 1
         }
     }
-    assert f.rage[0] == 1u32
-    while f.phase != PHASE_PLAY && f.phase != PHASE_GOLDEN_GOAL {
-        check_tick(mut f, 0u32)
+    assert f.rage[0] == 1
+    while !f.phase.is_live() {
+        check_tick(mut f, 0)
     }
-    check_tick(mut f, 0u32)
-    assert f.rage[0] == 0u32
+    check_tick(mut f, 0)
+    assert f.rage[0] == 0
 }
 
 test "blood meter sources: pass, shot, goal, save, tackle, bag, possession" {
     // pass (+8)
-    let s = check_play_state(66u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.clock = 50u32
-    s.blood = [0u32, 0u32]
+    let s = check_play_state(66, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.clock = 50
+    s.blood = [0, 0]
     check_park_players(mut s, true)
-    s.players[1].x = 200.0f32
-    s.players[1].y = 152.0f32
-    s.players[1].face_x = 1.0f32
-    s.players[1].face_y = 0.0f32
-    s.players[2].x = 230.0f32
-    s.players[2].y = 120.0f32
-    s.ball = zero_ball()
-    s.ball.x = 208.0f32
-    s.ball.y = 152.0f32
-    s.ball.owner = 1u32
-    do_pass(mut s, 1u32)
-    assert s.blood[0] == 8u32
-    assert s.ball.owner == BALL_NONE && s.ball.vx > 0.0f32
+    s.players[1].x = 200.0
+    s.players[1].y = 152.0
+    s.players[1].face_x = 1.0
+    s.players[1].face_y = 0.0
+    s.players[2].x = 230.0
+    s.players[2].y = 120.0
+    s.ball = Ball { x: 208.0, y: 152.0, owner: .Some(1) }
+    do_pass(mut s, 1)
+    assert s.blood[0] == 8
+    assert s.ball.owner == .None && s.ball.vx > 0.0
     // shot on target: kick +10, on target +20
-    let s2 = check_play_state(67u32, 0u32, 1u32)
-    s2.phase = PHASE_PLAY
-    s2.clock = 50u32
-    s2.blood = [0u32, 0u32]
+    let s2 = check_play_state(67, .OnePlayer, .Normal)
+    s2.phase = .Play
+    s2.clock = 50
+    s2.blood = [0, 0]
     check_park_players(mut s2, true)
-    s2.players[1].x = 260.0f32
-    s2.players[1].y = 152.0f32
-    s2.players[1].face_x = 1.0f32
-    s2.players[1].face_y = 0.0f32
-    s2.ball = zero_ball()
-    s2.ball.x = 268.0f32
-    s2.ball.y = 152.0f32
-    s2.ball.owner = 1u32
-    do_shoot(mut s2, 1u32, 0.5f32)
-    assert s2.stat_shots[0] == 1u32
-    assert s2.blood[0] == 30u32
+    s2.players[1].x = 260.0
+    s2.players[1].y = 152.0
+    s2.players[1].face_x = 1.0
+    s2.players[1].face_y = 0.0
+    s2.ball = Ball { x: 268.0, y: 152.0, owner: .Some(1) }
+    do_shoot(mut s2, 1, 0.5)
+    assert s2.stat_shots[0] == 1
+    assert s2.blood[0] == 30
     // off-target shot: kick only (+10)
-    let s3 = check_play_state(68u32, 0u32, 1u32)
-    s3.phase = PHASE_PLAY
-    s3.clock = 50u32
-    s3.blood = [0u32, 0u32]
+    let s3 = check_play_state(68, .OnePlayer, .Normal)
+    s3.phase = .Play
+    s3.clock = 50
+    s3.blood = [0, 0]
     check_park_players(mut s3, true)
-    s3.players[1].x = 260.0f32
-    s3.players[1].y = 152.0f32
-    s3.players[1].face_x = 0.0f32
-    s3.players[1].face_y = 1.0f32
-    s3.ball = zero_ball()
-    s3.ball.x = 268.0f32
-    s3.ball.y = 152.0f32
-    s3.ball.owner = 1u32
-    do_shoot(mut s3, 1u32, 0.5f32)
-    assert s3.blood[0] == 10u32
+    s3.players[1].x = 260.0
+    s3.players[1].y = 152.0
+    s3.players[1].face_x = 0.0
+    s3.players[1].face_y = 1.0
+    s3.ball = Ball { x: 268.0, y: 152.0, owner: .Some(1) }
+    do_shoot(mut s3, 1, 0.5)
+    assert s3.blood[0] == 10
     // goal (+150)
-    let s4 = check_play_state(69u32, 0u32, 1u32)
-    s4.phase = PHASE_PLAY
-    s4.clock = 50u32
-    s4.blood = [0u32, 0u32]
+    let s4 = check_play_state(69, .OnePlayer, .Normal)
+    s4.phase = .Play
+    s4.clock = 50
+    s4.blood = [0, 0]
     check_score_right(mut s4)
-    assert s4.blood[0] == 150u32
+    assert s4.blood[0] == 150
     // keeper save (+25) and safe clear
-    let s5 = check_play_state(70u32, 0u32, 1u32)
-    s5.phase = PHASE_PLAY
-    s5.clock = 50u32
-    s5.blood = [0u32, 0u32]
+    let s5 = check_play_state(70, .OnePlayer, .Normal)
+    s5.phase = .Play
+    s5.clock = 50
+    s5.blood = [0, 0]
     check_park_players(mut s5, true)
-    s5.players[3].x = PITCH_R - 18.0f32
-    s5.players[3].y = 152.0f32
-    s5.players[3].face_x = -1.0f32
-    s5.players[3].face_y = 0.0f32
-    s5.ball = zero_ball()
-    s5.ball.x = PITCH_R - 40.0f32
-    s5.ball.y = 152.0f32
-    s5.ball.vx = 8.0f32
-    let kt: u32 = 0u32
-    while kt < 8u32 && s5.ball.owner != 3u32 {
-        check_tick(mut s5, 0u32)
-        kt += 1u32
+    s5.players[3].x = PITCH_R - 18.0
+    s5.players[3].y = 152.0
+    s5.players[3].face_x = -1.0
+    s5.players[3].face_y = 0.0
+    s5.ball = Ball { x: PITCH_R - 40.0, y: 152.0, vx: 8.0 }
+    let kt: u32 = 0
+    while kt < 8 && s5.ball.owner != .Some(3) {
+        check_tick(mut s5, 0)
+        kt += 1
     }
-    assert s5.score[0] == 0u32
-    assert s5.ball.owner == 3u32
-    assert s5.stat_saves[1] == 1u32
-    assert s5.blood[1] >= 25u32
+    assert s5.score[0] == 0
+    assert s5.ball.owner == .Some(3)
+    assert s5.stat_saves[1] == 1
+    assert s5.blood[1] >= 25
     // keeper holds briefly then clears toward the opponent half, never into own mouth
-    let t: u32 = 0u32
-    while t < 30u32 && s5.ball.owner == 3u32 {
-        check_tick(mut s5, 0u32)
-        t += 1u32
+    let t: u32 = 0
+    while t < 30 && s5.ball.owner == .Some(3) {
+        check_tick(mut s5, 0)
+        t += 1
     }
-    assert s5.ball.owner == BALL_NONE
-    assert s5.ball.vx < -1.0f32 // team 1 attacks left
+    assert s5.ball.owner == .None
+    assert s5.ball.vx < -1.0 // team 1 attacks left
     // bag pickup (+250) and respawn timer
-    let s6 = check_play_state(71u32, 0u32, 1u32)
-    s6.phase = PHASE_PLAY
-    s6.clock = 50u32
-    s6.blood = [0u32, 0u32]
+    let s6 = check_play_state(71, .OnePlayer, .Normal)
+    s6.phase = .Play
+    s6.clock = 50
+    s6.blood = [0, 0]
     check_park_players(mut s6, true)
-    s6.players[1].x = 200.0f32
-    s6.players[1].y = 152.0f32
-    s6.ball = zero_ball()
-    s6.ball.x = 100.0f32
-    s6.ball.y = 100.0f32
-    s6.bag_active = 1u32
-    s6.bag_x = 200.0f32
-    s6.bag_y = 152.0f32
-    s6.bag_timer = 100u32
-    check_tick(mut s6, 0u32)
-    assert s6.bag_active == 0u32
+    s6.players[1].x = 200.0
+    s6.players[1].y = 152.0
+    s6.ball = Ball { x: 100.0, y: 100.0 }
+    s6.bag_active = true
+    s6.bag_x = 200.0
+    s6.bag_y = 152.0
+    s6.bag_timer = 100
+    check_tick(mut s6, 0)
+    assert !s6.bag_active
     assert s6.bag_respawn == BLOOD_BAG_RESPAWN_TICKS
-    assert s6.blood[0] >= 250u32
+    assert s6.blood[0] >= 250
     // possession: +2 every 30 owned ticks
-    let s7 = check_play_state(72u32, 0u32, 1u32)
-    s7.blood = [0u32, 0u32]
-    s7.ball = zero_ball()
-    s7.ball.owner = 1u32
-    s7.players[1].team = 0u32
-    s7.poss_team = 0u32
-    s7.poss_ticks = 0u32
-    let p: u32 = 0u32
-    while p < 30u32 {
+    let s7 = check_play_state(72, .OnePlayer, .Normal)
+    s7.blood = [0, 0]
+    s7.ball = Ball { owner: .Some(1) }
+    s7.players[1].team = 0
+    s7.poss_team = .Some(0)
+    s7.poss_ticks = 0
+    for _ in 0..30 {
         possession_blood(mut s7)
-        p += 1u32
     }
-    assert s7.blood[0] == 2u32
+    assert s7.blood[0] == 2
 }
 
 test "AI triggers BLOODY HELL automatically when full" {
-    let s = check_play_state(73u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.clock = 50u32
+    let s = check_play_state(73, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.clock = 50
     check_park_players(mut s, true)
-    s.ball = zero_ball()
+    s.ball = Ball {}
     s.blood[1] = BLOOD_MAX
-    s.rage[1] = 0u32
-    s.ai_rage_wait = 0u32
-    let t: u32 = 0u32
-    while t < 30u32 {
-        check_tick(mut s, 0u32)
-        t += 1u32
+    s.rage[1] = 0
+    s.ai_rage_wait = 0
+    for _ in 0..30 {
+        check_tick(mut s, 0)
     }
-    assert s.rage[1] > 300u32
+    assert s.rage[1] > 300
     assert s.rage[1] <= RAGE_TICKS
     // 2P: team 1 is human, so no automatic trigger
-    let s2 = check_play_state(74u32, 1u32, 1u32)
-    s2.phase = PHASE_PLAY
-    s2.clock = 50u32
+    let s2 = check_play_state(74, .TwoPlayer, .Normal)
+    s2.phase = .Play
+    s2.clock = 50
     check_park_players(mut s2, true)
-    s2.ball = zero_ball()
+    s2.ball = Ball {}
     s2.blood[1] = BLOOD_MAX
-    s2.rage[1] = 0u32
-    s2.rage[0] = 0u32
-    let k: u32 = 0u32
-    while k < 40u32 {
-        check_tick(mut s2, 0u32)
-        k += 1u32
+    s2.rage[1] = 0
+    s2.rage[0] = 0
+    for _ in 0..40 {
+        check_tick(mut s2, 0)
     }
-    assert s2.rage[1] == 0u32
+    assert s2.rage[1] == 0
     // P2 RAGE edge triggers it manually in 2P
     check_tick(mut s2, BTN2_RAGE)
-    assert s2.rage[1] == RAGE_TICKS && s2.blood[1] == 0u32
+    assert s2.rage[1] == RAGE_TICKS && s2.blood[1] == 0
 }
 
 // ---------------------------------------------------------------------------
@@ -1012,241 +919,196 @@ test "AI triggers BLOODY HELL automatically when full" {
 // ---------------------------------------------------------------------------
 
 test "slide tackle wins the ball, stuns, sprays blood and enters cooldown" {
-    let s = check_play_state(81u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.clock = 50u32
-    s.blood = [0u32, 0u32]
+    let s = check_play_state(81, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.clock = 50
+    s.blood = [0, 0]
     check_park_players(mut s, true)
-    s.players[1].x = 200.0f32
-    s.players[1].y = 152.0f32
-    s.players[1].face_x = 1.0f32
-    s.players[1].face_y = 0.0f32
-    s.players[4].x = 212.0f32
-    s.players[4].y = 152.0f32
-    s.players[4].face_x = -1.0f32
-    s.players[4].face_y = 0.0f32
-    s.ball = zero_ball()
-    s.ball.x = 208.0f32
-    s.ball.y = 152.0f32
-    s.ball.owner = 1u32
-    s.ball.lock_player = BALL_NONE
-    s.ball.lock_ticks = 0u32
-    start_tackle(mut s, 4u32)
-    assert s.players[4].tackle_ticks > 0u32 && s.players[4].tackle_cd > 0u32
-    let t: u32 = 0u32
-    while t < 6u32 && s.ball.owner != 4u32 {
-        check_tick(mut s, 0u32)
-        t += 1u32
+    s.players[1].x = 200.0
+    s.players[1].y = 152.0
+    s.players[1].face_x = 1.0
+    s.players[1].face_y = 0.0
+    s.players[4].x = 212.0
+    s.players[4].y = 152.0
+    s.players[4].face_x = -1.0
+    s.players[4].face_y = 0.0
+    s.ball = Ball { x: 208.0, y: 152.0, owner: .Some(1) }
+    start_tackle(mut s, 4)
+    assert s.players[4].tackle_ticks > 0 && s.players[4].tackle_cd > 0
+    let t: u32 = 0
+    while t < 6 && s.ball.owner != .Some(4) {
+        check_tick(mut s, 0)
+        t += 1
     }
-    assert s.ball.owner == 4u32
-    assert s.players[1].stun > 0u32
-    assert s.stat_tackles[1] == 1u32
-    assert s.blood[1] >= 35u32
-    assert s.players[4].tackle_cd > 0u32
-    assert s.shake > 0u32
-    let live_parts: u32 = 0u32
-    let i: u32 = 0u32
-    while i < PARTICLE_COUNT {
-        if s.particles[i].life > 0u32 { live_parts += 1u32 }
-        i += 1u32
+    assert s.ball.owner == .Some(4)
+    assert s.players[1].stun > 0
+    assert s.stat_tackles[1] == 1
+    assert s.blood[1] >= 35
+    assert s.players[4].tackle_cd > 0
+    assert s.shake > 0
+    let live_parts: u32 = 0
+    for p in s.particles {
+        if p.life > 0 { live_parts += 1 }
     }
-    assert live_parts >= 6u32
-    let live_stains: u32 = 0u32
-    i = 0u32
-    while i < STAIN_COUNT {
-        if s.stains[i].life > 0u32 { live_stains += 1u32 }
-        i += 1u32
+    assert live_parts >= 6
+    let live_stains: u32 = 0
+    for st in s.stains {
+        if st.life > 0 { live_stains += 1 }
     }
-    assert live_stains >= 1u32
+    assert live_stains >= 1
     // tackle cannot be started again during cooldown
     let cd = s.players[4].tackle_cd
-    s.players[4].tackle_ticks = 0u32
-    start_tackle(mut s, 4u32)
+    s.players[4].tackle_ticks = 0
+    start_tackle(mut s, 4)
     assert s.players[4].tackle_cd == cd
     // keeper is not stripped by a tackle
-    let k = check_play_state(82u32, 0u32, 1u32)
-    k.phase = PHASE_PLAY
+    let k = check_play_state(82, .OnePlayer, .Normal)
+    k.phase = .Play
     check_park_players(mut k, true)
-    k.players[3].x = PITCH_R - 18.0f32
-    k.players[3].y = 152.0f32
-    k.players[1].x = PITCH_R - 36.0f32
-    k.players[1].y = 152.0f32
-    k.players[1].face_x = 1.0f32
-    k.players[1].face_y = 0.0f32
-    k.ball = zero_ball()
-    k.ball.x = PITCH_R - 26.0f32
-    k.ball.y = 152.0f32
-    k.ball.owner = 3u32
-    k.players[3].hold = 15u32
-    k.players[1].tackle_cd = 0u32
-    start_tackle(mut k, 1u32)
-    check_tick(mut k, 0u32)
-    assert k.ball.owner == 3u32
+    k.players[3].x = PITCH_R - 18.0
+    k.players[3].y = 152.0
+    k.players[1].x = PITCH_R - 36.0
+    k.players[1].y = 152.0
+    k.players[1].face_x = 1.0
+    k.players[1].face_y = 0.0
+    k.ball = Ball { x: PITCH_R - 26.0, y: 152.0, owner: .Some(3) }
+    k.players[3].hold = 15
+    k.players[1].tackle_cd = 0
+    start_tackle(mut k, 1)
+    check_tick(mut k, 0)
+    assert k.ball.owner == .Some(3)
 }
 
 test "passes are never aimed into the own goal mouth" {
-    let s = check_play_state(83u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.clock = 50u32
+    let s = check_play_state(83, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.clock = 50
     check_park_players(mut s, true)
-    s.players[1].x = PITCH_L + 75.0f32
-    s.players[1].y = MID_Y + 24.0f32
-    s.players[1].slot = 1u32
-    s.players[1].team = 0u32
-    s.players[2].x = PITCH_L + 50.0f32
-    s.players[2].y = MID_Y + 8.0f32
-    s.players[2].slot = 2u32
-    s.players[2].team = 0u32
-    s.dir[0] = 1.0f32
-    s.dir[1] = -1.0f32
-    s.ball = zero_ball()
-    s.ball.x = PITCH_L + 83.0f32
-    s.ball.y = MID_Y + 24.0f32
-    s.ball.owner = 1u32
+    s.players[1].x = PITCH_L + 75.0
+    s.players[1].y = MID_Y + 24.0
+    s.players[1].slot = 1
+    s.players[1].team = 0
+    s.players[2].x = PITCH_L + 50.0
+    s.players[2].y = MID_Y + 8.0
+    s.players[2].slot = 2
+    s.players[2].team = 0
+    s.dir[0] = 1.0
+    s.dir[1] = -1.0
+    s.ball = Ball { x: PITCH_L + 83.0, y: MID_Y + 24.0, owner: .Some(1) }
     // The pass toward the teammate would run into the own mouth, so it is redirected upfield.
-    do_pass(mut s, 1u32)
-    assert s.ball.owner == BALL_NONE
-    let b = s.ball
-    assert b.vx > 0.0f32
-    let own_gx = PITCH_L
-    if b.vx < -0.01f32 {
-        let t = (own_gx - b.x) / b.vx
-        let y_at = b.y + b.vy * t
-        assert y_at < GOAL_Y0 - 12.0f32 || y_at > GOAL_Y1 + 12.0f32
-    }
+    do_pass(mut s, 1)
+    assert s.ball.owner == .None
+    assert s.ball.vx > 0.0
 }
 
 test "kickoff formations are in bounds and in own halves" {
-    let s = state_init(91u32)
-    s.mode = 0u32
+    let s = state_init(91)
+    s.mode = .OnePlayer
     start_match(mut s)
-    assert s.phase == PHASE_KICKOFF && s.clock == 0u32
+    assert s.phase == .Kickoff && s.clock == 0
     assert s.ball.x == MID_X && s.ball.y == MID_Y
-    let i: u32 = 0u32
-    while i < 6u32 {
-        let p = s.players[i]
+    for p in s.players {
         assert p.x >= PITCH_L + PLAYER_R && p.x <= PITCH_R - PLAYER_R
         assert p.y >= PITCH_T + PLAYER_R && p.y <= PITCH_B - PLAYER_R
-        if p.team == 0u32 { assert p.x <= MID_X }
+        if p.team == VAMPIRE { assert p.x <= MID_X }
         else { assert p.x >= MID_X }
-        assert p.vx == 0.0f32 && p.vy == 0.0f32
-        i += 1u32
+        assert p.vx == 0.0 && p.vy == 0.0
     }
-    assert s.players[0].slot == 0u32 && s.players[3].slot == 0u32
-    assert s.players[0].x == PITCH_L + 18.0f32 && s.players[3].x == PITCH_R - 18.0f32
+    assert s.players[0].is_keeper() && s.players[3].is_keeper()
+    assert s.players[0].x == PITCH_L + 18.0 && s.players[3].x == PITCH_R - 18.0
 }
 
 test "scripted bot finishes a full 1P match with valid scores" {
-    let halves: u32 = 0u32
-    for seed in 2025u32..2028u32 {
+    let halves: u32 = 0
+    for seed in 2025u32..2028 {
         let s = state_init(seed)
-        s.mode = 0u32
-        s.difficulty = 1u32
+        s.mode = .OnePlayer
+        s.difficulty = .Normal
         start_match(mut s)
-        let t: u32 = 0u32
-        let goals: u32 = 0u32
+        let t: u32 = 0
+        let goals: u32 = 0
         let half_seen = false
-        while t < 13000u32 && s.phase != PHASE_RESULT {
+        while t < 13000 && s.phase != .Result {
             s.buttons = check_bot_mask(s)
             let prev_phase = s.phase
             let prev_score = s.score[0] + s.score[1]
             sim_tick(mut s)
-            if s.phase == PHASE_HALF_TIME { half_seen = true }
-            if s.phase == PHASE_GOAL && prev_phase != PHASE_GOAL {
-                goals += 1u32
+            if s.phase == .HalfTime { half_seen = true }
+            if s.phase == .Goal && prev_phase != .Goal {
+                goals += 1
             }
             assert s.score[0] + s.score[1] >= prev_score
             assert s.score[0] <= FIRST_TO && s.score[1] <= FIRST_TO
-            t += 1u32
+            t += 1
         }
-        assert s.phase == PHASE_RESULT
+        assert s.phase == .Result
         // Only a team reaching FIRST_TO may end a match before half-time.
         assert half_seen || s.score[0] == FIRST_TO || s.score[1] == FIRST_TO
         assert goals == s.score[0] + s.score[1]
         assert s.score[0] != s.score[1]
-        if half_seen { halves += 1u32 }
+        if half_seen { halves += 1 }
     }
-    assert halves > 0u32
+    assert halves > 0
 }
 
 // Simple scripted P1: chase, dribble to the open corner, charge and shoot.
 priv fn check_bot_mask(s: State) -> u32 {
-    if s.phase != PHASE_PLAY && s.phase != PHASE_GOLDEN_GOAL { return 0u32 }
-    let me = s.active[0]
+    if !s.phase.is_live() { return 0 }
+    let me = s.active[VAMPIRE]
+    let mask = if s.ball.owner == .Some(me) { check_bot_carry(s, me) } else { check_bot_chase(s, me) }
+    if s.blood[VAMPIRE] >= BLOOD_MAX && s.rage[VAMPIRE] == 0 { mask |= BTN_RAGE }
+    mask
+}
+
+priv fn check_bot_carry(s: State, me: u32) -> u32 {
     let p = s.players[me]
-    let b = s.ball
-    let d = s.dir[0]
-    let gx = if d > 0.0f32 { PITCH_R } else { PITCH_L }
-    let mask: u32 = 0u32
-    if s.blood[0] >= BLOOD_MAX && s.rage[0] == 0u32 { mask |= BTN_RAGE }
-    if b.owner == me {
-        let kp = s.players[3u32]
-        let aim_y = if kp.y < MID_Y { GOAL_Y1 - 12.0f32 } else { GOAL_Y0 + 12.0f32 }
-        let dx = gx - p.x
-        let dist = absf(dx)
-        if p.charging == 0u32 {
-            let near_opp = false
-            let k: u32 = 0u32
-            while k < 6u32 {
-                let q = s.players[k]
-                if q.team == 1u32 && q.slot != 0u32 && dist_xy(p.x, p.y, q.x, q.y) < 22.0f32 { near_opp = true }
-                k += 1u32
-            }
-            if near_opp && dist > 55.0f32 {
-                mask |= BTN_PASS
-            } else if dist < 130.0f32 && absf(aim_y - p.y) < 16.0f32 && (s.tick % 11u32) != 0u32 {
-                mask |= BTN_SHOOT
-            }
-        } else {
-            mask |= BTN_SHOOT
-            let want: u32 = if dist < 55.0f32 { 10u32 } else { 20u32 }
-            if p.charge_ticks >= want { mask &= (BTN_SHOOT ^ 0xffffffffu32) }
-        }
-        if p.charging == 0u32 {
-            let oy: f32 = 0.0f32
-            let od: f32 = 99.0f32
-            let k: u32 = 0u32
-            while k < 6u32 {
-                let q = s.players[k]
-                if q.team == 1u32 && q.slot != 0u32 {
-                    let dd = dist_xy(p.x, p.y, q.x, q.y)
-                    if dd < od {
-                        od = dd
-                        oy = q.y
-                    }
-                }
-                k += 1u32
-            }
-            let dy = aim_y - p.y
-            if od < 30.0f32 {
-                if oy > p.y { dy = -30.0f32 } else { dy = 30.0f32 }
-            }
-            if dy < -5.0f32 { mask |= BTN_UP }
-            if dy > 5.0f32 { mask |= BTN_DOWN }
-        }
-        if dx * d > 12.0f32 {
-            if d > 0.0f32 { mask |= BTN_RIGHT } else { mask |= BTN_LEFT }
-        } else if dx * d < -6.0f32 {
-            if d > 0.0f32 { mask |= BTN_LEFT } else { mask |= BTN_RIGHT }
-        }
-    } else {
-        let tx = b.x + b.vx * 4.0f32
-        let ty = b.y + b.vy * 4.0f32
-        if b.owner != BALL_NONE {
-            let c = s.players[b.owner]
-            tx = c.x + c.vx * 2.0f32
-            ty = c.y + c.vy * 2.0f32
-        }
-        let dx = tx - p.x
-        let dy = ty - p.y
-        if dx > 3.0f32 { mask |= BTN_RIGHT } else if dx < -3.0f32 { mask |= BTN_LEFT }
-        if dy > 3.0f32 { mask |= BTN_DOWN } else if dy < -3.0f32 { mask |= BTN_UP }
-        if b.owner != BALL_NONE && b.owner != 3u32 && s.players[b.owner].team == 1u32 {
-            if dist_xy(p.x, p.y, s.players[b.owner].x, s.players[b.owner].y) < 20.0f32 && p.tackle_cd == 0u32 {
-                mask |= BTN_TACKLE
-            }
+    let d = s.dir[VAMPIRE]
+    let (forward, back) = if d > 0.0 { (BTN_RIGHT, BTN_LEFT) } else { (BTN_LEFT, BTN_RIGHT) }
+    let ahead = (target_goal_x(s, VAMPIRE) - p.x) * d
+    let dist = ahead.abs()
+    let aim_y = if s.players[3].y < MID_Y { GOAL_Y1 - 12.0 } else { GOAL_Y0 + 12.0 }
+    let mask: u32 = if ahead > 12.0 { forward } else if ahead < -6.0 { back } else { 0 }
+    if p.charging {
+        let want: u32 = if dist < 55.0 { 10 } else { 20 }
+        return if p.charge_ticks < want { mask | BTN_SHOOT } else { mask }
+    }
+    let marker_y: f32 = 0.0
+    let marker_dist: f32 = 99.0
+    for q in s.players {
+        let gap = dist_xy(p.x, p.y, q.x, q.y)
+        if q.team == PLASMA && !q.is_keeper() && gap < marker_dist {
+            marker_dist = gap
+            marker_y = q.y
         }
     }
+    if marker_dist < 22.0 && dist > 55.0 {
+        mask |= BTN_PASS
+    } else if dist < 130.0 && (aim_y - p.y).abs() < 16.0 && s.tick % 11 != 0 {
+        mask |= BTN_SHOOT
+    }
+    let dy = aim_y - p.y
+    if marker_dist < 30.0 {
+        dy = if marker_y > p.y { -30.0 } else { 30.0 }
+    }
+    if dy < -5.0 { mask |= BTN_UP }
+    if dy > 5.0 { mask |= BTN_DOWN }
+    mask
+}
+
+priv fn check_bot_chase(s: State, me: u32) -> u32 {
+    let p = s.players[me]
+    let tx = s.ball.x + s.ball.vx * 4.0
+    let ty = s.ball.y + s.ball.vy * 4.0
+    let mask: u32 = 0
+    if s.ball.owner is .Some(o) {
+        let q = s.players[o]
+        tx = q.x + q.vx * 2.0
+        ty = q.y + q.vy * 2.0
+        let in_reach = dist_xy(p.x, p.y, q.x, q.y) < 20.0
+        if q.team == PLASMA && !q.is_keeper() && in_reach && p.tackle_cd == 0 { mask |= BTN_TACKLE }
+    }
+    if tx - p.x > 3.0 { mask |= BTN_RIGHT } else if tx - p.x < -3.0 { mask |= BTN_LEFT }
+    if ty - p.y > 3.0 { mask |= BTN_DOWN } else if ty - p.y < -3.0 { mask |= BTN_UP }
     mask
 }
 
@@ -1255,99 +1117,94 @@ priv fn check_bot_mask(s: State) -> u32 {
 // ---------------------------------------------------------------------------
 
 test "title menu navigation, wrapping and difficulty" {
-    let s = state_init(101u32)
-    assert s.menu_item == 0u32 && s.difficulty == 1u32 && s.mode == 0u32
+    let s = state_init(101)
+    assert s.menu_item == .OnePlayer && s.difficulty == .Normal && s.mode == .OnePlayer
     // Down -> item 1, Down -> item 2, Down wraps to 0
     check_tap(mut s, BTN_DOWN)
-    assert s.menu_item == 1u32
+    assert s.menu_item == .TwoPlayers
     check_tap(mut s, BTN_DOWN)
-    assert s.menu_item == 2u32
+    assert s.menu_item == .Difficulty
     check_tap(mut s, BTN_DOWN)
-    assert s.menu_item == 0u32
+    assert s.menu_item == .OnePlayer
     // Up wraps to 2
     check_tap(mut s, BTN_UP)
-    assert s.menu_item == 2u32
+    assert s.menu_item == .Difficulty
     // Left/Right on item 2 cycle difficulty in either direction
     check_tap(mut s, BTN_RIGHT)
-    assert s.difficulty == 2u32 && s.menu_item == 2u32
+    assert s.difficulty == .Brutal && s.menu_item == .Difficulty
     check_tap(mut s, BTN_RIGHT)
-    assert s.difficulty == 0u32
+    assert s.difficulty == .Practice
     check_tap(mut s, BTN_LEFT)
-    assert s.difficulty == 2u32
+    assert s.difficulty == .Brutal
     // Enter on item 2 cycles difficulty and does not start
     check_tap(mut s, BTN_START)
-    assert s.difficulty == 0u32 && s.phase == PHASE_TITLE
+    assert s.difficulty == .Practice && s.phase == .Title
     // P2 direction and confirm work on the title
     check_tap(mut s, BTN2_DOWN)
-    assert s.menu_item == 0u32
+    assert s.menu_item == .OnePlayer
     check_tap(mut s, BTN2_UP)
-    assert s.menu_item == 2u32
+    assert s.menu_item == .Difficulty
     // both Up+Down held at once: no vertical change
     let before = s.menu_item
     check_tick(mut s, BTN_UP | BTN_DOWN)
     check_tick(mut s, BTN_UP | BTN_DOWN)
     assert s.menu_item == before
-    check_tick(mut s, 0u32)
+    check_tick(mut s, 0)
     // Left/Right on item 0/1 do nothing
     check_tap(mut s, BTN_UP)
     check_tap(mut s, BTN_UP)
-    assert s.menu_item == 0u32
+    assert s.menu_item == .OnePlayer
     check_tap(mut s, BTN_RIGHT)
-    assert s.difficulty == 0u32
+    assert s.difficulty == .Practice
     // confirm item 0 with P1 SHOOT starts 1P with current difficulty
     check_tap(mut s, BTN_SHOOT)
-    assert s.phase == PHASE_KICKOFF && s.mode == 0u32 && s.difficulty == 0u32
-    assert s.match_serial == 1u32
+    assert s.phase == .Kickoff && s.mode == .OnePlayer && s.difficulty == .Practice
+    assert s.match_serial == 1
     // item 1 -> 2P
-    let m = state_init(102u32)
+    let m = state_init(102)
     check_tap(mut m, BTN_DOWN)
-    assert m.menu_item == 1u32
+    assert m.menu_item == .TwoPlayers
     check_tap(mut m, BTN_START)
-    assert m.phase == PHASE_KICKOFF && m.mode == 1u32 && m.difficulty == 1u32
+    assert m.phase == .Kickoff && m.mode == .TwoPlayer && m.difficulty == .Normal
     // item 0 -> 1P via P2 START
-    let n = state_init(103u32)
+    let n = state_init(103)
     check_tap(mut n, BTN2_START)
-    assert n.phase == PHASE_KICKOFF && n.mode == 0u32
+    assert n.phase == .Kickoff && n.mode == .OnePlayer
 }
 
 test "held confirm from title never triggers rage on kickoff" {
-    let s = state_init(104u32)
+    let s = state_init(104)
     check_tick(mut s, BTN_START)
-    assert s.phase == PHASE_KICKOFF && s.menu_item == 0u32
+    assert s.phase == .Kickoff && s.menu_item == .OnePlayer
     s.blood[0] = BLOOD_MAX
-    let t: u32 = 0u32
-    while t < KICKOFF_TICKS + 30u32 {
+    for _ in 0..KICKOFF_TICKS + 30 {
         check_tick(mut s, BTN_START)
-        assert s.rage[0] == 0u32
-        t += 1u32
+        assert s.rage[0] == 0
     }
-    assert s.phase == PHASE_PLAY
-    assert s.rage[0] == 0u32 && s.blood[0] == BLOOD_MAX
+    assert s.phase == .Play
+    assert s.rage[0] == 0 && s.blood[0] == BLOOD_MAX
     // releasing and pressing again in PLAY does trigger it
-    check_tick(mut s, 0u32)
+    check_tick(mut s, 0)
     check_tick(mut s, BTN_START)
-    assert s.rage[0] == RAGE_TICKS && s.blood[0] == 0u32
+    assert s.rage[0] == RAGE_TICKS && s.blood[0] == 0
 }
 
 test "pause freezes the simulation, clears charge, and resumes" {
-    let s = check_play_state(105u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.clock = 150u32
-    s.blood[0] = 600u32
-    s.rage[0] = 0u32
+    let s = check_play_state(105, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.clock = 150
+    s.blood[0] = 600
+    s.rage[0] = 0
     check_park_players(mut s, true)
-    s.players[1].x = 210.0f32
-    s.players[1].y = 150.0f32
-    s.players[1].charging = 1u32
-    s.players[1].charge = 0.5f32
-    s.ball = zero_ball()
-    s.ball.x = 218.0f32
-    s.ball.y = 150.0f32
-    s.ball.owner = 1u32
+    s.players[1].x = 210.0
+    s.players[1].y = 150.0
+    s.players[1].charging = true
+    s.players[1].charge = 0.5
+    s.ball = Ball { x: 218.0, y: 150.0, owner: .Some(1) }
     check_tick(mut s, BTN_PAUSE)
-    assert s.phase == PHASE_PAUSED
-    assert s.paused_from == PHASE_PLAY
-    assert s.players[1].charging == 0u32 && s.players[1].charge == 0.0f32
+    assert s.phase == .Paused
+    assert s.paused_from == .Play
+    assert !s.players[1].charging && s.players[1].charge == 0.0
     let h0 = state_hash(s)
     let cx = s.clock
     let bx = s.ball.x
@@ -1355,116 +1212,114 @@ test "pause freezes the simulation, clears charge, and resumes" {
     let px = s.players[1].x
     let rng0 = s.rng
     let tick0 = s.tick
-    let t: u32 = 0u32
-    while t < 60u32 {
+    for _ in 0..60 {
         check_tick(mut s, BTN_RIGHT | BTN_SHOOT | BTN_TACKLE | BTN_PASS)
-        t += 1u32
     }
-    assert s.phase == PHASE_PAUSED
-    assert s.tick == tick0 + 60u32
+    assert s.phase == .Paused
+    assert s.tick == tick0 + 60
     assert s.clock == cx && s.ball.x == bx && s.ball.y == by && s.players[1].x == px
     assert s.rng == rng0
-    assert s.rage[0] == 0u32 && s.blood[0] == 600u32
+    assert s.rage[0] == 0 && s.blood[0] == 600
     assert state_hash(s) != h0 // frame_count latch still moves with ticks
     // resume with Enter
     check_tick(mut s, BTN_START)
-    assert s.phase == PHASE_PLAY
+    assert s.phase == .Play
     // P2 START resumes as well
-    check_tick(mut s, 0u32)
+    check_tick(mut s, 0)
     check_tick(mut s, BTN_PAUSE)
-    assert s.phase == PHASE_PAUSED
-    check_tick(mut s, 0u32)
+    assert s.phase == .Paused
+    check_tick(mut s, 0)
     check_tick(mut s, BTN2_START)
-    assert s.phase == PHASE_PLAY
+    assert s.phase == .Play
     // pause during KICKOFF and GOLDEN_GOAL
-    let k = state_init(106u32)
+    let k = state_init(106)
     start_match(mut k)
-    k.mode = 0u32
-    check_tick(mut k, 0u32)
+    k.mode = .OnePlayer
+    check_tick(mut k, 0)
     check_tick(mut k, BTN_PAUSE)
-    assert k.phase == PHASE_PAUSED && k.paused_from == PHASE_KICKOFF
-    check_tick(mut k, 0u32)
+    assert k.phase == .Paused && k.paused_from == .Kickoff
+    check_tick(mut k, 0)
     check_tick(mut k, BTN_PAUSE)
-    assert k.phase == PHASE_KICKOFF
+    assert k.phase == .Kickoff
     // pause is ignored in TITLE, GOAL and HALF_TIME
-    let ti = state_init(107u32)
+    let ti = state_init(107)
     check_tap(mut ti, BTN_PAUSE)
-    assert ti.phase == PHASE_TITLE
-    let g = check_play_state(108u32, 0u32, 1u32)
-    g.phase = PHASE_GOAL
-    g.step_in_phase = 10u32
+    assert ti.phase == .Title
+    let g = check_play_state(108, .OnePlayer, .Normal)
+    g.phase = .Goal
+    g.step_in_phase = 10
     check_tap(mut g, BTN_PAUSE)
-    assert g.phase == PHASE_GOAL
-    let h = check_play_state(109u32, 0u32, 1u32)
-    h.phase = PHASE_HALF_TIME
-    h.step_in_phase = 10u32
+    assert g.phase == .Goal
+    let h = check_play_state(109, .OnePlayer, .Normal)
+    h.phase = .HalfTime
+    h.step_in_phase = 10
     check_tap(mut h, BTN_PAUSE)
-    assert h.phase == PHASE_HALF_TIME
+    assert h.phase == .HalfTime
 }
 
 test "result screen rematch and back to title" {
-    let s = check_play_state(110u32, 1u32, 2u32)
-    s.phase = PHASE_PLAY
-    s.half = 2u32
-    s.clock = HALF_TICKS - 1u32
-    s.score[0] = 3u32
-    s.score[1] = 1u32
+    let s = check_play_state(110, .TwoPlayer, .Brutal)
+    s.phase = .Play
+    s.half = 2
+    s.clock = HALF_TICKS - 1
+    s.score[0] = 3
+    s.score[1] = 1
     check_park_players(mut s, true)
-    s.ball = zero_ball()
-    check_tick(mut s, 0u32)
-    assert s.phase == PHASE_RESULT
+    s.ball = Ball {}
+    check_tick(mut s, 0)
+    assert s.phase == .Result
     let serial0 = s.match_serial
     let seed0 = s.match_seed
     let frame_count = s.tick
     // held Enter does not rematch on its own: need a fresh edge
-    check_tick(mut s, 0u32)
+    check_tick(mut s, 0)
     check_tick(mut s, BTN_START)
-    assert s.phase == PHASE_KICKOFF
-    assert s.mode == 1u32 && s.difficulty == 2u32
-    assert s.match_serial == serial0 + 1u32
+    assert s.phase == .Kickoff
+    assert s.mode == .TwoPlayer && s.difficulty == .Brutal
+    assert s.match_serial == serial0 + 1
     assert s.match_seed != seed0
-    assert s.tick == frame_count + 2u32
-    assert s.score[0] == 0u32 && s.score[1] == 0u32 && s.clock == 0u32
-    assert s.half == 1u32 && s.blood[0] == 0u32 && s.blood[1] == 0u32
-    assert s.rage[0] == 0u32 && s.rage[1] == 0u32
-    assert s.bag_active == 0u32 && s.commentary_id == C_KICKOFF
+    assert s.tick == frame_count + 2
+    assert s.score[0] == 0 && s.score[1] == 0 && s.clock == 0
+    assert s.half == 1 && s.blood[0] == 0 && s.blood[1] == 0
+    assert s.rage[0] == 0 && s.rage[1] == 0
+    assert !s.bag_active && s.commentary == .Some(.Kickoff)
     // pause on result returns to title
-    s.phase = PHASE_RESULT
-    s.golden = 1u32
-    s.score[0] = 4u32
-    check_tick(mut s, 0u32)
+    s.phase = .Result
+    s.golden = true
+    s.score[0] = 4
+    check_tick(mut s, 0)
     check_tick(mut s, BTN_PAUSE)
-    assert s.phase == PHASE_TITLE
-    assert s.menu_item == 0u32 && s.golden == 0u32 && s.score[0] == 0u32 && s.clock == 0u32
-    assert s.blood[0] == 0u32 && s.blood[1] == 0u32
+    assert s.phase == .Title
+    assert s.menu_item == .OnePlayer && !s.golden && s.score[0] == 0 && s.clock == 0
+    assert s.blood[0] == 0 && s.blood[1] == 0
     // rematch with P1 SHOOT / P2 START accepted on result
-    let r = state_init(111u32)
-    r.phase = PHASE_RESULT
-    r.score[0] = 2u32
-    r.score[1] = 1u32
-    check_tick(mut r, 0u32)
+    let r = state_init(111)
+    r.phase = .Result
+    r.score[0] = 2
+    r.score[1] = 1
+    check_tick(mut r, 0)
     check_tick(mut r, BTN_SHOOT)
-    assert r.phase == PHASE_KICKOFF && r.score[0] == 0u32 && r.match_serial == 1u32
-    let r2 = state_init(112u32)
-    r2.phase = PHASE_RESULT
-    check_tick(mut r2, 0u32)
+    assert r.phase == .Kickoff && r.score[0] == 0 && r.match_serial == 1
+    let r2 = state_init(112)
+    r2.phase = .Result
+    check_tick(mut r2, 0)
     check_tick(mut r2, BTN2_START)
-    assert r2.phase == PHASE_KICKOFF
+    assert r2.phase == .Kickoff
     // P2 START is ignored in PLAY / GOLDEN_GOAL
-    let p = check_play_state(113u32, 1u32, 1u32)
-    p.phase = PHASE_PLAY
-    p.clock = 50u32
+    let p = check_play_state(113, .TwoPlayer, .Normal)
+    p.phase = .Play
+    p.clock = 50
     p.blood[0] = BLOOD_MAX
     p.blood[1] = BLOOD_MAX
-    check_tick(mut p, 0u32)
+    check_tick(mut p, 0)
     check_tick(mut p, BTN2_START)
-    assert p.phase == PHASE_PLAY && p.rage[0] == 0u32 && p.rage[1] == 0u32
-    p.phase = PHASE_GOLDEN_GOAL
-    p.step_in_phase = 0u32
-    p.clock = 10u32
-    check_tick(mut p, 0u32)
+    assert p.phase == .Play && p.rage[0] == 0 && p.rage[1] == 0
+    p.phase = .GoldenGoal
+    p.step_in_phase = 0
+    p.clock = 10
+    check_tick(mut p, 0)
     check_tick(mut p, BTN2_START)
-    assert p.phase == PHASE_GOLDEN_GOAL && p.rage[0] == 0u32 && p.rage[1] == 0u32
+    assert p.phase == .GoldenGoal && p.rage[0] == 0 && p.rage[1] == 0
 }
 
 // ---------------------------------------------------------------------------
@@ -1473,214 +1328,192 @@ test "result screen rematch and back to title" {
 
 test "wasm ABI exports obey slice, mute, difficulty and latch contracts" {
     let h = fbh_create()
-    assert h != 0u64
-    assert fbh_abi_version() == 1u32
-    assert fbh_get_phase(h) == PHASE_TITLE
-    assert fbh_get_mode(h) == 0u32 && fbh_get_difficulty(h) == 1u32
-    assert fbh_get_flags(h) == 0u32 && fbh_get_clock(h) == 0u32
-    assert fbh_get_frame_count(h) == 0u32
-    assert fbh_get_team_blood(h, 0u32) == 0u32 && fbh_get_team_blood(h, 1u32) == 0u32
-    assert fbh_get_score(h, 0u32) == 0u32 && fbh_get_score(h, 5u32) == 0u32
+    assert h != 0
+    assert fbh_abi_version() == 1
+    assert fbh_get_phase(h) == Phase.Title.id()
+    assert fbh_get_mode(h) == 0 && fbh_get_difficulty(h) == 1
+    assert fbh_get_flags(h) == 0 && fbh_get_clock(h) == 0
+    assert fbh_get_frame_count(h) == 0
+    assert fbh_get_team_blood(h, 0) == 0 && fbh_get_team_blood(h, 1) == 0
+    assert fbh_get_score(h, 0) == 0 && fbh_get_score(h, 5) == 0
     // set_difficulty only in TITLE, 0..2
-    assert fbh_set_difficulty(h, 3u32) == 0u32 && fbh_get_difficulty(h) == 1u32
-    assert fbh_set_difficulty(h, 2u32) == 1u32 && fbh_get_difficulty(h) == 2u32
-    assert fbh_set_difficulty(h, 0u32) == 1u32 && fbh_get_difficulty(h) == 0u32
+    assert fbh_set_difficulty(h, 3) == 0 && fbh_get_difficulty(h) == 1
+    assert fbh_set_difficulty(h, 2) == 1 && fbh_get_difficulty(h) == 2
+    assert fbh_set_difficulty(h, 0) == 1 && fbh_get_difficulty(h) == 0
     // set_buttons masks reserved bits
-    assert fbh_set_buttons(h, 0xffffffffu32) == 0xfffffu32
-    assert fbh_set_buttons(h, 0u32) == 0u32
+    assert fbh_set_buttons(h, 0xffffffff) == 0xfffff
+    assert fbh_set_buttons(h, 0) == 0
     // start_match validation
-    assert fbh_start_match(h, 2u32, 1u32) == 0u32 && fbh_get_phase(h) == PHASE_TITLE
-    assert fbh_start_match(h, 0u32, 3u32) == 0u32 && fbh_get_phase(h) == PHASE_TITLE
-    let frame = Vec.filled<u32>(147456u64, 0u32)
-    let audio = Vec.filled<i16>(2048u64, 0i16)
+    assert fbh_start_match(h, 2, 1) == 0 && fbh_get_phase(h) == Phase.Title.id()
+    assert fbh_start_match(h, 0, 3) == 0 && fbh_get_phase(h) == Phase.Title.id()
+    let frame = check_frame()
+    let audio = check_audio()
     // wrong-sized frame slice: returns 0 and changes nothing
-    let small = Vec.filled<u32>(100u64, 0u32)
+    let small = Vec.filled<u32>(100, 0)
     let hash0 = fbh_state_hash(h)
-    assert fbh_step(h, mut small.view_of_mut(), mut audio.view_of_mut()) == 0u32
+    assert fbh_step(h, mut small.view_of_mut(), mut audio.view_of_mut()) == 0
     assert fbh_state_hash(h) == hash0
-    assert fbh_get_frame_count(h) == 0u32
-    let ni: u32 = 0u32
-    while ni < 100u32 {
-        assert small.view_of()[ni] == 0u32
-        ni += 1u32
+    assert fbh_get_frame_count(h) == 0
+    for ni in 0u32..100 {
+        assert small.view_of()[ni] == 0
     }
     // reset determinism and title frame/audio output
-    assert fbh_reset(h, 314u32) == 1u32
-    assert fbh_get_difficulty(h) == 1u32 && fbh_get_mode(h) == 0u32
+    assert fbh_reset(h, 314) == 1
+    assert fbh_get_difficulty(h) == 1 && fbh_get_mode(h) == 0
     let nf = fbh_step(h, mut frame.view_of_mut(), mut audio.view_of_mut())
-    assert nf == 546u32 || nf == 547u32
-    assert fbh_get_frame_count(h) == 1u32
+    assert nf == 546 || nf == 547
+    assert fbh_get_frame_count(h) == 1
     let fv = frame.view_of()
-    let nonblank: u32 = 0u32
-    let bad_alpha: u32 = 0u32
-    let fi: u32 = 0u32
-    while fi < FRAME_WORDS {
-        if fv[fi] != 0u32 { nonblank += 1u32 }
-        if (fv[fi] >> 24u32) != 255u32 { bad_alpha += 1u32 }
-        fi += 1u32
+    let nonblank: u32 = 0
+    let bad_alpha: u32 = 0
+    for fi in 0..FRAME_WORDS {
+        if fv[fi] != 0 { nonblank += 1 }
+        if (fv[fi] >> 24) != 255 { bad_alpha += 1 }
     }
-    assert nonblank > 10000u32 && bad_alpha == 0u32
+    assert nonblank > 10000 && bad_alpha == 0
     let av = audio.view_of()
-    let audio_sum: i64 = 0i64
-    let ai: u32 = 0u32
-    while ai < nf * 2u32 {
+    let audio_sum: i64 = 0
+    for ai in 0..nf * 2 {
         audio_sum += av[ai].to_i64()
-        if av[ai].to_i64() < 0i64 { audio_sum -= av[ai].to_i64() }
-        ai += 1u32
+        if av[ai].to_i64() < 0 { audio_sum -= av[ai].to_i64() }
     }
-    assert audio_sum > 0i64
+    assert audio_sum > 0
     // audio capacity: shorter buffer writes fewer frames
-    let tiny = Vec.filled<i16>(64u64, 0i16)
+    let tiny = Vec.filled<i16>(64, 0)
     let nf2 = fbh_step(h, mut frame.view_of_mut(), mut tiny.view_of_mut())
-    assert nf2 == 32u32
+    assert nf2 == 32
     // fbh_start_match from title works and latches held confirm
     assert fbh_set_buttons(h, BTN_START) == BTN_START
-    assert fbh_start_match(h, 0u32, 1u32) == 1u32
-    assert fbh_get_phase(h) == PHASE_KICKOFF
-    assert fbh_get_frame_count(h) == 2u32
+    assert fbh_start_match(h, 0, 1) == 1
+    assert fbh_get_phase(h) == Phase.Kickoff.id()
+    assert fbh_get_frame_count(h) == 2
     // step 76 ticks with START still held -> PLAY; the held confirm never fires as a fresh rage edge
-    let t: u32 = 0u32
-    while t < 76u32 {
+    for _ in 0..76 {
         let _ = fbh_step(h, mut frame.view_of_mut(), mut audio.view_of_mut())
-        t += 1u32
     }
-    assert fbh_get_phase(h) == PHASE_PLAY
-    assert fbh_get_flags(h) == 16u32
-    assert fbh_set_buttons(h, 0u32) == 0u32
+    assert fbh_get_phase(h) == Phase.Play.id()
+    assert fbh_get_flags(h) == 16
+    assert fbh_set_buttons(h, 0) == 0
     // pause: frame_count advances while clock freezes
     let clock0 = fbh_get_clock(h)
     let _ = fbh_set_buttons(h, BTN_PAUSE)
     let _ = fbh_step(h, mut frame.view_of_mut(), mut audio.view_of_mut())
-    assert fbh_get_phase(h) == PHASE_PAUSED && (fbh_get_flags(h) & 8u32) != 0u32
-    assert fbh_get_phase(h) == PHASE_PAUSED
+    assert fbh_get_phase(h) == Phase.Paused.id() && (fbh_get_flags(h) & 8) != 0
+    assert fbh_get_phase(h) == Phase.Paused.id()
     let fc0 = fbh_get_frame_count(h)
-    let _ = fbh_set_buttons(h, 0u32)
-    let p: u32 = 0u32
-    while p < 20u32 {
+    let _ = fbh_set_buttons(h, 0)
+    for _ in 0..20 {
         let n = fbh_step(h, mut frame.view_of_mut(), mut audio.view_of_mut())
-        assert n == 546u32 || n == 547u32
-        p += 1u32
+        assert n == 546 || n == 547
     }
-    assert fbh_get_frame_count(h) == fc0 + 20u32
+    assert fbh_get_frame_count(h) == fc0 + 20
     assert fbh_get_clock(h) == clock0
-    assert fbh_get_phase(h) == PHASE_PAUSED
+    assert fbh_get_phase(h) == Phase.Paused.id()
     // mute via set_muted: no hash change, silence audio, frames still returned
     let h_before = fbh_state_hash(h)
-    assert fbh_set_muted(h, 1u32) == 1u32
-    assert fbh_get_flags(h) == (8u32 | 16u32 | 1u32)
+    assert fbh_set_muted(h, 1) == 1
+    assert fbh_get_flags(h) == (8 | 16 | 1)
     assert fbh_state_hash(h) == h_before
     let zeros = true
-    let all_frames: u32 = 0u32
-    let z: u32 = 0u32
-    while z < 20u32 {
+    let all_frames: u32 = 0
+    for _ in 0..20 {
         let n = fbh_step(h, mut frame.view_of_mut(), mut audio.view_of_mut())
         all_frames += n
         let avz = audio.view_of()
-        let q: u32 = 0u32
-        while q < n * 2u32 {
-            if avz[q] != 0i16 { zeros = false }
-            q += 1u32
+        for q in 0..n * 2 {
+            if avz[q] != 0 { zeros = false }
         }
-        z += 1u32
     }
-    assert zeros && all_frames >= 546u32 * 20u32 && all_frames <= 547u32 * 20u32
-    assert fbh_set_muted(h, 0u32) == 0u32
-    assert fbh_get_flags(h) == (8u32 | 16u32)
+    assert zeros && all_frames >= 546 * 20 && all_frames <= 547 * 20
+    assert fbh_set_muted(h, 0) == 0
+    assert fbh_get_flags(h) == (8 | 16)
     // resume and verify play clock advances again
     let _ = fbh_set_buttons(h, BTN_PAUSE)
     let _ = fbh_step(h, mut frame.view_of_mut(), mut audio.view_of_mut())
-    assert fbh_get_phase(h) == PHASE_PLAY
+    assert fbh_get_phase(h) == Phase.Play.id()
     let c1 = fbh_get_clock(h)
-    let _ = fbh_set_buttons(h, 0u32)
+    let _ = fbh_set_buttons(h, 0)
     let _ = fbh_step(h, mut frame.view_of_mut(), mut audio.view_of_mut())
-    assert fbh_get_clock(h) == c1 + 1u32
+    assert fbh_get_clock(h) == c1 + 1
     // destroy
-    assert fbh_destroy(h) == 1u32
+    assert fbh_destroy(h) == 1
     // two fresh handles are deterministic
     let a = fbh_create()
     let b = fbh_create()
     // a fresh handle is a TITLE state: no match flags, meters or clock
-    assert fbh_get_team_blood(a, 0u32) == 0u32 && fbh_get_team_blood(a, 1u32) == 0u32
-    assert fbh_get_flags(a) == 0u32 && fbh_get_clock(a) == 0u32
-    assert fbh_root(9u64) == 9u64
-    let f2 = Vec.filled<u32>(147456u64, 0u32)
-    let a2 = Vec.filled<i16>(2048u64, 0i16)
-    assert fbh_reset(a, 88u32) == 1u32 && fbh_reset(b, 88u32) == 1u32
-    assert fbh_start_match(a, 0u32, 1u32) == 1u32 && fbh_start_match(b, 0u32, 1u32) == 1u32
-    let k: u32 = 0u32
-    while k < 240u32 {
-        let mask: u32 = if k % 30u32 < 20u32 { BTN_RIGHT | BTN_UP } else { BTN_RIGHT | BTN_SHOOT }
+    assert fbh_get_team_blood(a, 0) == 0 && fbh_get_team_blood(a, 1) == 0
+    assert fbh_get_flags(a) == 0 && fbh_get_clock(a) == 0
+    assert fbh_root(9) == 9
+    let f2 = check_frame()
+    let a2 = check_audio()
+    assert fbh_reset(a, 88) == 1 && fbh_reset(b, 88) == 1
+    assert fbh_start_match(a, 0, 1) == 1 && fbh_start_match(b, 0, 1) == 1
+    for k in 0u32..240 {
+        let mask: u32 = if k % 30 < 20 { BTN_RIGHT | BTN_UP } else { BTN_RIGHT | BTN_SHOOT }
         let _ = fbh_set_buttons(a, mask)
         let _ = fbh_set_buttons(b, mask)
         let _ = fbh_step(a, mut frame.view_of_mut(), mut audio.view_of_mut())
         let _ = fbh_step(b, mut f2.view_of_mut(), mut a2.view_of_mut())
-        k += 1u32
     }
     assert fbh_state_hash(a) == fbh_state_hash(b)
     assert fbh_get_frame_count(a) == fbh_get_frame_count(b)
     // mute on one instance does not split the hash
-    let _ = fbh_set_muted(b, 1u32);
-    let _ = fbh_set_buttons(a, 0u32)
-    let _ = fbh_set_buttons(b, 0u32)
+    let _ = fbh_set_muted(b, 1)
+    let _ = fbh_set_buttons(a, 0)
+    let _ = fbh_set_buttons(b, 0)
     let _ = fbh_step(a, mut frame.view_of_mut(), mut audio.view_of_mut())
     let _ = fbh_step(b, mut f2.view_of_mut(), mut a2.view_of_mut())
     assert fbh_state_hash(a) == fbh_state_hash(b)
-    assert fbh_destroy(a) == 1u32 && fbh_destroy(b) == 1u32
+    assert fbh_destroy(a) == 1 && fbh_destroy(b) == 1
 }
 
 test "renderer fills every pixel opaque in all phases" {
-    let s = state_init(121u32)
-    let ph: u32 = 0u32
-    while ph < 8u32 {
-        let st = state_init(123u32 + ph)
-        if ph == 0u32 {
-            st.phase = PHASE_TITLE
-        } else {
-            setup_kickoff(mut st, 0u32)
-            st.phase = ph
-            st.score[0] = 2u32
-            st.score[1] = 1u32
-            st.half = 2u32
-            st.clock = 1234u32
-            st.golden = if ph == 7u32 || ph == 5u32 { 1u32 } else { 0u32 }
-            st.rage[0] = 120u32
-            st.hitstop = 3u32
-            st.shake = 12u32
-            st.commentary_id = C_BHELL
-            st.commentary_timer = 100u32
-            st.bag_active = 1u32
-            st.bag_x = 300.0f32
-            st.bag_y = 150.0f32
-            st.paused_from = PHASE_PLAY
+    let s = state_init(121)
+    for phase in [Phase.Title, .Kickoff, .Play, .Goal, .HalfTime, .Result, .Paused, .GoldenGoal] {
+        let st = state_init(123 + phase.id())
+        if phase != .Title {
+            setup_kickoff(mut st, 0)
+            st.phase = phase
+            st.score[0] = 2
+            st.score[1] = 1
+            st.half = 2
+            st.clock = 1234
+            st.golden = phase is .GoldenGoal | .Result
+            st.rage[0] = 120
+            st.hitstop = 3
+            st.shake = 12
+            st.commentary = .Some(.BloodyHell)
+            st.commentary_timer = 100
+            st.bag_active = true
+            st.bag_x = 300.0
+            st.bag_y = 150.0
+            st.paused_from = .Play
         }
-        let frame = Vec.filled<u32>(147456u64, 0u32)
+        let frame = check_frame()
         render_frame(st, mut frame.view_of_mut())
         let view = frame.view_of()
-        let nonbg: u32 = 0u32
-        let j: u32 = 0u32
-        while j < FRAME_WORDS {
-            assert (view[j] >> 24u32) == 255u32
-            if view[j] != COL_BG { nonbg += 1u32 }
-            j += 1u32
+        let nonbg: u32 = 0
+        for j in 0..FRAME_WORDS {
+            assert (view[j] >> 24) == 255
+            if view[j] != COL_BG { nonbg += 1 }
         }
-        assert nonbg > 40000u32
-        ph += 1u32
+        assert nonbg > 40000
     }
     // partial frame slices never trap and only touch their own length
-    let part = Vec.filled<u32>(1000u64, 0u32)
+    let part = Vec.filled<u32>(1000, 0)
     render_frame(s, mut part.view_of_mut())
-    assert (part.view_of()[0] >> 24u32) == 255u32
+    assert (part.view_of()[0] >> 24) == 255
     // renderer is deterministic for the same state
-    let m = check_play_state(122u32, 0u32, 1u32)
-    let fa = Vec.filled<u32>(147456u64, 0u32)
-    let fb = Vec.filled<u32>(147456u64, 0u32)
+    let m = check_play_state(122, .OnePlayer, .Normal)
+    let fa = check_frame()
+    let fb = check_frame()
     render_frame(m, mut fa.view_of_mut())
     render_frame(m, mut fb.view_of_mut())
-    assert fa.view_of()[1000u32] == fb.view_of()[1000u32]
-    assert fa.view_of()[100000u32] == fb.view_of()[100000u32]
+    assert fa.view_of()[1000] == fb.view_of()[1000]
+    assert fa.view_of()[100000] == fb.view_of()[100000]
     // pixels are not all one flat colour in a live match
     let va = fa.view_of()
-    assert va[0u32] != va[60000u32] && va[1000u32] != va[50000u32]
+    assert va[0] != va[60000] && va[1000] != va[50000]
 }
 
 @budget(max_heap_allocs: 0)
@@ -1691,17 +1524,15 @@ priv fn check_step_alloc_free(mut s: State, mut frame: [u32], mut audio: [i16]) 
 }
 
 test "hot step loop is allocation free" {
-    let s = check_play_state(131u32, 0u32, 1u32)
-    let frame = Vec.filled<u32>(147456u64, 0u32)
-    let audio = Vec.filled<i16>(2048u64, 0i16)
-    let t: u32 = 0u32
-    while t < 20u32 {
+    let s = check_play_state(131, .OnePlayer, .Normal)
+    let frame = check_frame()
+    let audio = check_audio()
+    for t in 0u32..20 {
         s.prev_buttons = s.buttons
-        s.buttons = if t % 4u32 < 2u32 { BTN_RIGHT | BTN_SHOOT } else { BTN_LEFT | BTN_PASS }
+        s.buttons = if t % 4 < 2 { BTN_RIGHT | BTN_SHOOT } else { BTN_LEFT | BTN_PASS }
         check_step_alloc_free(mut s, mut frame.view_of_mut(), mut audio.view_of_mut())
-        t += 1u32
     }
-    assert s.tick > 0u32
+    assert s.tick > 0
 }
 
 // ---------------------------------------------------------------------------
@@ -1710,182 +1541,164 @@ test "hot step loop is allocation free" {
 // ---------------------------------------------------------------------------
 
 test "state hash covers particle velocities, max_life, size and stain max_life" {
-    let a = check_play_state(301u32, 0u32, 1u32)
+    let a = check_play_state(301, .OnePlayer, .Normal)
     let base = state_hash(a)
     let b = a
-    b.particles[0u32].vx = 2.5f32
+    b.particles[0].vx = 2.5
     assert state_hash(b) != base
     let c = a
-    c.particles[0u32].vy = -1.25f32
+    c.particles[0].vy = -1.25
     assert state_hash(c) != base
     let d = a
-    d.particles[0u32].max_life = 77u32
+    d.particles[0].max_life = 77
     assert state_hash(d) != base
     let e = a
-    e.particles[0u32].size = 9u32
+    e.particles[0].size = 9
     assert state_hash(e) != base
     let f = a
-    f.stains[0u32].max_life = 333u32
+    f.stains[0].max_life = 333
     assert state_hash(f) != base
     assert state_hash(a) == base
 }
 
 test "near-maximum tick counters wrap without trapping in sim and render" {
     // Title phase: unbounded frame counter and ECG/logo tick math.
-    let t = state_init(302u32)
-    t.phase = PHASE_TITLE
+    let t = state_init(302)
+    t.phase = .Title
     t.tick = 0xffff_fff0u32
     t.step_in_phase = 0xffff_fffeu32
-    let frame = Vec.filled<u32>(147456u64, 0u32)
-    let w: u32 = 0u32
-    while w < 20u32 {
-        check_tick(mut t, 0u32)
+    let frame = check_frame()
+    for _ in 0..20 {
+        check_tick(mut t, 0)
         render_frame(t, mut frame.view_of_mut())
-        w += 1u32
     }
-    assert t.tick < 32u32 && t.step_in_phase < 32u32
+    assert t.tick < 32 && t.step_in_phase < 32
     // Live play with shake and rage: tick multiples in renderer and counters wrap cleanly.
-    let p = check_play_state(303u32, 0u32, 1u32)
+    let p = check_play_state(303, .OnePlayer, .Normal)
     p.tick = 0xffff_fff5u32
-    p.shake = 30u32
-    p.rage[0] = 300u32
-    p.phase = PHASE_GOLDEN_GOAL
+    p.shake = 30
+    p.rage[0] = 300
+    p.phase = .GoldenGoal
     p.clock = 0xffff_fffeu32
     p.match_serial = 0xffff_ffffu32
-    let k: u32 = 0u32
-    while k < 12u32 {
+    for _ in 0..12 {
         check_tick(mut p, BTN_LEFT)
         render_frame(p, mut frame.view_of_mut())
-        k += 1u32
     }
-    assert p.tick < 32u32 && p.clock < 32u32
+    assert p.tick < 32 && p.clock < 32
     start_match(mut p)
-    assert p.match_serial == 0u32
+    assert p.match_serial == 0
 }
 
 test "goal net hit-stop keeps the Heart inside the maw bounds" {
-    let s = check_play_state(304u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.clock = 100u32
-    s.half = 1u32
-    s.dir[0] = 1.0f32
-    s.dir[1] = -1.0f32
+    let s = check_play_state(304, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.clock = 100
+    s.half = 1
+    s.dir[0] = 1.0
+    s.dir[1] = -1.0
     check_park_players(mut s, true)
-    s.ball = zero_ball()
-    s.ball.x = PITCH_R - 1.0f32
-    s.ball.y = MID_Y
-    s.ball.vx = 19.0f32
-    s.ball.vy = 1.5f32
+    s.ball = Ball { x: PITCH_R - 1.0, y: MID_Y, vx: 19.0, vy: 1.5 }
     sim_tick(mut s)
-    assert s.phase == PHASE_GOAL && s.score[0] == 1u32 && s.hitstop > 0u32
-    assert s.ball.x <= PITCH_R + GOAL_DEPTH - BALL_R + 0.001f32
-    assert s.ball.x >= PITCH_R - 0.001f32
-    assert s.ball.y >= GOAL_Y0 + BALL_R - 0.001f32 && s.ball.y <= GOAL_Y1 - BALL_R + 0.001f32
-    let k: u32 = 0u32
-    while k < 20u32 {
-        check_tick(mut s, 0u32)
-        assert s.ball.x <= PITCH_R + GOAL_DEPTH - BALL_R + 0.001f32
-        assert s.ball.y >= GOAL_Y0 + BALL_R - 0.001f32 && s.ball.y <= GOAL_Y1 - BALL_R + 0.001f32
-        k += 1u32
+    assert s.phase == .Goal && s.score[0] == 1 && s.hitstop > 0
+    assert s.ball.x <= PITCH_R + GOAL_DEPTH - BALL_R + 0.001
+    assert s.ball.x >= PITCH_R - 0.001
+    assert s.ball.y >= GOAL_Y0 + BALL_R - 0.001 && s.ball.y <= GOAL_Y1 - BALL_R + 0.001
+    for _ in 0..20 {
+        check_tick(mut s, 0)
+        assert s.ball.x <= PITCH_R + GOAL_DEPTH - BALL_R + 0.001
+        assert s.ball.y >= GOAL_Y0 + BALL_R - 0.001 && s.ball.y <= GOAL_Y1 - BALL_R + 0.001
     }
 }
 
 test "backward pass toward an open teammate is not hijacked by own-goal guard" {
     // Adversarial repro: team 0 attacks left (second half / golden). Pass right toward a free
     // teammate must travel right, even though an infinite ray would eventually near the own goal.
-    let s = check_play_state(308u32, 1u32, 1u32)
-    s.phase = PHASE_GOLDEN_GOAL
-    s.clock = 120u32
-    s.half = 2u32
-    s.dir[0] = -1.0f32
-    s.dir[1] = 1.0f32
+    let s = check_play_state(308, .TwoPlayer, .Normal)
+    s.phase = .GoldenGoal
+    s.clock = 120
+    s.half = 2
+    s.dir[0] = -1.0
+    s.dir[1] = 1.0
     check_park_players(mut s, false)
-    s.players[1].team = 0u32
-    s.players[1].slot = 1u32
-    s.players[1].x = 213.1f32
-    s.players[1].y = 144.4f32
-    s.players[2].team = 0u32
-    s.players[2].slot = 2u32
-    s.players[2].x = 293.8f32
-    s.players[2].y = 131.3f32
-    s.ball = zero_ball()
-    s.ball.x = 207.2f32
-    s.ball.y = 140.4f32
-    s.ball.owner = 1u32
-    do_pass(mut s, 1u32)
-    assert s.ball.owner == BALL_NONE
-    assert s.ball.vx > 5.0f32
-    assert s.ball.vy < 0.0f32
-    assert s.ball.vx > 0.0f32 && s.ball.vy > -2.0f32
+    s.players[1].team = 0
+    s.players[1].slot = 1
+    s.players[1].x = 213.1
+    s.players[1].y = 144.4
+    s.players[2].team = 0
+    s.players[2].slot = 2
+    s.players[2].x = 293.8
+    s.players[2].y = 131.3
+    s.ball = Ball { x: 207.2, y: 140.4, owner: .Some(1) }
+    do_pass(mut s, 1)
+    assert s.ball.owner == .None
+    assert s.ball.vx > 5.0
+    assert s.ball.vy < 0.0
+    assert s.ball.vx > 0.0 && s.ball.vy > -2.0
 }
 
 test "routine goalkeeper pickups are not counted as saves" {
-    let s = check_play_state(309u32, 0u32, 1u32)
-    s.phase = PHASE_PLAY
-    s.clock = 90u32
-    s.dir[0] = 1.0f32
-    s.dir[1] = -1.0f32
+    let s = check_play_state(309, .OnePlayer, .Normal)
+    s.phase = .Play
+    s.clock = 90
+    s.dir[0] = 1.0
+    s.dir[1] = -1.0
     check_park_players(mut s, true)
-    s.players[3].x = PITCH_R - 12.0f32
+    s.players[3].x = PITCH_R - 12.0
     s.players[3].y = MID_Y
-    s.players[3].vx = 0.0f32
-    s.players[3].vy = 0.0f32
-    s.ball = zero_ball()
-    s.ball.x = PITCH_R - 30.0f32
-    s.ball.y = MID_Y
-    s.ball.vx = 1.2f32
-    s.ball.vy = 0.0f32
-    s.ball.last_team = 2u32
-    let t: u32 = 0u32
-    while t < 40u32 && s.ball.owner != 3u32 {
-        check_tick(mut s, 0u32)
-        t += 1u32
+    s.players[3].vx = 0.0
+    s.players[3].vy = 0.0
+    s.ball = Ball { x: PITCH_R - 30.0, y: MID_Y, vx: 1.2 }
+    let t: u32 = 0
+    while t < 40 && s.ball.owner != .Some(3) {
+        check_tick(mut s, 0)
+        t += 1
     }
-    assert s.ball.owner == 3u32
-    assert s.stat_saves[1] == 0u32
-    assert s.blood[1] == 0u32
+    assert s.ball.owner == .Some(3)
+    assert s.stat_saves[1] == 0
+    assert s.blood[1] == 0
 }
 
 test "difficulty parameters scale monotonically from Practice to Brutal" {
-    let s = state_init(310u32)
-    s.difficulty = 0u32
-    let sk0 = ai_skill(s, 1u32)
-    let tk0 = ai_tackle_prob(s, 1u32)
-    let ks0 = keeper_speed(s, 1u32)
-    let kr0 = keeper_range(s, 1u32)
-    let sr0 = shoot_range(s, 1u32)
-    s.difficulty = 1u32
-    assert ai_skill(s, 1u32) > sk0 && ai_tackle_prob(s, 1u32) > tk0
-    assert keeper_speed(s, 1u32) > ks0 && keeper_range(s, 1u32) > kr0 && shoot_range(s, 1u32) > sr0
-    let sk1 = ai_skill(s, 1u32)
-    let tk1 = ai_tackle_prob(s, 1u32)
-    let ks1 = keeper_speed(s, 1u32)
-    let kr1 = keeper_range(s, 1u32)
-    let sr1 = shoot_range(s, 1u32)
-    s.difficulty = 2u32
-    assert ai_skill(s, 1u32) > sk1 && ai_tackle_prob(s, 1u32) > tk1
-    assert keeper_speed(s, 1u32) > ks1 && keeper_range(s, 1u32) > kr1 && shoot_range(s, 1u32) > sr1
+    let s = state_init(310)
+    s.difficulty = .Practice
+    let sk0 = ai_skill(s, 1)
+    let tk0 = ai_tackle_prob(s, 1)
+    let ks0 = keeper_speed(s, 1)
+    let kr0 = keeper_range(s, 1)
+    let sr0 = shoot_range(s, 1)
+    s.difficulty = .Normal
+    assert ai_skill(s, 1) > sk0 && ai_tackle_prob(s, 1) > tk0
+    assert keeper_speed(s, 1) > ks0 && keeper_range(s, 1) > kr0 && shoot_range(s, 1) > sr0
+    let sk1 = ai_skill(s, 1)
+    let tk1 = ai_tackle_prob(s, 1)
+    let ks1 = keeper_speed(s, 1)
+    let kr1 = keeper_range(s, 1)
+    let sr1 = shoot_range(s, 1)
+    s.difficulty = .Brutal
+    assert ai_skill(s, 1) > sk1 && ai_tackle_prob(s, 1) > tk1
+    assert keeper_speed(s, 1) > ks1 && keeper_range(s, 1) > kr1 && shoot_range(s, 1) > sr1
     // Human-team teammates use fixed club-level values regardless of CPU difficulty.
-    s.difficulty = 0u32
-    assert ai_skill(s, 0u32) == 0.92f32 && keeper_speed(s, 0u32) == 1.55f32
+    s.difficulty = .Practice
+    assert ai_skill(s, 0) == 0.92 && keeper_speed(s, 0) == 1.55
 }
 
 test "title menu directions cancel across both players" {
-    let a = state_init(305u32)
+    let a = state_init(305)
     check_tick(mut a, BTN_UP | BTN2_DOWN)
-    check_tick(mut a, 0u32)
-    assert a.menu_item == 0u32
-    let b = state_init(306u32)
-    b.menu_item = 2u32
-    b.difficulty = 1u32
+    check_tick(mut a, 0)
+    assert a.menu_item == .OnePlayer
+    let b = state_init(306)
+    b.menu_item = .Difficulty
+    b.difficulty = .Normal
     check_tick(mut b, BTN_LEFT | BTN2_RIGHT)
-    check_tick(mut b, 0u32)
-    assert b.difficulty == 1u32
+    check_tick(mut b, 0)
+    assert b.difficulty == .Normal
     // A lone direction from either player still works.
-    let c = state_init(307u32)
+    let c = state_init(307)
     check_tick(mut c, BTN2_DOWN)
-    check_tick(mut c, 0u32)
-    assert c.menu_item == 1u32
+    check_tick(mut c, 0)
+    assert c.menu_item == .TwoPlayers
 }
 
 // ---------------------------------------------------------------------------
@@ -1894,16 +1707,14 @@ test "title menu directions cancel across both players" {
 
 test "pass without the ball switches the active player from either slot" {
     for team in 0u32..2 {
-        let pass = if team == 0u32 { BTN_PASS } else { BTN2_PASS }
+        let pass = if team == VAMPIRE { BTN_PASS } else { BTN_PASS << P2_SHIFT }
         for slot in 1u32..3 {
-            let s = check_play_state(400u32 + slot, 1u32, 1u32)
+            let s = check_play_state(400 + slot, .TwoPlayer, .Normal)
             check_park_players(mut s, true)
-            s.ball = zero_ball()
-            s.ball.x = PITCH_R - 40.0f32
-            s.ball.y = PITCH_T + 20.0f32
+            s.ball = Ball { x: PITCH_R - 40.0, y: PITCH_T + 20.0 }
             s.active[team] = slot
             check_tap(mut s, pass)
-            assert s.active[team] == 3u32 - slot
+            assert s.active[team] == 3 - slot
             check_tap(mut s, pass)
             assert s.active[team] == slot
         }
@@ -1911,76 +1722,72 @@ test "pass without the ball switches the active player from either slot" {
 }
 
 // Vampire FC's slot 1 dribbles straight at the right-hand goal mouth with only the keeper home.
-priv fn check_walk_in(diff: u32, y: f32) -> State {
-    let s = check_play_state(410u32 + diff, 0u32, diff)
+priv fn check_walk_in(difficulty: Difficulty, y: f32) -> State {
+    let s = check_play_state(410 + difficulty.id(), .OnePlayer, difficulty)
     check_park_players(mut s, true)
-    s.players[3].x = PITCH_R - 18.0f32
+    s.players[3].x = PITCH_R - 18.0
     s.players[3].y = MID_Y
-    s.players[1].x = PITCH_R - 110.0f32
+    s.players[1].x = PITCH_R - 110.0
     s.players[1].y = y
-    s.ball = zero_ball()
-    s.ball.x = s.players[1].x + 8.0f32
-    s.ball.y = y
-    s.ball.owner = 1u32
+    s.ball = Ball { x: s.players[1].x + 8.0, y: y, owner: .Some(1) }
     s
 }
 
 test "the keeper smothers a dribbler who walks the Heart at goal" {
-    for diff in 0u32..3 {
+    for difficulty in [Difficulty.Practice, .Normal, .Brutal] {
         for lane in 0u32..5 {
-            let s = check_walk_in(diff, GOAL_Y0 + 12.0f32 + lane.to_f32() * 10.0f32)
+            let s = check_walk_in(difficulty, GOAL_Y0 + 12.0 + lane.to_f32() * 10.0)
             let t: u32 = 0
-            while t < 120u32 && s.ball.owner == 1u32 {
+            while t < 120 && s.ball.owner == .Some(1) {
                 check_tick(mut s, BTN_RIGHT)
                 t += 1
             }
-            assert s.ball.owner == 3u32
-            assert s.stat_saves[1] == 1u32
-            assert s.score[0] == 0u32
+            assert s.ball.owner == .Some(3)
+            assert s.stat_saves[1] == 1
+            assert s.score[0] == 0
         }
     }
 }
 
 test "the keeper leaves a dribbler alone outside the box" {
-    let s = check_walk_in(2u32, MID_Y)
-    for t in 0u32..20 {
-        check_tick(mut s, 0u32)
+    let s = check_walk_in(.Brutal, MID_Y)
+    for _ in 0..20 {
+        check_tick(mut s, 0)
     }
-    assert s.ball.owner == 1u32
-    assert absf(s.players[3].x - (PITCH_R - 18.0f32)) < 10.0f32
+    assert s.ball.owner == .Some(1)
+    assert (s.players[3].x - (PITCH_R - 18.0)).abs() < 10.0
 }
 
 test "a keeper never smothers its own team's dribbler" {
-    let s = check_walk_in(2u32, MID_Y)
-    s.players[0].x = s.ball.x + 4.0f32
+    let s = check_walk_in(.Brutal, MID_Y)
+    s.players[0].x = s.ball.x + 4.0
     s.players[0].y = s.ball.y
     keeper_smother(mut s)
-    assert s.ball.owner == 1u32
+    assert s.ball.owner == .Some(1)
 }
 
 test "the Heart keeps a bone outline against the Vampire jersey" {
-    let s = check_play_state(420u32, 0u32, 1u32)
+    let s = check_play_state(420, .OnePlayer, .Normal)
     check_park_players(mut s, true)
-    s.tick = 5u32
-    s.shake = 0u32
+    s.tick = 5
+    s.shake = 0
     s.players[1].x = MID_X
     s.players[1].y = MID_Y
-    s.ball = zero_ball()
-    s.ball.y = MID_Y - 1.0f32
-    let frame = Vec.filled<u32>(147456u64, 0u32)
+    s.ball = Ball { y: MID_Y - 1.0 }
+    let frame = check_frame()
     render_frame(s, mut frame.view_of_mut())
     let view = frame.view_of()
     // The heart's widest row spans x-4..x+4, so its outline sits one pixel beyond each side.
-    let row = (MID_Y.to_u32() - 3u32) * FRAME_W + MID_X.to_u32()
-    assert view[row - 5u32] == COL_BONE
-    assert view[row + 5u32] == COL_BONE
+    let row = (MID_Y.to_u32() - 3) * FRAME_W + MID_X.to_u32()
+    assert view[row - 5] == COL_BONE
+    assert view[row + 5] == COL_BONE
     assert view[row] == COL_CRIMSON
 }
 
 // Counts pixels in rows y0..y1 of the pitch that differ between the two rendered states.
 priv fn check_pitch_diff(a: State, b: State, y0: u32, y1: u32) -> u32 {
-    let fa = Vec.filled<u32>(147456u64, 0u32)
-    let fb = Vec.filled<u32>(147456u64, 0u32)
+    let fa = check_frame()
+    let fb = check_frame()
     render_frame(a, mut fa.view_of_mut())
     render_frame(b, mut fb.view_of_mut())
     let va = fa.view_of()
@@ -1992,30 +1799,30 @@ priv fn check_pitch_diff(a: State, b: State, y0: u32, y1: u32) -> u32 {
     diff
 }
 
-priv fn check_still_state(phase: u32, golden: u32, kicking: u32) -> State {
-    let s = state_init(430u32)
+priv fn check_still_state(phase: Phase, golden: bool, kicking: u32) -> State {
+    let s = state_init(430)
     setup_kickoff(mut s, kicking)
     s.golden = golden
     s.phase = phase
-    s.tick = 5u32
+    s.tick = 5
     s
 }
 
 test "the kickoff banner never covers the Heart or a player" {
-    for golden in 0u32..2 {
+    for golden in [false, true] {
         for kicking in 0u32..2 {
-            let live = if golden == 1u32 { PHASE_GOLDEN_GOAL } else { PHASE_PLAY }
-            let banner = check_still_state(PHASE_KICKOFF, golden, kicking)
+            let live: Phase = if golden { .GoldenGoal } else { .Play }
+            let banner = check_still_state(.Kickoff, golden, kicking)
             let open = check_still_state(live, golden, kicking)
-            assert check_pitch_diff(banner, open, 96u32, 208u32) == 0u32
-            assert check_pitch_diff(banner, open, 46u32, 258u32) > 1000u32
+            assert check_pitch_diff(banner, open, 96, 208) == 0
+            assert check_pitch_diff(banner, open, 46, 258) > 1000
         }
     }
 }
 
 test "the goal banner leaves the goal mouth and the celebration visible" {
-    let banner = check_still_state(PHASE_GOAL, 0u32, 0u32)
-    let open = check_still_state(PHASE_PLAY, 0u32, 0u32)
-    assert check_pitch_diff(banner, open, 112u32, 176u32) == 0u32
-    assert check_pitch_diff(banner, open, 40u32, 112u32) > 1000u32
+    let banner = check_still_state(.Goal, false, VAMPIRE)
+    let open = check_still_state(.Play, false, VAMPIRE)
+    assert check_pitch_diff(banner, open, 112, 176) == 0
+    assert check_pitch_diff(banner, open, 40, 112) > 1000
 }

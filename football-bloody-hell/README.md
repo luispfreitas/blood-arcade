@@ -140,23 +140,23 @@ reproduce them; step timing is hardware-dependent and reported, not asserted.
 
 | measurement | result |
 |---|---|
-| wasm artifact | `web/football-bloody-hell.wasm` — **176,416 bytes raw**, **59,806 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 59,194 bytes) |
+| wasm artifact | `web/football-bloody-hell.wasm` — **137,387 bytes raw**, **50,639 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 50,247 bytes) |
 | imports / exports | **0 imports**, 24 wasm exports (19 `fbh_*` + `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`) |
-| Blood state size | 4,460-byte flat fixed-size `State` behind a checked `std.hot` handle |
-| `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.073 ms, **avg 0.089–0.090 ms** across runs, p50 0.082–0.084 ms, p95 0.121–0.122 ms, max 0.16–0.27 ms (≈11,100–11,200 fps equivalent; report-only) |
+| Blood state size | 4,452-byte flat fixed-size `State` behind a checked `std.hot` handle |
+| `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.060–0.061 ms, **avg 0.074–0.076 ms** across runs, p50 0.069–0.071 ms, p95 0.105–0.108 ms, max 0.12–0.13 ms (≈13,100–13,500 fps equivalent; report-only) |
 | Browser step time reported by shell (`window.__fbh.stepTimeMs()`) | ~0.18–0.24 ms in headless Chromium |
-| startup | module compile ~0.32–0.36 ms, instantiate ~0.05 ms, alloc+create+reset ~0.09–0.15 ms in Node; page ready in headless Chromium within ~0.5 s |
+| startup | module compile ~0.28–0.32 ms, instantiate ~0.05 ms, alloc+create+reset ~0.09–0.16 ms in Node; page ready in headless Chromium within ~0.5 s |
 | audio cadence | 546 or 547 stereo frames every tick (32,768 Hz); 34/34 smoke checks including 541 consecutive 60-tick windows all summing to 32,768 frames within a reset epoch; muted ticks are all-zero with unchanged hashes and counts |
 | audio signal (smoke run) | nonzero on every scripted tick; peak ~18,400 of 32,767; 0 clipped samples in Blood tests; mute verified byte-zero |
 | `blood check` / `blood lint` | ok / **0 findings** |
-| `blood test` (dev and `--release`) | **45 passed, 0 failed, 0 skipped** |
+| `blood test` (dev and `--release`) | **46 passed, 0 failed, 0 skipped** |
 | `scripts/smoke.mjs` | **34 passed, 0 failed, 0 warnings, 0 skipped** (zero imports, 600 scripted ticks, 900-tick determinism, scripted Practice goal reached, mute/setter/pause/slice contracts, memory unchanged across 600 steps) |
 | `scripts/browser-test.mjs` | **42 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 10 total requests all same-origin (0 external) |
 | screenshots | full-page browser captures: `docs/screenshots/title.png`, `playing.png`, `paused.png`, `mobile.png`, `mobile-playing.png` from headless Chromium at 1360×900 and 390×844 touch contexts; direct 512×288 framebuffer captures: `frame-title.png`, `frame-play.png`, `frame-goal.png`, `frame-rage.png`, `frame-result.png`, `frame-halftime.png`, `frame-bloodmoon.png` from `node scripts/capture-frames.mjs` |
 
-The wasm raw size is above the brief's rough "≤150 KB" aim but remains small (about 60 KB over
-the wire gzipped) with zero imports; no wasm-opt post-processing is applied. See "Honest
-limitations".
+The wasm raw size is inside the brief's rough "≤150 KB" aim (about 50 KB over the wire gzipped)
+with zero imports; no wasm-opt post-processing is applied, and `blood build --release` output is
+committed as-is.
 
 ---
 
@@ -261,8 +261,8 @@ the existing `public/shared.js` / `public/app.js` conventions.
 
 ## Tests and verification coverage
 
-- **Blood unit/integration tests (`game/game_tests.blood`, 45 tests, dev + release):** ABI
-  constants and state size; reset/start-match/rematch determinism and seed sensitivity; mute
+- **Blood unit/integration tests (`game/game_tests.blood`, 46 tests, dev + release):** ABI
+  constants, enum numbers and state size; reset/start-match/rematch determinism and seed sensitivity; mute
   hash-invariance and zero audio; 60-tick audio cadence / no clipping; player and ball bounds
   under random play plus wall bounces; scoring only in live play, both teams scoring, no score
   decrement; no goals outside live phases; half-time swap/auto-resume/skip and 30/31-tick
@@ -321,9 +321,6 @@ the existing `public/shared.js` / `public/app.js` conventions.
 - **Kickoff order:** Vampire FC kicks off the first half and a Blood Moon golden goal; Plasma FC
   kicks off the second half. Bot mirror matches were sensitive to bot policy; no human 2P
   fairness trial was run.
-- **wasm raw size is 176,416 B**, above the brief's rough ≤150 KB aim (~60 KB gzip-9; 59,194 B with system `gzip -9 -n`). It is
-  still zero-import and fast. No wasm-opt pass is used; `blood build --release` output is committed
-  as-is.
 - **2P on touch is not supported:** the touch pad is P1-only and 2P needs a keyboard (Numpad).
   The title menu still allows selecting 2P on a touch-only device (the mode is playable only with
   a keyboard attached). No gamepad input is implemented.

@@ -1,422 +1,496 @@
 /// Shared constants, fixed-size state records and the canonical RNG for
-/// Football: Bloody Hell! Everything is plain Copy data so the hot step loop
+/// Football: Bloody Hell! Everything is plain data so the hot step loop
 /// never touches the heap.
 namespace football_bloody_hell
 
-pub const FRAME_W: u32 = 512u32
-pub const FRAME_H: u32 = 288u32
-pub const FRAME_WORDS: u32 = 147456u32
-pub const AUDIO_RATE: u32 = 32768u32
-pub const AUDIO_MAX_FRAMES: u32 = 1024u32
-pub const AUDIO_MAX_SAMPLES: u32 = 2048u32
-
-// Phase ids (docs/ABI.md).
-pub const PHASE_TITLE: u32 = 0u32
-pub const PHASE_KICKOFF: u32 = 1u32
-pub const PHASE_PLAY: u32 = 2u32
-pub const PHASE_GOAL: u32 = 3u32
-pub const PHASE_HALF_TIME: u32 = 4u32
-pub const PHASE_RESULT: u32 = 5u32
-pub const PHASE_PAUSED: u32 = 6u32
-pub const PHASE_GOLDEN_GOAL: u32 = 7u32
+priv const FRAME_W: u32 = 512
+priv const FRAME_H: u32 = 288
+priv const FRAME_WORDS: u32 = FRAME_W * FRAME_H
+priv const AUDIO_RATE: u32 = 32768
+priv const AUDIO_MAX_FRAMES: u32 = 1024
 
 // Match timing (ticks at 60 Hz).
-pub const HALF_TICKS: u32 = 2700u32
-pub const KICKOFF_TICKS: u32 = 75u32
-pub const GOAL_TICKS: u32 = 120u32
-pub const HALF_TIME_TICKS: u32 = 180u32
-pub const HALF_TIME_SKIP_AFTER: u32 = 30u32
-pub const RAGE_TICKS: u32 = 360u32
-pub const RAGE_MULT: f32 = 1.30f32
-pub const BLOOD_MAX: u32 = 1000u32
-pub const FIRST_TO: u32 = 5u32
-pub const BLOOD_BAG_RESPAWN_TICKS: u32 = 720u32
-pub const BUTTON_MASK: u32 = 0xfffffu32
-pub const CONFIRM_MASK: u32 = 16u32 | 256u32 | 524288u32
+priv const HALF_TICKS: u32 = 2700
+priv const KICKOFF_TICKS: u32 = 75
+priv const GOAL_TICKS: u32 = 120
+priv const HALF_TIME_TICKS: u32 = 180
+priv const HALF_TIME_SKIP_AFTER: u32 = 30
+priv const RAGE_TICKS: u32 = 360
+priv const RAGE_MULT: f32 = 1.30
+priv const BLOOD_MAX: u32 = 1000
+priv const FIRST_TO: u32 = 5
+priv const BLOOD_BAG_RESPAWN_TICKS: u32 = 720
 
-// Fixed team sizes.
-pub const PLAYER_COUNT: u32 = 6u32
-pub const BALL_NONE: u32 = 6u32
-pub const BAG_COUNT: u32 = 1u32
+// Teams index every `[_; 2]` in State. Player `team * TEAM_SIZE + slot` is that team's `slot`:
+// the keeper, then outfielders 1 and 2.
+priv const VAMPIRE: u32 = 0
+priv const PLASMA: u32 = 1
+priv const TEAM_SIZE: u32 = 3
+priv const PLAYER_COUNT: u32 = 6
+priv const KEEPER: u32 = 0
 
-// Input bits (docs/ABI.md).
-pub const BTN_UP: u32 = 1u32
-pub const BTN_DOWN: u32 = 2u32
-pub const BTN_LEFT: u32 = 4u32
-pub const BTN_RIGHT: u32 = 8u32
-pub const BTN_SHOOT: u32 = 16u32
-pub const BTN_PASS: u32 = 32u32
-pub const BTN_TACKLE: u32 = 64u32
-pub const BTN_RAGE: u32 = 128u32
-pub const BTN_START: u32 = 256u32
-pub const BTN_PAUSE: u32 = 512u32
-pub const BTN_MUTE: u32 = 1024u32
-pub const P2_SHIFT: u32 = 11u32
-pub const BTN2_UP: u32 = 2048u32
-pub const BTN2_DOWN: u32 = 4096u32
-pub const BTN2_LEFT: u32 = 8192u32
-pub const BTN2_RIGHT: u32 = 16384u32
-pub const BTN2_SHOOT: u32 = 32768u32
-pub const BTN2_PASS: u32 = 65536u32
-pub const BTN2_TACKLE: u32 = 131072u32
-pub const BTN2_RAGE: u32 = 262144u32
-pub const BTN2_START: u32 = 524288u32
+// Input bits (docs/ABI.md). Player 2 repeats player 1's first nine bits, P2_SHIFT higher.
+priv const BUTTON_MASK: u32 = 0xfffff
+priv const BTN_UP: u32 = 1
+priv const BTN_DOWN: u32 = 2
+priv const BTN_LEFT: u32 = 4
+priv const BTN_RIGHT: u32 = 8
+priv const BTN_SHOOT: u32 = 16
+priv const BTN_PASS: u32 = 32
+priv const BTN_TACKLE: u32 = 64
+priv const BTN_RAGE: u32 = 128
+priv const BTN_START: u32 = 256
+priv const BTN_PAUSE: u32 = 512
+priv const BTN_MUTE: u32 = 1024
+priv const P2_SHIFT: u32 = 11
+priv const BTN2_UP: u32 = BTN_UP << P2_SHIFT
+priv const BTN2_DOWN: u32 = BTN_DOWN << P2_SHIFT
+priv const BTN2_LEFT: u32 = BTN_LEFT << P2_SHIFT
+priv const BTN2_RIGHT: u32 = BTN_RIGHT << P2_SHIFT
+priv const BTN2_RAGE: u32 = BTN_RAGE << P2_SHIFT
+priv const BTN2_START: u32 = BTN_START << P2_SHIFT
+priv const CONFIRM_MASK: u32 = BTN_SHOOT | BTN_START | BTN2_START
 
 // Pitch geometry in logical pixels.
-pub const PITCH_L: f32 = 36.0f32
-pub const PITCH_R: f32 = 476.0f32
-pub const PITCH_T: f32 = 46.0f32
-pub const PITCH_B: f32 = 258.0f32
-pub const MID_X: f32 = 256.0f32
-pub const MID_Y: f32 = 152.0f32
-pub const GOAL_Y0: f32 = 120.0f32
-pub const GOAL_Y1: f32 = 184.0f32
-pub const GOAL_DEPTH: f32 = 14.0f32
-pub const BALL_R: f32 = 4.2f32
-pub const PLAYER_R: f32 = 6.0f32
+priv const PITCH_L: f32 = 36.0
+priv const PITCH_R: f32 = 476.0
+priv const PITCH_T: f32 = 46.0
+priv const PITCH_B: f32 = 258.0
+priv const MID_X: f32 = 256.0
+priv const MID_Y: f32 = 152.0
+priv const GOAL_Y0: f32 = 120.0
+priv const GOAL_Y1: f32 = 184.0
+priv const GOAL_DEPTH: f32 = 14.0
+priv const BALL_R: f32 = 4.2
+priv const PLAYER_R: f32 = 6.0
 // How close the Heart must be for a keeper to catch it or smother a dribbler.
-pub const KEEPER_REACH: f32 = 9.5f32
-
+priv const KEEPER_REACH: f32 = 9.5
 
 // Palette (RGBA little-endian u32: R | G<<8 | B<<16 | 0xFF<<24).
-pub const COL_BG: u32 = 0xff09050au32
-pub const COL_PANEL: u32 = 0xff100a16u32
-pub const COL_PANEL_EDGE: u32 = 0xff24147au32
-pub const COL_BLACK: u32 = 0xff0b0712u32
-pub const COL_DEEP: u32 = 0xff0e072au32
-pub const COL_TURF_A: u32 = 0xff1c143au32
-pub const COL_TURF_B: u32 = 0xff18102fu32
-pub const COL_TURF_VEIN: u32 = 0xff261a52u32
-pub const COL_TURF_GA: u32 = 0xff16104cu32
-pub const COL_TURF_GB: u32 = 0xff100b3du32
-pub const COL_TURF_VEIN_G: u32 = 0xff2a2074u32
-pub const COL_LINE: u32 = 0xfffff08fu32
-pub const COL_LINE_DIM: u32 = 0xffa88f3fu32
-pub const COL_LINE_GOLD: u32 = 0xff60b0ffu32
-pub const COL_CRIMSON: u32 = 0xff3018d0u32
-pub const COL_CRIMSON_DARK: u32 = 0xff1e0e7au32
-pub const COL_BLOOD_A: u32 = 0xff3018d0u32
-pub const COL_BLOOD_B: u32 = 0xff220f8au32
-pub const COL_BLOOD_BRIGHT: u32 = 0xff5544ffu32
-pub const COL_BONE: u32 = 0xffd0e6f2u32
-pub const COL_BONE_DIM: u32 = 0xff90a8b8u32
-pub const COL_CYAN: u32 = 0xfff0e04cu32
-pub const COL_CYAN_DARK: u32 = 0xff967a1cu32
-pub const COL_PLASMA_A: u32 = 0xfff0e04cu32
-pub const COL_PLASMA_B: u32 = 0xffd0e6f2u32
-pub const COL_AMBER: u32 = 0xff4ac2ffu32
-pub const COL_GOLD: u32 = 0xff6ad8ffu32
-pub const COL_WHITE: u32 = 0xffffffffu32
-pub const COL_PINK: u32 = 0xff8a6affu32
-pub const COL_PURPLE: u32 = 0xff30104au32
-pub const COL_MOON: u32 = 0xff3a3ac8u32
-pub const COL_MOON_DARK: u32 = 0xff20145au32
-pub const COL_STAND_A: u32 = 0xff100a1au32
-pub const COL_STAND_B: u32 = 0xff181024u32
+priv const COL_BG: u32 = 0xff09050a
+priv const COL_PANEL: u32 = 0xff100a16
+priv const COL_PANEL_EDGE: u32 = 0xff24147a
+priv const COL_BLACK: u32 = 0xff0b0712
+priv const COL_DEEP: u32 = 0xff0e072a
+priv const COL_TURF_A: u32 = 0xff1c143a
+priv const COL_TURF_B: u32 = 0xff18102f
+priv const COL_TURF_VEIN: u32 = 0xff261a52
+priv const COL_TURF_GA: u32 = 0xff16104c
+priv const COL_TURF_GB: u32 = 0xff100b3d
+priv const COL_TURF_VEIN_G: u32 = 0xff2a2074
+priv const COL_LINE: u32 = 0xfffff08f
+priv const COL_LINE_DIM: u32 = 0xffa88f3f
+priv const COL_LINE_GOLD: u32 = 0xff60b0ff
+priv const COL_CRIMSON: u32 = 0xff3018d0
+priv const COL_CRIMSON_DARK: u32 = 0xff1e0e7a
+priv const COL_BLOOD_A: u32 = 0xff3018d0
+priv const COL_BLOOD_B: u32 = 0xff220f8a
+priv const COL_BLOOD_BRIGHT: u32 = 0xff5544ff
+priv const COL_BONE: u32 = 0xffd0e6f2
+priv const COL_BONE_DIM: u32 = 0xff90a8b8
+priv const COL_CYAN: u32 = 0xfff0e04c
+priv const COL_CYAN_DARK: u32 = 0xff967a1c
+priv const COL_PLASMA_A: u32 = 0xfff0e04c
+priv const COL_AMBER: u32 = 0xff4ac2ff
+priv const COL_GOLD: u32 = 0xff6ad8ff
+priv const COL_WHITE: u32 = 0xffffffff
+priv const COL_PINK: u32 = 0xff8a6aff
+priv const COL_MOON: u32 = 0xff3a3ac8
+priv const COL_MOON_DARK: u32 = 0xff20145a
+priv const COL_STAND_A: u32 = 0xff100a1a
+priv const COL_STAND_B: u32 = 0xff181024
 
-// Commentary ids.
-pub const C_NONE: u32 = 0u32
-pub const C_KICKOFF: u32 = 1u32
-pub const C_VENOM: u32 = 2u32
-pub const C_NOBLOOD: u32 = 3u32
-pub const C_CLOT: u32 = 4u32
-pub const C_PLASMA: u32 = 5u32
-pub const C_BHELL: u32 = 6u32
-pub const C_BLOODMOON: u32 = 7u32
-pub const C_SAVE: u32 = 8u32
-pub const C_ERUPTS: u32 = 9u32
-pub const C_FANG: u32 = 10u32
-pub const C_BAG: u32 = 11u32
-pub const C_HALFTIME: u32 = 12u32
-pub const C_SECOND: u32 = 13u32
-pub const C_FULLTIME: u32 = 14u32
-pub const C_GOLDENWIN: u32 = 15u32
-pub const C_IDLE0: u32 = 16u32
-pub const C_IDLE1: u32 = 17u32
-pub const C_IDLE2: u32 = 18u32
+// Effect pool sizes; they match the array lengths in State.
+priv const PARTICLE_COUNT: u32 = 72
+priv const STAIN_COUNT: u32 = 36
+priv const TRAIL_COUNT: u32 = 14
+priv const VOICE_COUNT: u32 = 10
 
-// Effect pool sizes.
-pub const PARTICLE_COUNT: u32 = 72u32
-pub const STAIN_COUNT: u32 = 36u32
-pub const TRAIL_COUNT: u32 = 14u32
-pub const VOICE_COUNT: u32 = 10u32
+@derive(Copy, Eq)
+pub enum Phase { Title, Kickoff, Play, Goal, HalfTime, Result, Paused, GoldenGoal }
+
+/// The phase number in docs/ABI.md.
+pub fn Phase.id(p: Phase) -> u32 {
+    match p {
+        .Title => 0,
+        .Kickoff => 1,
+        .Play => 2,
+        .Goal => 3,
+        .HalfTime => 4,
+        .Result => 5,
+        .Paused => 6,
+        .GoldenGoal => 7,
+    }
+}
+
+/// Whether the Heart is live: goals count, and the clock and rage run.
+pub fn Phase.is_live(p: Phase) -> bool { p is .Play | .GoldenGoal }
+
+pub fn Phase.in_match(p: Phase) -> bool { !(p is .Title | .Result) }
+
+@derive(Copy, Eq)
+pub enum Mode { OnePlayer, TwoPlayer }
+
+/// The mode number in docs/ABI.md.
+pub fn Mode.id(m: Mode) -> u32 {
+    match m {
+        .OnePlayer => 0,
+        .TwoPlayer => 1,
+    }
+}
+
+pub fn Mode.from_id(id: u32) -> Option<Mode> {
+    match id {
+        0 => .Some(.OnePlayer),
+        1 => .Some(.TwoPlayer),
+        _ => .None,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Difficulty { Practice, Normal, Brutal }
+
+/// The difficulty number in docs/ABI.md.
+pub fn Difficulty.id(d: Difficulty) -> u32 {
+    match d {
+        .Practice => 0,
+        .Normal => 1,
+        .Brutal => 2,
+    }
+}
+
+pub fn Difficulty.from_id(id: u32) -> Option<Difficulty> {
+    match id {
+        0 => .Some(.Practice),
+        1 => .Some(.Normal),
+        2 => .Some(.Brutal),
+        _ => .None,
+    }
+}
+
+/// The next harder setting, wrapping from Brutal to Practice.
+pub fn Difficulty.next(d: Difficulty) -> Difficulty {
+    match d {
+        .Practice => .Normal,
+        .Normal => .Brutal,
+        .Brutal => .Practice,
+    }
+}
+
+pub fn Difficulty.previous(d: Difficulty) -> Difficulty { d.next().next() }
+
+/// Picks the tuning value for this difficulty.
+pub fn Difficulty.pick(d: Difficulty, practice: f32, normal: f32, brutal: f32) -> f32 {
+    match d {
+        .Practice => practice,
+        .Normal => normal,
+        .Brutal => brutal,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum MenuItem { OnePlayer, TwoPlayers, Difficulty }
+
+pub fn MenuItem.id(m: MenuItem) -> u32 {
+    match m {
+        .OnePlayer => 0,
+        .TwoPlayers => 1,
+        .Difficulty => 2,
+    }
+}
+
+pub fn MenuItem.next(m: MenuItem) -> MenuItem {
+    match m {
+        .OnePlayer => .TwoPlayers,
+        .TwoPlayers => .Difficulty,
+        .Difficulty => .OnePlayer,
+    }
+}
+
+pub fn MenuItem.previous(m: MenuItem) -> MenuItem { m.next().next() }
+
+/// What the commentator is shouting about.
+@derive(Copy, Eq)
+pub enum Commentary {
+    Kickoff,
+    Venom,
+    NoBlood,
+    Clot,
+    Plasma,
+    BloodyHell,
+    BloodMoon,
+    Save,
+    Erupts,
+    FangTastic,
+    Bag,
+    HalfTime,
+    SecondHalf,
+    FullTime,
+    GoldenGoal,
+}
+
+/// Stable number for the state hash, where 0 means silence.
+pub fn Commentary.id(c: Commentary) -> u32 {
+    match c {
+        .Kickoff => 1,
+        .Venom => 2,
+        .NoBlood => 3,
+        .Clot => 4,
+        .Plasma => 5,
+        .BloodyHell => 6,
+        .BloodMoon => 7,
+        .Save => 8,
+        .Erupts => 9,
+        .FangTastic => 10,
+        .Bag => 11,
+        .HalfTime => 12,
+        .SecondHalf => 13,
+        .FullTime => 14,
+        .GoldenGoal => 15,
+    }
+}
 
 pub struct Player {
-    x: f32
-    y: f32
-    vx: f32
-    vy: f32
-    face_x: f32
-    face_y: f32
-    charge: f32
-    ai_charge: f32
-    anim: f32
-    tackle_dx: f32
-    tackle_dy: f32
-    team: u32
-    slot: u32
-    charging: u32
-    charge_ticks: u32
-    tackle_cd: u32
-    tackle_ticks: u32
-    stun: u32
-    kick_anim: u32
-    hold: u32
-    ai_timer: u32
-    flash: u32
+    x: f32 = 0.0
+    y: f32 = 0.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    face_x: f32 = 1.0
+    face_y: f32 = 0.0
+    charge: f32 = 0.0
+    ai_charge: f32 = 0.0
+    anim: f32 = 0.0
+    tackle_dx: f32 = 0.0
+    tackle_dy: f32 = 0.0
+    team: u32 = VAMPIRE
+    slot: u32 = KEEPER
+    charging: bool = false
+    charge_ticks: u32 = 0
+    tackle_cd: u32 = 0
+    tackle_ticks: u32 = 0
+    stun: u32 = 0
+    kick_anim: u32 = 0
+    hold: u32 = 0
+    ai_timer: u32 = 0
+    flash: u32 = 0
+}
+
+pub fn Player.is_keeper(p: Player) -> bool { p.slot == KEEPER }
+
+/// Starts a fresh shot charge.
+pub fn Player.start_charge(mut p: Player) {
+    p.clear_charge()
+    p.charging = true
+}
+
+pub fn Player.clear_charge(mut p: Player) {
+    p.charging = false
+    p.charge = 0.0
+    p.charge_ticks = 0
+}
+
+/// Stops the player dead and drops any charge or tackle in progress.
+pub fn Player.halt(mut p: Player) {
+    p.vx = 0.0
+    p.vy = 0.0
+    p.tackle_ticks = 0
+    p.clear_charge()
 }
 
 @derive(Copy)
 pub struct Ball {
-    x: f32
-    y: f32
-    vx: f32
-    vy: f32
-    owner: u32
-    lock_player: u32
-    lock_ticks: u32
-    rocket: u32
-    last_team: u32
+    x: f32 = MID_X
+    y: f32 = MID_Y
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    /// Index of the player in possession.
+    owner: Option<u32> = .None
+    /// The player who cannot touch the Heart for `lock_ticks`, because they just played it.
+    lock_player: Option<u32> = .None
+    lock_ticks: u32 = 0
+    rocket: u32 = 0
+    last_team: Option<u32> = .None
+}
+
+pub fn Ball.is_locked_for(b: Ball, player: u32) -> bool {
+    b.lock_ticks > 0 && b.lock_player == .Some(player)
 }
 
 @derive(Copy)
 pub struct Particle {
-    x: f32
-    y: f32
-    vx: f32
-    vy: f32
-    life: u32
-    max_life: u32
-    color: u32
-    size: u32
+    x: f32 = 0.0
+    y: f32 = 0.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    life: u32 = 0
+    max_life: u32 = 1
+    color: u32 = 0
+    size: u32 = 1
 }
 
 @derive(Copy)
 pub struct Stain {
-    x: f32
-    y: f32
-    r: f32
-    life: u32
-    max_life: u32
-    seed: u32
+    x: f32 = 0.0
+    y: f32 = 0.0
+    r: f32 = 0.0
+    life: u32 = 0
+    max_life: u32 = 1
+    seed: u32 = 0
 }
 
 @derive(Copy)
 pub struct Trail {
-    x: f32
-    y: f32
+    x: f32 = 0.0
+    y: f32 = 0.0
 }
 
+@derive(Copy, Eq)
+pub enum Voice.Kind { Sweep, Noise, Whistle, Arpeggio, Thump }
+
+/// Stable number for the state hash, where 0 means a free voice.
+pub fn Voice.Kind.id(k: Voice.Kind) -> u32 {
+    match k {
+        .Sweep => 1,
+        .Noise => 2,
+        .Whistle => 3,
+        .Arpeggio => 4,
+        .Thump => 5,
+    }
+}
+
+/// One synth voice; a voice with no kind is free.
 @derive(Copy)
 pub struct Voice {
-    kind: u32
-    t: u32
-    len: u32
-    amp: i32
-    f0: u32
-    f1: u32
-    phase: u32
-    seed: u32
-    pan: i32
+    kind: Option<Voice.Kind> = .None
+    t: u32 = 0
+    len: u32 = 0
+    amp: i32 = 0
+    f0: u32 = 0
+    f1: u32 = 0
+    phase: u32 = 0
+    seed: u32 = 0
+    pan: i32 = 0
 }
 
+/// Everything the game knows. The defaults are the title screen of a fresh reset.
 pub struct State {
     base_seed: u32
-    match_seed: u32
-    match_serial: u32
+    match_seed: u32 = 0
+    match_serial: u32 = 0
     rng: u32
-    tick: u32
-    step_in_phase: u32
-    phase: u32
-    paused_from: u32
-    buttons: u32
-    prev_buttons: u32
-    muted: u32
-    mode: u32
-    difficulty: u32
-    menu_item: u32
-    score: [u32; 2]
-    half: u32
-    clock: u32
-    kickoff_team: u32
-    goal_team: u32
-    golden: u32
-    match_over: u32
-    dir: [f32; 2]
-    active: [u32; 2]
-    blood: [u32; 2]
-    rage: [u32; 2]
-    ai_rage_wait: u32
-    poss_team: u32
-    poss_ticks: u32
-    players: [Player; 6]
-    ball: Ball
-    bag_x: f32
-    bag_y: f32
-    bag_active: u32
-    bag_timer: u32
-    bag_respawn: u32
-    particles: [Particle; 72]
-    p_cursor: u32
-    stains: [Stain; 36]
-    stain_cursor: u32
-    trail: [Trail; 14]
-    trail_head: u32
-    trail_count: u32
-    shake: u32
-    hitstop: u32
-    commentary_id: u32
-    commentary_timer: u32
-    stat_shots: [u32; 2]
-    stat_tackles: [u32; 2]
-    stat_saves: [u32; 2]
-    // Audio synthesis state (excluded from the canonical state hash).
-    audio_frac: u32
-    voices: [Voice; 10]
-    noise_l: u32
-    noise_r: u32
-    crowd_l: i32
-    crowd_r: i32
-    crowd_amp: i32
-    crowd_swell: i32
-    heart_timer: u32
-    dub_timer: u32
-    music_timer: u32
-    music_step: u32
-    music_beat: u32
+    tick: u32 = 0
+    step_in_phase: u32 = 0
+    phase: Phase = .Title
+    paused_from: Phase = .Play
+    buttons: u32 = 0
+    prev_buttons: u32 = 0
+    muted: bool = false
+    mode: Mode = .OnePlayer
+    difficulty: Difficulty = .Normal
+    menu_item: MenuItem = .OnePlayer
+    score: [u32; 2] = [0, 0]
+    half: u32 = 1
+    clock: u32 = 0
+    kickoff_team: u32 = VAMPIRE
+    goal_team: Option<u32> = .None
+    golden: bool = false
+    match_over: bool = false
+    /// Attack direction along x: 1.0 is right, -1.0 is left.
+    dir: [f32; 2] = [1.0, -1.0]
+    /// Slot of the outfielder each human controls.
+    active: [u32; 2] = [1, 1]
+    blood: [u32; 2] = [0, 0]
+    rage: [u32; 2] = [0, 0]
+    ai_rage_wait: u32 = 0
+    poss_team: Option<u32> = .None
+    poss_ticks: u32 = 0
+    players: [Player; 6] = [Player {}, Player {}, Player {}, Player {}, Player {}, Player {}]
+    ball: Ball = Ball {}
+    bag_x: f32 = 160.0
+    bag_y: f32 = 104.0
+    bag_active: bool = false
+    bag_timer: u32 = 0
+    bag_respawn: u32 = 0
+    particles: [Particle; 72] = [Particle {}; 72]
+    p_cursor: u32 = 0
+    stains: [Stain; 36] = [Stain {}; 36]
+    stain_cursor: u32 = 0
+    trail: [Trail; 14] = [Trail {}; 14]
+    trail_head: u32 = 0
+    trail_count: u32 = 0
+    shake: u32 = 0
+    hitstop: u32 = 0
+    commentary: Option<Commentary> = .None
+    commentary_timer: u32 = 0
+    stat_shots: [u32; 2] = [0, 0]
+    stat_tackles: [u32; 2] = [0, 0]
+    stat_saves: [u32; 2] = [0, 0]
+    // Audio synthesis state.
+    audio_frac: u32 = 0
+    voices: [Voice; 10] = [Voice {}; 10]
+    noise_l: u32 = 0x12345678
+    noise_r: u32 = 0x9abcdef1
+    crowd_l: i32 = 0
+    crowd_r: i32 = 0
+    crowd_amp: i32 = 0
+    crowd_swell: i32 = 0
+    heart_timer: u32 = 24
+    dub_timer: u32 = 0
+    music_timer: u32 = 2
+    music_step: u32 = 0
+    music_beat: u32 = 0
 }
 
-@derive(Copy)
-pub struct BallSnapshot {
-    x: f32
-    y: f32
+pub fn State.is_raging(s: State) -> bool { s.rage[VAMPIRE] > 0 || s.rage[PLASMA] > 0 }
+
+/// Counts a timer down, stopping at zero.
+priv fn tick_down(mut timer: u32) {
+    if timer > 0 { timer -= 1 }
 }
 
-pub fn zero_player() -> Player {
-    Player {
-        x: 0.0f32,
-        y: 0.0f32,
-        vx: 0.0f32,
-        vy: 0.0f32,
-        face_x: 1.0f32,
-        face_y: 0.0f32,
-        charge: 0.0f32,
-        ai_charge: 0.0f32,
-        anim: 0.0f32,
-        tackle_dx: 0.0f32,
-        tackle_dy: 0.0f32,
-        team: 0u32,
-        slot: 0u32,
-        charging: 0u32,
-        charge_ticks: 0u32,
-        tackle_cd: 0u32,
-        tackle_ticks: 0u32,
-        stun: 0u32,
-        kick_anim: 0u32,
-        hold: 0u32,
-        ai_timer: 0u32,
-        flash: 0u32,
-    }
+priv fn other_team(team: u32) -> u32 { PLASMA - team }
+
+priv fn pack_rgb(r: u32, g: u32, b: u32) -> u32 {
+    (r & 255) | ((g & 255) << 8) | ((b & 255) << 16) | 0xff000000
 }
 
-pub fn zero_ball() -> Ball {
-    Ball {
-        x: MID_X,
-        y: MID_Y,
-        vx: 0.0f32,
-        vy: 0.0f32,
-        owner: BALL_NONE,
-        lock_player: BALL_NONE,
-        lock_ticks: 0u32,
-        rocket: 0u32,
-        last_team: 2u32,
-    }
-}
-
-pub fn zero_particle() -> Particle {
-    Particle { x: 0.0f32, y: 0.0f32, vx: 0.0f32, vy: 0.0f32, life: 0u32, max_life: 1u32, color: 0u32, size: 1u32 }
-}
-
-pub fn zero_stain() -> Stain {
-    Stain { x: 0.0f32, y: 0.0f32, r: 0.0f32, life: 0u32, max_life: 1u32, seed: 0u32 }
-}
-
-pub fn zero_trail() -> Trail {
-    Trail { x: 0.0f32, y: 0.0f32 }
-}
-
-pub fn zero_voice() -> Voice {
-    Voice { kind: 0u32, t: 0u32, len: 0u32, amp: 0i32, f0: 0u32, f1: 0u32, phase: 0u32, seed: 0u32, pan: 0i32 }
-}
-
-pub fn clampf(v: f32, lo: f32, hi: f32) -> f32 {
-    if v < lo { lo } else if v > hi { hi } else { v }
-}
-
-pub fn absf(v: f32) -> f32 {
-    if v < 0.0f32 { -v } else { v }
-}
-
-pub fn minf(a: f32, b: f32) -> f32 {
-    if a < b { a } else { b }
-}
-
-pub fn maxf(a: f32, b: f32) -> f32 {
-    if a > b { a } else { b }
-}
-
-pub fn clamp_i(v: i32, lo: i32, hi: i32) -> i32 {
-    if v < lo { lo } else if v > hi { hi } else { v }
-}
-
-pub fn abs_i(v: i32) -> i32 {
-    if v < 0i32 { -v } else { v }
-}
-
-pub fn min_u32(a: u32, b: u32) -> u32 {
-    if a < b { a } else { b }
-}
-
-pub fn max_u32(a: u32, b: u32) -> u32 {
-    if a > b { a } else { b }
-}
-
-
-pub fn pack_rgb(r: u32, g: u32, b: u32) -> u32 {
-    (r & 255u32) | ((g & 255u32) << 8u32) | ((b & 255u32) << 16u32) | 0xff000000u32
-}
-
-pub fn scale_color(c: u32, num: u32, den: u32) -> u32 {
-    let r = ((c & 255u32) * num) / den
-    let g = (((c >> 8u32) & 255u32) * num) / den
-    let b = (((c >> 16u32) & 255u32) * num) / den
+priv fn scale_color(c: u32, num: u32, den: u32) -> u32 {
+    let r = ((c & 255) * num) / den
+    let g = (((c >> 8) & 255) * num) / den
+    let b = (((c >> 16) & 255) * num) / den
     pack_rgb(r, g, b)
 }
 
 /// FNV-1a 64 mixing helpers; wrapping arithmetic on purpose.
 @overflow(wrap)
-pub fn fnv_u32(h: u64, v: u32) -> u64 {
-    let x = h ^ v.to_u64()
-    x * 0x100000001b3u64
+priv fn fnv_u32(h: u64, v: u32) -> u64 {
+    (h ^ v.to_u64()) * 0x100000001b3
 }
 
-pub fn fnv_f32(h: u64, v: f32) -> u64 {
-    let bits = v.to_bits()
-    fnv_u32(h, bits)
+/// Mixes several words in order.
+priv fn fnv_words(h: u64, words: [u32]) -> u64 {
+    let mixed = h
+    for word in words { mixed = fnv_u32(mixed, word) }
+    mixed
+}
+
+/// Mixes several floats in order, by their bits.
+priv fn fnv_floats(h: u64, values: [f32]) -> u64 {
+    let mixed = h
+    for value in values { mixed = fnv_u32(mixed, value.to_bits()) }
+    mixed
 }
 
 @overflow(wrap)
-pub fn rng_step(x: u32) -> u32 {
-    let y = if x == 0u32 { 0x6d2b79f5u32 } else { x }
-    y ^ (y << 13u32) ^ (y >> 17u32) ^ (y << 5u32)
+priv fn rng_step(x: u32) -> u32 {
+    let y = if x == 0 { 0x6d2b79f5 } else { x }
+    y ^ (y << 13) ^ (y >> 17) ^ (y << 5)
 }
 
 @overflow(wrap)
-pub fn seed_mix(seed: u32, serial: u32) -> u32 {
-    let x = seed ^ 0x9e3779b9u32
-    x = x ^ (serial.wrapping_mul(0x85ebca6bu32))
-    x = rng_step(x)
-    x = rng_step(x)
-    x = x ^ (x >> 15u32) ^ (x << 2u32)
-    if x == 0u32 { 0x2545f491u32 } else { x }
+priv fn seed_mix(seed: u32, serial: u32) -> u32 {
+    let x = seed ^ 0x9e3779b9 ^ serial.wrapping_mul(0x85ebca6b)
+    x = rng_step(rng_step(x))
+    x = x ^ (x >> 15) ^ (x << 2)
+    if x == 0 { 0x2545f491 } else { x }
 }
