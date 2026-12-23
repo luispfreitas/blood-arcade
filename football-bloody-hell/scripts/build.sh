@@ -8,7 +8,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
 BLOOD_REQUIRED="0.0.19"
-BLOOD_FALLBACK="/tmp/opencode/blood-spike/home/.blood/bin/blood"
+BLOOD_FALLBACK="$HOME/.blood/bin/blood"
 OUT_REL="web/football-bloody-hell.wasm"
 
 version_matches() {

@@ -33,7 +33,7 @@ procedural in Blood.
 
 - Blood **0.0.19** required. `scripts/build.sh` uses, in order: `BLOOD_BIN` if set (must be
   executable and print a version containing `0.0.19`), `blood` on `PATH` if its `--version`
-  contains `0.0.19`, otherwise `/tmp/opencode/blood-spike/home/.blood/bin/blood` if valid. It
+  contains `0.0.19`, otherwise `$HOME/.blood/bin/blood` if valid. It
   errors clearly if none match. `workspace.blood` also pins `toolchain: "0.0.19"`.
 - Node >= 20; tests use Node built-ins only (**no npm dependencies**). Playwright is loaded
   from `/usr/lib/node_modules/@playwright/cli/node_modules/playwright` (fallback `playwright`);
