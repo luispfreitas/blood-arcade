@@ -202,6 +202,59 @@ test "audio cadence sums to 32768 per 60 ticks and never clips" {
     assert state_hash(s) != h_before
 }
 
+test "the band is in tune and every bass note belongs to its chord" {
+    assert note(69) == hz(440) && note(57) == hz(220) && note(45) == hz(110)
+    for bar in 0u32..8 {
+        let root = ROOTS[bar] % 12
+        let chord = [CHORDS[bar * 3] % 12, CHORDS[bar * 3 + 1] % 12, CHORDS[bar * 3 + 2] % 12]
+        assert chord[0] == root || chord[1] == root || chord[2] == root
+    }
+}
+
+test "heartbeat and band start together on the first beat" {
+    let s = state_init(3)
+    audio_tick(mut s)
+    audio_tick(mut s)
+    assert s.music_step == 0
+    let hearts: u32 = 0
+    let strings: u32 = 0
+    for v in s.voices {
+        if v.kind == .Some(.Thump) { hearts += 1 }
+        if v.kind == .Some(.Pluck) { strings += 1 }
+    }
+    assert hearts == 1 && strings == 2
+}
+
+test "loud mixes bend smoothly and never wrap" {
+    let last = master(-60000)
+    for i in -1199i32..1200 {
+        let now = master(i * 50)
+        assert now >= last
+        last = now
+    }
+    assert master(0) == 0 && master(1000) == 1500
+    assert master(60000) >= 32700
+}
+
+test "a rage scramble leaves voices to spare" {
+    let s = check_play_state(6, .TwoPlayer, .Normal)
+    let buf = check_audio()
+    s.rage = [RAGE_TICKS, RAGE_TICKS]
+    let busiest: u32 = 0
+    for t in 0u32..300 {
+        if t % 30 == 0 { audio_kick(mut s, 1.0, true, MID_X) }
+        if t % 30 == 10 { audio_splat(mut s, MID_X) }
+        check_tick(mut s, 0)
+        let _ = audio_fill(mut s, mut buf.view_of_mut())
+        let used: u32 = 0
+        for v in s.voices {
+            if v.kind is .Some(_) { used += 1 }
+        }
+        busiest = std.num.max(busiest, used)
+    }
+    assert busiest > 5 && busiest < VOICE_COUNT
+}
+
 // ---------------------------------------------------------------------------
 // Bounds, physics and scoring
 // ---------------------------------------------------------------------------

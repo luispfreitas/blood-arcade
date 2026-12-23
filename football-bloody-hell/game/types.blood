@@ -104,7 +104,7 @@ priv const COL_STAND_B: u32 = 0xff181024
 priv const PARTICLE_COUNT: u32 = 72
 priv const STAIN_COUNT: u32 = 36
 priv const TRAIL_COUNT: u32 = 14
-priv const VOICE_COUNT: u32 = 10
+priv const VOICE_COUNT: u32 = 20
 
 @derive(Copy, Eq)
 pub enum Phase { Title, Kickoff, Play, Goal, HalfTime, Result, Paused, GoldenGoal }
@@ -345,7 +345,7 @@ pub struct Trail {
 }
 
 @derive(Copy, Eq)
-pub enum Voice.Kind { Sweep, Noise, Whistle, Arpeggio, Thump }
+pub enum Voice.Kind { Sweep, Noise, Whistle, Stinger, Thump, Pluck, Organ }
 
 /// Stable number for the state hash, where 0 means a free voice.
 pub fn Voice.Kind.id(k: Voice.Kind) -> u32 {
@@ -353,12 +353,15 @@ pub fn Voice.Kind.id(k: Voice.Kind) -> u32 {
         .Sweep => 1,
         .Noise => 2,
         .Whistle => 3,
-        .Arpeggio => 4,
+        .Stinger => 4,
         .Thump => 5,
+        .Pluck => 6,
+        .Organ => 7,
     }
 }
 
-/// One synth voice; a voice with no kind is free.
+/// One synth voice; a voice with no kind is free. `t` counts samples up to `len`; f0 and f1 are
+/// phase steps per sample unless the kind says otherwise; `pan` runs from -6 (right) to 6 (left).
 @derive(Copy)
 pub struct Voice {
     kind: Option<Voice.Kind> = .None
@@ -370,6 +373,17 @@ pub struct Voice {
     phase: u32 = 0
     seed: u32 = 0
     pan: i32 = 0
+    // Filter memory for noise.
+    low: i32 = 0
+    lower: i32 = 0
+}
+
+/// Filter memory for one side of the crowd.
+@derive(Copy)
+pub struct Crowd {
+    low: i32 = 0
+    lower: i32 = 0
+    rumble: i32 = 0
 }
 
 /// Everything the game knows. The defaults are the title screen of a fresh reset.
@@ -427,18 +441,16 @@ pub struct State {
     stat_saves: [u32; 2] = [0, 0]
     // Audio synthesis state.
     audio_frac: u32 = 0
-    voices: [Voice; 10] = [Voice {}; 10]
+    voices: [Voice; 20] = [Voice {}; 20]
     noise_l: u32 = 0x12345678
     noise_r: u32 = 0x9abcdef1
-    crowd_l: i32 = 0
-    crowd_r: i32 = 0
+    crowd_l: Crowd = Crowd {}
+    crowd_r: Crowd = Crowd {}
     crowd_amp: i32 = 0
     crowd_swell: i32 = 0
-    heart_timer: u32 = 24
-    dub_timer: u32 = 0
     music_timer: u32 = 2
-    music_step: u32 = 0
-    music_beat: u32 = 0
+    // The first step played is step 0.
+    music_step: u32 = 127
 }
 
 pub fn State.is_raging(s: State) -> bool { s.rage[VAMPIRE] > 0 || s.rage[PLASMA] > 0 }

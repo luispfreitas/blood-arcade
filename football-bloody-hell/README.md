@@ -68,7 +68,8 @@ and resumes; **SHOOT** confirms menus, rematches and skips half-time.
   difficulties, and local 2P.
 - Software RGBA8888 512×288 framebuffer rendered entirely in Blood: pitch, stands, pixel-font
   commentary, sprites, particles, stains, trails, screen shake, hit-stop, overlays.
-- Audio synthesized entirely in Blood at 32,768 Hz stereo: heartbeat/music loop, kick/pass thump,
+- Audio synthesized entirely in Blood at 32,768 Hz stereo: an eight-bar tune for harpsichord, bass
+  and organ in time with the heartbeat, kick/pass thump,
   whistle, crowd murmur and swells, splatter, goal and power-up stingers, UI blips; AudioWorklet
   playback with a ScriptProcessor fallback.
 - Touch overlay for coarse-pointer devices, keyboard controls, mute, pause, CSS scanlines.
@@ -140,18 +141,19 @@ reproduce them; step timing is hardware-dependent and reported, not asserted.
 
 | measurement | result |
 |---|---|
-| wasm artifact | `web/football-bloody-hell.wasm` — **137,345 bytes raw**, **50,622 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 50,230 bytes) |
+| wasm artifact | `web/football-bloody-hell.wasm` — **132,512 bytes raw**, **50,078 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 49,636 bytes) |
 | imports / exports | **0 imports**, 24 wasm exports (19 `fbh_*` + `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`) |
-| Blood state size | 4,452-byte flat fixed-size `State` behind a checked `std.hot` handle |
-| `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.060–0.061 ms, **avg 0.074–0.076 ms** across runs, p50 0.069–0.071 ms, p95 0.105–0.108 ms, max 0.12–0.13 ms (≈13,100–13,500 fps equivalent; report-only) |
+| Blood state size | 4,976-byte flat fixed-size `State` behind a checked `std.hot` handle |
+| `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.082–0.085 ms, **avg 0.102–0.113 ms** across runs, p50 0.100–0.102 ms, p95 0.123–0.174 ms, max 0.17–0.25 ms (≈8,900–9,800 fps equivalent; report-only) |
 | Browser step time reported by shell (`window.__fbh.stepTimeMs()`) | ~0.18–0.24 ms in headless Chromium |
 | startup | module compile ~0.28–0.32 ms, instantiate ~0.05 ms, alloc+create+reset ~0.09–0.16 ms in Node; page ready in headless Chromium within ~0.5 s |
 | audio cadence | 546 or 547 stereo frames every tick (32,768 Hz); 34/34 smoke checks including 541 consecutive 60-tick windows all summing to 32,768 frames within a reset epoch; muted ticks are all-zero with unchanged hashes and counts |
-| audio signal (smoke run) | nonzero on every scripted tick; peak ~18,400 of 32,767; 0 clipped samples in Blood tests; mute verified byte-zero |
+| audio signal (smoke run) | nonzero on every scripted tick; peak ~17,400 of 32,767; loud peaks bend smoothly instead of clipping; mute verified byte-zero |
 | `blood check` / `blood lint` | ok / **0 findings** |
-| `blood test` (dev and `--release`) | **49 passed, 0 failed, 0 skipped** |
+| `blood test` (dev and `--release`) | **53 passed, 0 failed, 0 skipped** |
 | `scripts/smoke.mjs` | **34 passed, 0 failed, 0 warnings, 0 skipped** (zero imports, 600 scripted ticks, 900-tick determinism, scripted Practice goal reached, mute/setter/pause/slice contracts, memory unchanged across 600 steps) |
-| `scripts/browser-test.mjs` | **42 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 10 total requests all same-origin (0 external) |
+| `scripts/browser-test.mjs` | **42 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 12 total requests all same-origin (0 external) |
+| `scripts/audio-test.mjs` | **8 of 8 timing cases pass**: no glitches with ordinary display/device timing, latency about 37–70 ms |
 | screenshots | full-page browser captures: `docs/screenshots/title.png`, `playing.png`, `paused.png`, `mobile.png`, `mobile-playing.png` from headless Chromium at 1360×900 and 390×844 touch contexts; direct 512×288 framebuffer captures: `frame-title.png`, `frame-play.png`, `frame-goal.png`, `frame-rage.png`, `frame-result.png`, `frame-halftime.png`, `frame-bloodmoon.png` from `node scripts/capture-frames.mjs` |
 
 The wasm raw size is inside the brief's rough "≤150 KB" aim (about 50 KB over the wire gzipped)
@@ -169,10 +171,12 @@ web/football-bloody-hell.wasm           committed zero-import release cdylib
 web/index.html, style.css               static shell + responsive arcade cabinet
 web/app.js                              loader, fixed-step loop, input, canvas blit, audio, storage
 web/audio-worklet.js                    AudioWorklet stereo player
+web/audio-fifo.js                       jitter buffer between the game loop and the audio device
 web/site-adapter.js                     optional personal-site cartridge registration shim
 scripts/build.sh                        exact rebuild command
 scripts/smoke.mjs                       Node ABI/determinism/performance smoke
 scripts/browser-test.mjs                Playwright headless Chromium acceptance test
+scripts/audio-test.mjs                  playback glitch test under realistic timing
 scripts/capture-frames.mjs              deterministic 512x288 framebuffer PNG captures
 docs/ABI.md                             authoritative wasm ABI, phases, input bits, menu rules
 docs/SPEC.md                            build specification
@@ -190,7 +194,8 @@ docs/screenshots/                       real browser + framebuffer screenshots
 3. Blood advances the deterministic simulation, redraws the full RGBA8888 framebuffer and
    synthesizes 546/547 stereo audio frames in place; it returns the audio frame count.
 4. The shell copies pixels into an `ImageData` canvas and pushes copied audio chunks to the
-   AudioWorklet (or ScriptProcessor fallback). Accumulator catch-up is clamped; rendering uses
+   AudioWorklet (or ScriptProcessor fallback), where `audio-fifo.js` keeps a small reserve so
+   uneven timing is never heard. Accumulator catch-up is clamped; rendering uses
    `image-rendering: pixelated`.
 5. `window.__fbh` exposes read-only debug getters for tests; `document.documentElement.dataset.fbhReady`
    becomes `"true"` after the first rendered frame.
@@ -251,7 +256,7 @@ harmless no-op standalone. The intended registry entry follows the existing site
 - **tagline:** `The beautiful game needs a transfusion.`
 - **best key:** `lf_arcade_football_bloody_hell_best_streak`
 - **runtime files:** `web/football-bloody-hell.wasm`, `web/app.js`, `web/audio-worklet.js`,
-  `web/style.css`, `web/index.html` (the site can embed `web/index.html` in an iframe or load the
+  `web/audio-fifo.js`, `web/style.css`, `web/index.html` (the site can embed `web/index.html` in an iframe or load the
   adapter, depending on how the host stage is structured).
 
 No site files were edited. See `web/site-adapter.js` comments for the exact assumptions made from
@@ -261,9 +266,10 @@ the existing `public/shared.js` / `public/app.js` conventions.
 
 ## Tests and verification coverage
 
-- **Blood unit/integration tests (`game/game_tests.blood`, 49 tests, dev + release):** ABI
+- **Blood unit/integration tests (`game/game_tests.blood`, 53 tests, dev + release):** ABI
   constants, enum numbers and state size; reset/start-match/rematch determinism and seed sensitivity; mute
-  hash-invariance and zero audio; 60-tick audio cadence / no clipping; player and ball bounds
+  hash-invariance and zero audio; 60-tick audio cadence / no clipping; tuning,
+  shared beat, smooth loud peaks and spare voices; player and ball bounds
   under random play plus wall bounces; scoring only in live play, both teams scoring, no score
   decrement; no goals outside live phases; half-time swap/auto-resume/skip and 30/31-tick
   boundary; full-time winner, tie → Blood Moon golden goal → winner, goal on the final tick,
@@ -287,6 +293,8 @@ the existing `public/shared.js` / `public/app.js` conventions.
   `fbh_start_match`/`fbh_set_difficulty`/`fbh_set_muted` contracts, scripted Practice goal
   reachability through the public ABI (goal detected, score +1, phase GOAL, retained after the
   celebration), and report-only performance.
+- **`scripts/audio-test.mjs`:** plays a pure tone through `web/audio-fifo.js` with simulated display
+  jitter, stalls, clock drift and device block sizes, and counts clicks, gaps and dips.
 - **`scripts/browser-test.mjs`:** headless Chromium against a real static server. Verified page
   ready state, 512×288 canvas non-blankness and pixel changes, debug hook, Numpad5 unmapped,
   Enter/touch-SHOOT start, KICKOFF→PLAY, keyboard input advancing frames, P pause (phase 6,
@@ -327,9 +335,10 @@ the existing `public/shared.js` / `public/app.js` conventions.
 - **Idle 2P:** in a 2P match, both active outfield players are human; if both sit idle the AI
   teammates/keepers do not take over, so a 0–0 can drift into an untimed golden goal. In 1P the
   active player is human and the rest is AI. Golden goal itself has no time cap by design.
-- **Audio not listened to on hardware.** Synthesis is verified by sample statistics and the
-  AudioWorklet runs in headless Chromium, but no one has auditioned it through speakers or on
-  mobile Safari/Firefox. Audio is retro chiptune-style synthesized tones/noise, not sampled
+- **The current sound has not been judged by ear yet.** The first version was played on real
+  speakers and sounded bad, so the player and the synth were rewritten. The new ones are checked by
+  measurement (tuning, glitches, levels) and in headless Chromium only, and not on mobile
+  Safari/Firefox. Audio is retro chiptune-style synthesized tones/noise, not sampled
   instruments; there is no volume slider beyond mute. Paused play keeps the heartbeat/crowd bed
   (only mute guarantees zero samples), and `fbh_reset` restarts the 60-tick audio cadence.
 - **Browser coverage:** automated only in headless Chromium 159 on Linux. The repo browser test

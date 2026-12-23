@@ -173,7 +173,7 @@ seed, match serial, `frame_count`, phase and timers, scores, half, clock, mode, 
 selection, all player/ball/pickup/tackle/charge/rage/blood fields, full particle fields (x, y, vx,
 vy, life, max_life, color, size), full stain fields (x, y, r, life, max_life, seed), trail ring and
 counters, commentary buffers/counters, shake/hit-stop, deterministic audio-synth state (cadence
-carry, voices, noise, crowd, heartbeat/music timers and phases) and the input latches with the
+carry, voices, noise, crowd, music timer and step) and the input latches with the
 MUTE bit masked off. Excluded: the mute flag, handle, host-owned frame/audio output buffers, and
 shell localStorage. Toggling mute or using `fbh_set_muted` must never change the hash or advance
 simulation; muted audio is exactly zero samples with unchanged frame counts. Unbounded uptime

@@ -1,0 +1,88 @@
+// Playback test for web/audio-fifo.js: feeds a pure tone through the jitter buffer with realistic
+// display and device timing, and counts audible glitches. Plain Node, no dependencies, no sound.
+//
+// Usage: node scripts/audio-test.mjs
+
+import { AudioFifo, SOURCE_RATE } from '../web/audio-fifo.js';
+
+const TONE = 220;
+const SECONDS = 30;
+const SETTLE = 1; // the first second includes the initial fade-in
+
+/**
+ * block: frames the device takes at once; fps: display rate; jitter: display timing noise (s);
+ * stall/stallEvery: a long display frame, every so many frames; drift: device clock error.
+ */
+function play({ block, deviceRate = SOURCE_RATE, fps = 60, jitter = 0.003, stall = 0, stallEvery = 0, drift = 0 }) {
+  const fifo = new AudioFifo(deviceRate);
+  let seed = 1;
+  const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff - 0.5;
+  let sent = 0;
+  let carry = 0;
+  const tick = () => {
+    carry += SOURCE_RATE;
+    const frames = Math.floor(carry / 60);
+    carry %= 60;
+    const samples = new Int16Array(frames * 2);
+    for (let i = 0; i < frames; i++, sent++) {
+      samples[i * 2] = samples[i * 2 + 1] = Math.round(10000 * Math.sin((2 * Math.PI * TONE * sent) / SOURCE_RATE));
+    }
+    fifo.push(samples);
+  };
+
+  const out = [];
+  const fills = [];
+  let nextFrame = 0;
+  let lastFrame = 0;
+  let owed = 0;
+  let count = 0;
+  for (let now = 0; now < SECONDS; now += (block / deviceRate) * (1 + drift)) {
+    while (nextFrame <= now) {
+      owed += nextFrame - lastFrame;
+      lastFrame = nextFrame;
+      for (; owed >= 1 / 60 - 1e-9; owed -= 1 / 60) tick();
+      const late = stallEvery && ++count % stallEvery === 0 ? stall : 0;
+      nextFrame += Math.max(0.001, 1 / fps + late + random() * 2 * jitter);
+    }
+    if (now > SETTLE) fills.push((fifo.write - fifo.read) / SOURCE_RATE);
+    for (let done = 0; done < block; done += 128) {
+      const left = new Float32Array(Math.min(128, block - done));
+      fifo.pull(left, new Float32Array(left.length));
+      out.push(...left);
+    }
+  }
+
+  // A clean sine obeys x[n+1] = 2cos(w)x[n] - x[n-1]; anything else is a click, a gap or a dip.
+  const k = 2 * Math.cos((2 * Math.PI * TONE) / deviceRate);
+  let glitches = 0;
+  let quiet = Infinity;
+  for (let i = SETTLE * deviceRate; i < out.length - 1; i++, quiet++) {
+    const bad = Math.abs(out[i + 1] - k * out[i] + out[i - 1]) > 0.003 || (out[i] === 0 && out[i - 1] === 0);
+    if (!bad) continue;
+    if (quiet > 200) glitches++;
+    quiet = 0;
+  }
+  fills.sort((a, b) => a - b);
+  return { glitches, underruns: fifo.underruns, latency: Math.round(1000 * fills[fills.length >> 1]) };
+}
+
+const CASES = [
+  ['128-frame blocks', { block: 128 }, 0],
+  ['desktop blocks (1024 at 48 kHz)', { block: 704 }, 0],
+  ['large blocks (2048 at 48 kHz)', { block: 1408 }, 0],
+  ['48 kHz device', { block: 1024, deviceRate: 48000 }, 0],
+  ['144 Hz display', { block: 704, fps: 144, jitter: 0.002 }, 0],
+  ['device clock 0.1% fast', { block: 704, drift: -0.001 }, 0],
+  ['device clock 0.1% slow', { block: 704, drift: 0.001 }, 0],
+  ['40 ms stall every 5 s', { block: 704, stall: 0.04, stallEvery: 300 }, 3],
+];
+
+let failed = 0;
+for (const [name, timing, allowedUnderruns] of CASES) {
+  const { glitches, underruns, latency } = play(timing);
+  const ok = underruns <= allowedUnderruns && glitches <= allowedUnderruns * 2 && latency < 120;
+  if (!ok) failed++;
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name.padEnd(34)} glitches=${glitches} underruns=${underruns} latency=${latency}ms`);
+}
+console.log(`AUDIO TEST RESULT: ${failed ? 'FAIL' : 'PASS'}`);
+process.exitCode = failed ? 1 : 0;

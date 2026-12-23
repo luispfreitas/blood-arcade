@@ -1,5 +1,5 @@
-/// Procedural audio synthesis: 32768 Hz stereo i16, heartbeat, dark music
-/// vamp, crowd bed and one-shot voices. No samples, no host audio, no heap.
+/// Procedural audio synthesis: 32768 Hz stereo i16 made of a crowd murmur, a small band playing
+/// in time with the heartbeat, and one-shot effects. No samples, no host audio, no heap.
 namespace football_bloody_hell
 
 priv const SIN_TAB: [i32; 256] = [
@@ -21,19 +21,59 @@ priv const SIN_TAB: [i32; 256] = [
     -12246, -11517, -10780, -10038, -9289, -8535, -7775, -7011, -6243, -5471, -4695, -3917, -3137, -2354, -1570, -785,
 ]
 
-// Arpeggio stinger note tables (4 sequences x 8 notes).
-priv const ARP_TABLE: [u32; 32] = [
-    440, 554, 659, 880, 659, 880, 1109, 1319,
-    196, 233, 277, 311, 370, 415, 466, 554,
-    784, 1047, 1319, 1568, 1319, 1568, 1047, 1319,
-    147, 175, 220, 262, 220, 294, 349, 440,
+// Phase steps of the notes C8 to B8 (MIDI 108 to 119); every lower octave halves them.
+priv const TOP_OCTAVE: [u32; 12] = [
+    548668578, 581294109, 615859655, 652480576, 691279090, 732384684,
+    775934544, 822074013, 870957077, 922746880, 977616265, 1035748353,
 ]
 
-priv const BASS_PAT: [u32; 16] = [55, 55, 65, 55, 55, 55, 73, 82, 55, 55, 65, 55, 98, 87, 82, 65]
-priv const LEAD_PAT: [u32; 16] = [440, 523, 659, 523, 440, 587, 698, 587, 440, 523, 659, 784, 698, 659, 587, 523]
-
+/// An envelope at its loudest.
+priv const FULL: i32 = 4096
 /// Loudest the crowd can swell above its resting level.
 priv const CROWD_SWELL_MAX: i32 = 3600
+/// Samples an organ note takes to fade in or out.
+priv const ORGAN_FADE: u32 = 1800
+
+// ---------------------------------------------------------------------------
+// The tune: eight bars of 16 steps in A minor. Notes are MIDI numbers, 0 is a rest.
+// ---------------------------------------------------------------------------
+
+priv const BAR_STEPS: u32 = 16
+priv const TUNE_STEPS: u32 = 128
+
+// One chord per bar, low note to high: Am F Dm E, then Am C Bb E.
+priv const CHORDS: [u32; 24] = [
+    57, 60, 64, 57, 60, 65, 57, 62, 65, 56, 59, 64,
+    57, 60, 64, 55, 60, 64, 58, 62, 65, 56, 59, 64,
+]
+priv const ROOTS: [u32; 8] = [45, 41, 38, 40, 45, 48, 46, 40]
+
+// Harpsichord figure within a bar: which chord note to play on each even step; 3 is the low note an octave up.
+priv const FIGURE: [u32; 8] = [0, 2, 1, 3, 2, 1, 3, 2]
+
+// Semitones above the root on each even step of a bar; 99 is a rest.
+priv const BASS_CALM: [u32; 8] = [0, 99, 99, 0, 7, 99, 12, 99]
+priv const BASS_RAGE: [u32; 8] = [0, 12, 0, 12, 7, 12, 0, 12]
+
+// Melody, one note per even step.
+priv const MELODY: [u32; 64] = [
+    76, 0, 0, 74, 72, 0, 71, 69,
+    72, 0, 69, 0, 77, 0, 76, 72,
+    74, 0, 0, 77, 76, 0, 74, 72,
+    71, 0, 68, 0, 71, 0, 74, 71,
+    72, 0, 0, 71, 69, 0, 76, 0,
+    79, 0, 0, 76, 72, 0, 74, 76,
+    77, 0, 0, 74, 70, 0, 74, 77,
+    76, 0, 74, 0, 71, 0, 68, 0,
+]
+
+// Stingers, eight notes each: goal, rage, blood bag, Blood Moon.
+priv const STINGERS: [u32; 32] = [
+    69, 73, 76, 81, 76, 81, 85, 88,
+    55, 58, 61, 64, 67, 70, 73, 76,
+    79, 84, 88, 91, 88, 91, 96, 91,
+    50, 53, 57, 60, 57, 62, 65, 69,
+]
 
 @derive(Copy)
 priv enum UiSound { Select, Back, Confirm }
@@ -41,6 +81,12 @@ priv enum UiSound { Select, Back, Confirm }
 priv fn pan_x(x: f32) -> i32 {
     std.num.clamp(((x - MID_X) * 0.0234).to_i32(), -6, 6)
 }
+
+/// Phase step per sample for a frequency in Hz.
+priv fn hz(frequency: u32) -> u32 { frequency << 17 }
+
+/// Phase step per sample for a MIDI note.
+priv fn note(midi: u32) -> u32 { TOP_OCTAVE[midi % 12] >> (9 - midi / 12) }
 
 /// Starts `voice` as `kind` in a free slot, or over the voice closest to finishing.
 priv fn voice_add(mut s: State, kind: Voice.Kind, voice: Voice) {
@@ -72,7 +118,7 @@ priv fn most_finished_voice(s: State) -> u32 {
 }
 
 // ---------------------------------------------------------------------------
-// Voices. Each returns its next (sample, envelope); a full envelope is 256.
+// Voices. Each returns its next (sample, envelope).
 // ---------------------------------------------------------------------------
 
 /// Advances one voice by a sample and frees it at its end.
@@ -82,77 +128,123 @@ priv fn voice_next(mut v: Voice) -> i32 {
         .Sweep => sweep_next(mut v),
         .Noise => noise_next(mut v),
         .Whistle => whistle_next(mut v),
-        .Arpeggio => arpeggio_next(mut v),
+        .Stinger => stinger_next(mut v),
         .Thump => thump_next(mut v),
+        .Pluck => pluck_next(mut v),
+        .Organ => organ_next(mut v),
     }
     v.t += 1
     if v.t >= v.len { v.kind = .None }
-    (sample * ((v.amp * envelope) >> 8)) >> 15
+    (sample * ((v.amp * envelope) >> 12)) >> 15
 }
 
-/// Sine from f0 to f1: short attack, linear decay.
+/// Sine gliding from f0 to f1 and fading out.
 priv fn sweep_next(mut v: Voice) -> (i32, i32) {
-    let from = v.f0.to_i32()
-    let hz = from + ((v.f1.to_i32() - from) * v.t.to_i32()) / v.len.to_i32()
-    let decay = (((v.len - v.t) * 256) / v.len).to_i32()
-    (sine_next(mut v, hz), (attack(v, 64) * decay) >> 8)
+    let left = fade(v)
+    let step = glide(v, left)
+    (tone(mut v, step), scale(left, attack(v, 160)))
 }
 
-/// Noise burst with quadratic decay.
+/// Soft thud: a sine that drops quickly from f0 and settles on f1.
+priv fn thump_next(mut v: Voice) -> (i32, i32) {
+    let left = fade(v)
+    let square = scale(left, left)
+    let step = glide(v, scale(square, left))
+    (tone(mut v, step), scale(square, attack(v, 60)))
+}
+
+/// Noise through two low-pass filters; f0 sets their cutoff, about 20 Hz per unit.
 priv fn noise_next(mut v: Voice) -> (i32, i32) {
     v.seed = rng_step(v.seed)
-    (noise_sample(v.seed), (quadratic_decay(v) * attack(v, 24)) >> 8)
+    let cutoff = v.f0.to_i32()
+    v.low += ((noise_sample(v.seed) - v.low) * cutoff) >> 8
+    v.lower += ((v.low - v.lower) * cutoff) >> 8
+    let left = fade(v)
+    (v.lower, scale(scale(left, left), attack(v, v.len / 8)))
 }
 
-/// Sine at f0 with a vibrato of rate f1, soft attack and release.
+/// Referee's whistle: a tone at f0 with the fast trill of the pea.
 priv fn whistle_next(mut v: Voice) -> (i32, i32) {
-    v.seed = v.seed.wrapping_add((v.f1 & 31) << 17)
-    let vibrato = (SIN_TAB[v.seed >> 24] * 140) >> 15
-    let sample = sine_next(mut v, v.f0.to_i32() + vibrato)
-    (sample, std.num.min(attack(v, 420), release(v, 500)))
+    v.seed = v.seed.wrapping_add(hz(34))
+    let trill = sine(v.seed)
+    let step = v.f0.wrapping_add((trill * 220).to_u32())
+    let level = std.num.min(attack(v, 500), release(v, 900))
+    (tone(mut v, step), scale(level, 3200 + (trill >> 6)))
 }
 
-/// Eight stepped notes from sequence f0 of ARP_TABLE, with a second harmonic.
-priv fn arpeggio_next(mut v: Voice) -> (i32, i32) {
-    let note = std.num.min((v.t * 8) / v.len, 7)
-    let fundamental = sine_next(mut v, ARP_TABLE[(v.f0 & 3) * 8 + note].to_i32())
-    let harmonic = SIN_TAB[(v.phase >> 23) & 255]
-    let body = 256 - ((v.t * 56) / v.len).to_i32()
-    let edges = std.num.min(attack(v, 80), release(v, 700))
-    (fundamental - (harmonic >> 2), (edges * body) >> 8)
+/// Eight bell-like notes from sequence f0 of STINGERS, each struck and left to ring.
+priv fn stinger_next(mut v: Voice) -> (i32, i32) {
+    let per_note = v.len / 8
+    let index = std.num.min(v.t / per_note, 7)
+    let since = v.t - index * per_note
+    // Each note rises from where the last one had faded to, so there is no click between them.
+    let ring = if since < 90 {
+        1200 + (since * 2896 / 90).to_i32()
+    } else {
+        FULL - ((since - 90) * 2896 / per_note).to_i32()
+    }
+    let step = note(STINGERS[(v.f0 & 3) * 8 + index])
+    let bright = scale(sine(v.phase.wrapping_mul(2)), 1500) + scale(sine(v.phase.wrapping_mul(3)), 700)
+    let body = tone(mut v, step)
+    (((body + bright) * 5) >> 3, scale(ring, std.num.min(attack(v, 90), release(v, 2400))))
 }
 
-/// Thump or bass note: pitch drops linearly from f0 to f1, quadratic decay.
-priv fn thump_next(mut v: Voice) -> (i32, i32) {
-    let to = v.f1.to_i32()
-    let hz = to + ((v.f0.to_i32() - to) * (v.len - v.t).to_i32()) / v.len.to_i32()
-    (sine_next(mut v, hz), (quadratic_decay(v) * attack(v, 20)) >> 8)
+/// Plucked string at step f0: bright at first, then mellow as it dies away.
+priv fn pluck_next(mut v: Voice) -> (i32, i32) {
+    let left = fade(v)
+    let square = scale(left, left)
+    let p = v.phase
+    let overtones = sine(p.wrapping_mul(2)) * 3 + sine(p.wrapping_mul(3)) * 2 + sine(p.wrapping_mul(4)) * 2
+    let body = tone(mut v, v.f0)
+    ((body + scale(overtones >> 3, square) * 2) >> 1, scale(square, attack(v, 50)))
 }
 
-/// Reads the sine table, then advances the voice's phase by one sample at `hz`.
-priv fn sine_next(mut v: Voice, hz: i32) -> i32 {
-    let sample = SIN_TAB[v.phase >> 24]
-    if hz > 0 { v.phase = v.phase.wrapping_add(hz.to_u32() << 17) }
+/// Held organ note at step f0.
+priv fn organ_next(mut v: Voice) -> (i32, i32) {
+    let p = v.phase
+    let pipes = sine(p.wrapping_mul(2)) * 4 + sine(p.wrapping_mul(3)) * 2 + sine(p.wrapping_mul(4))
+    let body = tone(mut v, v.f0)
+    ((body * 8 + pipes) >> 4, std.num.min(attack(v, ORGAN_FADE), release(v, ORGAN_FADE)))
+}
+
+/// The sine at a phase, interpolated between table entries.
+priv fn sine(phase: u32) -> i32 {
+    let i = phase >> 24
+    let a = SIN_TAB[i]
+    a + (((SIN_TAB[(i + 1) & 255] - a) * ((phase >> 16) & 255).to_i32()) >> 8)
+}
+
+/// Reads the voice's sine, then advances its phase by `step`.
+priv fn tone(mut v: Voice, step: u32) -> i32 {
+    let sample = sine(v.phase)
+    v.phase = v.phase.wrapping_add(step)
     sample
 }
 
 /// The top 16 bits of an RNG word as a signed sample.
 priv fn noise_sample(word: u32) -> i32 { (word >> 16).to_i32() - 32768 }
 
-/// Rises from 0 to 256 over the voice's first `ramp` samples.
+/// Multiplies by an envelope level.
+priv fn scale(value: i32, level: i32) -> i32 { (value * level) >> 12 }
+
+/// The phase step between f1 (at level 0) and f0 (at FULL).
+priv fn glide(v: Voice, level: i32) -> u32 {
+    let from = (v.f0 >> 12).to_i32()
+    let to = (v.f1 >> 12).to_i32()
+    (to * FULL + (from - to) * level).to_u32()
+}
+
+/// Falls in a straight line from FULL to 0 over the voice's life.
+priv fn fade(v: Voice) -> i32 { (((v.len - v.t) << 12) / v.len).to_i32() }
+
+/// Rises from 0 to FULL over the voice's first `ramp` samples.
 priv fn attack(v: Voice, ramp: u32) -> i32 {
-    if v.t < ramp { ((v.t * 256) / ramp).to_i32() } else { 256 }
+    if v.t < ramp { ((v.t << 12) / ramp).to_i32() } else { FULL }
 }
 
-/// Falls from 256 to 0 over the voice's last `ramp` samples.
+/// Falls from FULL to 0 over the voice's last `ramp` samples.
 priv fn release(v: Voice, ramp: u32) -> i32 {
-    if v.t + ramp > v.len { (((v.len - v.t) * 256) / ramp).to_i32() } else { 256 }
-}
-
-priv fn quadratic_decay(v: Voice) -> i32 {
-    let left = (v.len - v.t).to_u64()
-    let len = v.len.to_u64()
-    ((left * left * 256) / (len * len)).to_i32()
+    if v.t + ramp > v.len { (((v.len - v.t) << 12) / ramp).to_i32() } else { FULL }
 }
 
 // ---------------------------------------------------------------------------
@@ -161,73 +253,77 @@ priv fn quadratic_decay(v: Voice) -> i32 {
 
 priv fn audio_ui(mut s: State, sound: UiSound) {
     match sound {
-        .Select => voice_add(mut s, .Sweep, Voice { len: 1700, amp: 2400, f0: 620, f1: 900 }),
-        .Back => voice_add(mut s, .Sweep, Voice { len: 1700, amp: 2200, f0: 560, f1: 380 }),
-        .Confirm => voice_add(mut s, .Sweep, Voice { len: 2600, amp: 2600, f0: 440, f1: 880 }),
+        .Select => voice_add(mut s, .Pluck, Voice { len: 3200, amp: 2600, f0: note(76) }),
+        .Back => voice_add(mut s, .Pluck, Voice { len: 3600, amp: 2600, f0: note(64) }),
+        .Confirm => {
+            voice_add(mut s, .Pluck, Voice { len: 6000, amp: 2800, f0: note(69), pan: -2 })
+            voice_add(mut s, .Pluck, Voice { len: 6000, amp: 2800, f0: note(76), pan: 2 })
+        },
     }
 }
 
 priv fn audio_pass(mut s: State, x: f32) {
-    voice_add(mut s, .Sweep, Voice { len: 2300, amp: 2800, f0: 640, f1: 990, pan: pan_x(x) })
+    let pan = pan_x(x)
+    voice_add(mut s, .Thump, Voice { len: 2400, amp: 4400, f0: hz(260), f1: hz(95), pan })
+    voice_add(mut s, .Noise, Voice { len: 500, amp: 5200, f0: 95, pan })
 }
 
 priv fn audio_kick(mut s: State, power: f32, rage: bool, x: f32) {
     let pan = pan_x(x)
-    let amp = 5000 + (power * 1600.0).to_i32()
-    voice_add(mut s, .Thump, Voice { len: 4600, amp, f0: if rage { 210 } else { 150 }, f1: 46, pan })
-    voice_add(mut s, .Noise, Voice { len: 800, amp: 2600, pan })
+    let amp = 5200 + (power * 2400.0).to_i32()
+    voice_add(mut s, .Thump, Voice { len: 4200, amp, f0: hz(if rage { 300 } else { 220 }), f1: hz(58), pan })
+    voice_add(mut s, .Noise, Voice { len: 900, amp: 9000, f0: 85, pan })
     if rage {
-        voice_add(mut s, .Sweep, Voice { len: 5200, amp: 2300, f0: 900, f1: 180, pan })
+        voice_add(mut s, .Noise, Voice { len: 12000, amp: 9000, f0: 34, pan })
+        voice_add(mut s, .Sweep, Voice { len: 8000, amp: 2200, f0: hz(520), f1: hz(90), pan })
     }
 }
 
 priv fn audio_slide(mut s: State, x: f32) {
-    let pan = pan_x(x)
-    voice_add(mut s, .Noise, Voice { len: 4200, amp: 1800, pan })
-    voice_add(mut s, .Sweep, Voice { len: 2600, amp: 1400, f0: 460, f1: 160, pan })
+    voice_add(mut s, .Noise, Voice { len: 7200, amp: 5200, f0: 55, pan: pan_x(x) })
 }
 
 priv fn audio_splat(mut s: State, x: f32) {
     let pan = pan_x(x)
-    voice_add(mut s, .Noise, Voice { len: 7200, amp: 4200, pan })
-    voice_add(mut s, .Thump, Voice { len: 2600, amp: 2200, f0: 150, f1: 60, pan })
+    voice_add(mut s, .Noise, Voice { len: 5200, amp: 13000, f0: 30, pan })
+    voice_add(mut s, .Thump, Voice { len: 3600, amp: 4800, f0: hz(190), f1: hz(62), pan })
 }
 
 priv fn audio_save(mut s: State, x: f32) {
     let pan = pan_x(x)
-    voice_add(mut s, .Thump, Voice { len: 3600, amp: 4200, f0: 190, f1: 58, pan })
-    voice_add(mut s, .Noise, Voice { len: 1400, amp: 2000, pan })
+    voice_add(mut s, .Thump, Voice { len: 3200, amp: 5600, f0: hz(280), f1: hz(80), pan })
+    voice_add(mut s, .Noise, Voice { len: 1400, amp: 9000, f0: 80, pan })
 }
 
 priv fn audio_whistle(mut s: State, long: bool) {
-    let len: u32 = if long { 30000 } else { 15000 }
-    voice_add(mut s, .Whistle, Voice { len, amp: 2100, f0: 2820, f1: 6, pan: -2 })
-    voice_add(mut s, .Whistle, Voice { len, amp: 1200, f0: 3260, f1: 7, pan: 2 })
+    let len: u32 = if long { 24000 } else { 9000 }
+    voice_add(mut s, .Whistle, Voice { len, amp: 1100, f0: hz(2100), pan: -1 })
+    voice_add(mut s, .Whistle, Voice { len, amp: 700, f0: hz(2350), pan: 1 })
 }
 
-/// Plays sequence `seq` of ARP_TABLE over a deep thump.
+/// Plays sequence `seq` of STINGERS over a deep thump.
 priv fn audio_stinger(mut s: State, seq: u32, len: u32, amp: i32) {
-    voice_add(mut s, .Arpeggio, Voice { len, amp, f0: seq })
-    voice_add(mut s, .Thump, Voice { len: 6000, amp: 3600, f0: 110, f1: 42 })
+    voice_add(mut s, .Stinger, Voice { len, amp, f0: seq })
+    voice_add(mut s, .Thump, Voice { len: 12000, amp: 5200, f0: hz(180), f1: hz(48) })
 }
 
 priv fn audio_goal(mut s: State) {
-    audio_stinger(mut s, 0, 26000, 5200)
+    audio_stinger(mut s, 0, 34000, 4600)
     audio_crowd_swell(mut s, 3200)
 }
 
 priv fn audio_rage(mut s: State) {
-    audio_stinger(mut s, 1, 24000, 5200)
-    voice_add(mut s, .Noise, Voice { len: 5200, amp: 3600 })
+    audio_stinger(mut s, 1, 24000, 4200)
+    voice_add(mut s, .Noise, Voice { len: 20000, amp: 9000, f0: 36 })
     audio_crowd_swell(mut s, 1800)
 }
 
 priv fn audio_bag(mut s: State) {
-    voice_add(mut s, .Arpeggio, Voice { len: 9000, amp: 3600, f0: 2 })
+    voice_add(mut s, .Stinger, Voice { len: 14000, amp: 2400, f0: 2 })
 }
 
 priv fn audio_bloodmoon(mut s: State) {
-    audio_stinger(mut s, 3, 32000, 5000)
+    audio_stinger(mut s, 3, 40000, 4400)
 }
 
 priv fn audio_crowd_swell(mut s: State, amount: i32) {
@@ -235,7 +331,7 @@ priv fn audio_crowd_swell(mut s: State, amount: i32) {
 }
 
 // ---------------------------------------------------------------------------
-// Background: crowd, heartbeat and music
+// Background: crowd, heartbeat and band
 // ---------------------------------------------------------------------------
 
 priv fn audio_tick(mut s: State) {
@@ -243,72 +339,90 @@ priv fn audio_tick(mut s: State) {
     let near_goal = s.phase.is_live()
         && std.num.min((s.ball.x - PITCH_L).abs(), (s.ball.x - PITCH_R).abs()) < 90.0
     crowd_tick(mut s, raging, near_goal)
-    heartbeat_tick(mut s, raging, near_goal)
-    music_tick(mut s, raging)
+    tick_down(mut s.music_timer)
+    if s.music_timer > 0 { return }
+    // Sixteenth notes: 112 beats per minute, 150 during BLOODY HELL!
+    s.music_timer = if raging { 6 } else { 8 }
+    s.music_step = (s.music_step + 1) % TUNE_STEPS
+    heartbeat(mut s, raging || near_goal)
+    if s.phase is .Title | .Kickoff | .Play | .GoldenGoal {
+        band(mut s, raging)
+    } else {
+        // Leave room for the goal stinger, and start the tune afresh afterwards.
+        s.music_step %= BAR_STEPS
+        hush_organ(mut s)
+    }
 }
 
+/// Follows the action, with a slow random waver so the murmur sounds like people.
 priv fn crowd_tick(mut s: State, raging: bool, near_goal: bool) {
     let base: i32 = match s.phase {
-        .Title => 700,
-        .Kickoff | .Play | .Goal | .GoldenGoal => if near_goal { 1550 } else { 1100 },
-        .Paused | .HalfTime => 600,
-        .Result => 800,
+        .Title => 350,
+        .Kickoff | .Play | .Goal | .GoldenGoal => if near_goal { 1050 } else { 650 },
+        .Paused | .HalfTime => 350,
+        .Result => 600,
     }
-    if raging { base += 650 }
-    s.crowd_swell -= s.crowd_swell >> 5
-    if s.crowd_swell < 12 { s.crowd_swell = 0 }
-    s.crowd_amp += (base + s.crowd_swell - s.crowd_amp) >> 3
+    if raging { base += 350 }
+    let waver = noise_sample(s.noise_l) * (base >> 4) >> 11
+    s.crowd_swell -= s.crowd_swell >> 6
+    if s.crowd_swell < 64 { s.crowd_swell = 0 }
+    s.crowd_amp += (base + waver + s.crowd_swell - s.crowd_amp) >> 3
 }
 
-/// Lub-dub, faster near goal and during BLOODY HELL!
-priv fn heartbeat_tick(mut s: State, raging: bool, near_goal: bool) {
-    if s.dub_timer > 0 {
-        s.dub_timer -= 1
-        if s.dub_timer == 0 {
-            let amp = if raging { 5600 } else { 4200 }
-            voice_add(mut s, .Thump, Voice { len: 3400, amp, f0: 62, f1: 36 })
-        }
+/// Lub-dub on every half bar, or on every beat when things get tense.
+priv fn heartbeat(mut s: State, tense: bool) {
+    let step = s.music_step % (if tense { 4 } else { 8 })
+    if step == 0 {
+        let amp = if tense { 5000 } else { 4000 }
+        voice_add(mut s, .Thump, Voice { len: 6200, amp, f0: hz(140), f1: hz(55) })
+    } else if step == (if tense { 1 } else { 2 }) {
+        voice_add(mut s, .Thump, Voice { len: 5000, amp: 2700, f0: hz(110), f1: hz(49) })
     }
-    tick_down(mut s.heart_timer)
-    if s.heart_timer > 0 { return }
-    s.heart_timer = if s.phase is .Title | .Result | .HalfTime | .Paused {
-        58
-    } else if raging {
-        21
-    } else if near_goal {
-        31
-    } else {
-        46
-    }
-    let amp = if s.phase is .Title { 4600 } else if raging { 8200 } else { 6600 }
-    voice_add(mut s, .Thump, Voice { len: 4200, amp, f0: 84, f1: 40 })
-    s.dub_timer = if raging { 3 } else { 6 }
 }
 
-/// Dark bass vamp; gains a busier bass and a lead during BLOODY HELL!
-priv fn music_tick(mut s: State, raging: bool) {
-    if s.music_timer > 0 {
-        s.music_timer -= 1
-        return
-    }
-    s.music_timer = if raging { 9 } else { 13 }
-    s.music_step = (s.music_step + 1) % 16
-    if s.phase is .Paused | .HalfTime | .Result { return }
-    let step = s.music_step
-    let on_beat = step % 4 == 0
+/// Harpsichord and bass throughout; organ on the title; melody on the title and during BLOODY HELL!
+priv fn band(mut s: State, raging: bool) {
+    let bar = s.music_step / BAR_STEPS
+    let step = s.music_step % BAR_STEPS
+    let title = s.phase is .Title
+    if title && step == 0 { organ_chord(mut s, bar) }
     if step % 2 == 1 {
-        voice_add(mut s, .Noise, Voice { len: 900, amp: 900, pan: if step % 4 == 1 { -3 } else { 3 } })
+        // The harpsichord's echo answers three steps later from the other side.
+        if s.music_step >= 3 { harpsichord(mut s, s.music_step - 3, 450, -4) }
         return
     }
-    let note = BASS_PAT[step]
-    if on_beat {
-        voice_add(mut s, .Thump, Voice { len: 7600, amp: 3600, f0: note * 2, f1: note })
-    } else if raging {
-        voice_add(mut s, .Thump, Voice { len: 3400, amp: 2600, f0: note * 2, f1: note })
+    let eighth = step / 2
+    harpsichord(mut s, s.music_step, if title { 1700 } else { 1500 }, 4)
+    let interval = if raging { BASS_RAGE[eighth] } else { BASS_CALM[eighth] }
+    if interval != 99 {
+        let len: u32 = if raging { 7000 } else { 13000 }
+        voice_add(mut s, .Pluck, Voice { len, amp: 3000, f0: note(ROOTS[bar] + interval) })
     }
-    if raging {
-        let lead = LEAD_PAT[step]
-        voice_add(mut s, .Sweep, Voice { len: 3600, amp: 1500, f0: lead, f1: lead, pan: if on_beat { -2 } else { 2 } })
+    let melody = MELODY[bar * 8 + eighth]
+    if melody != 0 && (title || raging) {
+        voice_add(mut s, .Organ, Voice { len: 8600, amp: 1900, f0: note(melody), pan: -1 })
+    }
+}
+
+/// Plays the harpsichord note that belongs to step `at` of the tune.
+priv fn harpsichord(mut s: State, at: u32, amp: i32, pan: i32) {
+    let choice = FIGURE[at % BAR_STEPS / 2]
+    let chord = at / BAR_STEPS * 3
+    let midi = if choice == 3 { CHORDS[chord] + 12 } else { CHORDS[chord + choice] }
+    voice_add(mut s, .Pluck, Voice { len: 9000, amp, f0: note(midi), pan })
+}
+
+priv fn organ_chord(mut s: State, bar: u32) {
+    for i in 0u32..3 {
+        let len = BAR_STEPS * 8 * AUDIO_RATE / 60 + ORGAN_FADE
+        voice_add(mut s, .Organ, Voice { len, amp: 800, f0: note(CHORDS[bar * 3 + i]), pan: i.to_i32() * 3 - 3 })
+    }
+}
+
+/// Lets held organ notes go.
+priv fn hush_organ(mut s: State) {
+    for v in mut s.voices {
+        if v.kind == .Some(.Organ) && v.t + ORGAN_FADE < v.len && v.t >= ORGAN_FADE { v.len = v.t + ORGAN_FADE }
     }
 }
 
@@ -334,14 +448,12 @@ priv fn audio_fill(mut s: State, mut audio: [i16]) -> u32 {
     written
 }
 
-/// Mixes the crowd bed and every voice into one stereo frame.
+/// Mixes the crowd and every voice into one stereo frame.
 priv fn mix_frame(mut s: State) -> (i16, i16) {
     s.noise_l = rng_step(s.noise_l)
     s.noise_r = rng_step(s.noise_r)
-    s.crowd_l += (noise_sample(s.noise_l) - s.crowd_l) >> 4
-    s.crowd_r += (noise_sample(s.noise_r) - s.crowd_r) >> 4
-    let left = (s.crowd_l * s.crowd_amp) >> 13
-    let right = (s.crowd_r * s.crowd_amp) >> 13
+    let left = (s.crowd_l.murmur(noise_sample(s.noise_l)) * s.crowd_amp) >> 12
+    let right = (s.crowd_r.murmur(noise_sample(s.noise_r)) * s.crowd_amp) >> 12
     for v in mut s.voices {
         if v.kind is .None { continue }
         let sample = voice_next(mut v)
@@ -351,7 +463,17 @@ priv fn mix_frame(mut s: State) -> (i16, i16) {
     (master(left), master(right))
 }
 
-/// Master gain (x1.375), clamped to i16.
+/// Keeps the middle of the noise, roughly 80 to 400 Hz: a distant crowd without hiss or rumble.
+priv fn Crowd.murmur(mut c: Crowd, noise: i32) -> i32 {
+    c.low += (noise - c.low) >> 3
+    c.lower += (c.low - c.lower) >> 4
+    c.rumble += (c.lower - c.rumble) >> 6
+    c.lower - c.rumble
+}
+
+/// Master gain (x1.5) that bends loud peaks over smoothly instead of clipping them.
 priv fn master(mix: i32) -> i16 {
-    std.num.clamp((mix * 11) >> 3, -32768, 32767).to_i16()
+    let x = std.num.clamp(mix, -32767, 32767)
+    let cube = (((x * x) >> 15) * x) >> 15
+    std.num.min((x * 3 - cube) / 2, 32767).to_i16()
 }

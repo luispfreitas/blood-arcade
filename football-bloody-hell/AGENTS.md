@@ -10,9 +10,10 @@ procedural in Blood.
 
 - `game/` — Blood core: `main.blood` (ABI v1 exports), `sim.blood` (fixed-step 60 Hz
   simulation), `render.blood` (framebuffer), `audio.blood` (32768 Hz stereo synth),
-  `types.blood`, `package.blood`, and `game_tests.blood` (49 Blood tests: `test "..." { ... }`,
+  `types.blood`, `package.blood`, and `game_tests.blood` (53 Blood tests: `test "..." { ... }`,
   run with `blood test`).
 - `web/` — static shell: `index.html`, `app.js`, `style.css`, `audio-worklet.js`,
+  `audio-fifo.js` (jitter buffer shared by the worklet and the ScriptProcessor fallback),
   `site-adapter.js`, plus the committed build artifact `football-bloody-hell.wasm`.
 - `docs/SPEC.md` — game/presentation requirements. `docs/ABI.md` — authoritative wasm ABI v1
   (exports, slice rules, constants, phases, input bits, match flow, state hash). READ IT before
@@ -22,6 +23,8 @@ procedural in Blood.
 - `scripts/smoke.mjs` — Node ABI/mechanics smoke test (no npm deps).
 - `scripts/browser-test.mjs` — headless Chromium end-to-end test (local static server +
   Playwright; no npm deps).
+- `scripts/audio-test.mjs` — Node playback test of `web/audio-fifo.js` under realistic timing
+  (no npm deps, no sound).
 - `scripts/capture-frames.mjs` — deterministic direct-framebuffer 512x288 PNG captures
   (`docs/screenshots/frame-*.png`) using only the public wasm ABI.
 - `workspace.blood` — pins the single-package workspace to toolchain `0.0.19`.
@@ -45,6 +48,7 @@ scripts/build.sh                      # blood build --release --emit cdylib --ta
 blood check && blood lint && blood test
 node scripts/smoke.mjs                # ABI, 600 tick loop, determinism, goal reachability, mute, set_muted/set_difficulty, perf, sizes
 node scripts/browser-test.mjs         # static server + headless Chromium, console/network checks, screenshots
+node scripts/audio-test.mjs           # playback glitches under realistic display/device timing
 ```
 
 - `scripts/build.sh` prints raw/gzip-9 artifact size, verifies zero imports, all required ABI

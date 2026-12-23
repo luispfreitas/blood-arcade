@@ -1632,18 +1632,17 @@ priv fn hash_audio(seed: u64, s: State) -> u64 {
     for v in s.voices {
         let kind = if v.kind is .Some(k) { k.id() } else { 0 }
         h = fnv_words(h, [kind, v.t, v.len, v.amp.to_u32(), v.f0, v.f1, v.phase, v.seed, v.pan.to_u32()])
+        h = fnv_words(h, [v.low.to_u32(), v.lower.to_u32()])
+    }
+    for c in [s.crowd_l, s.crowd_r] {
+        h = fnv_words(h, [c.low.to_u32(), c.lower.to_u32(), c.rumble.to_u32()])
     }
     fnv_words(h, [
         s.noise_l,
         s.noise_r,
-        s.crowd_l.to_u32(),
-        s.crowd_r.to_u32(),
         s.crowd_amp.to_u32(),
         s.crowd_swell.to_u32(),
-        s.heart_timer,
-        s.dub_timer,
         s.music_timer,
         s.music_step,
-        s.music_beat,
     ])
 }

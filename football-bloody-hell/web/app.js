@@ -17,6 +17,8 @@
  * Mute + difficulty are persisted and restored through fbh_set_muted / fbh_set_difficulty.
  */
 
+import { AudioFifo } from './audio-fifo.js';
+
 const FRAME_W = 512;
 const FRAME_H = 288;
 const FRAME_WORDS = FRAME_W * FRAME_H; // 147456 pixels
@@ -24,8 +26,6 @@ const FRAME_BYTES = FRAME_WORDS * 4; // 589824 bytes
 const AUDIO_RATE = 32768;
 const AUDIO_MAX_FRAMES = 1024; // stereo frames per fbh_step call
 const AUDIO_MAX_SAMPLES = AUDIO_MAX_FRAMES * 2; // 2048 i16 = 4096 bytes
-const AUDIO_QUEUE_MAX_FRAMES = 16384; // 0.5 s at 32768 Hz (ScriptProcessor fallback cap)
-const AUDIO_RAMP_FRAMES = 24; // ~0.73 ms declick ramp
 const STEP_MS = 1000 / 60;
 const MAX_STEPS_PER_FRAME = 5;
 const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
@@ -135,12 +135,8 @@ class AudioEngine {
     this.initStarted = false;
     this.node = null;
     this.pending = []; // chunks produced while the worklet module is still loading
-    this.ratio = 1;
     this.onChange = null;
-    // ScriptProcessor fallback queue: [{ data, frames, pos }], pos is a fractional frame index.
-    this.sq = [];
-    this.sqFrames = 0;
-    this.sqSilent = true;
+    this.fifo = null; // ScriptProcessor fallback only; the worklet owns its own
   }
 
   label() {
@@ -174,7 +170,6 @@ class AudioEngine {
         this.notify();
         return;
       }
-      this.ratio = AUDIO_RATE / (this.ctx.sampleRate || AUDIO_RATE);
       try { this.ctx.addEventListener('statechange', () => this.notify()); } catch (err) { /* ignore */ }
     }
     this.resume();
@@ -205,8 +200,6 @@ class AudioEngine {
     try {
       if (ctx.audioWorklet && typeof AudioWorkletNode === 'function') {
         await ctx.audioWorklet.addModule(WORKLET_URL);
-        // If the browser ignored the requested 32768 Hz rate, tell the processor both rates so it
-        // can linearly resample (never pitch-shift the core's audio).
         const node = new AudioWorkletNode(ctx, 'fbh-audio', {
           numberOfInputs: 0,
           numberOfOutputs: 1,
@@ -214,9 +207,7 @@ class AudioEngine {
           channelCount: 2,
           channelCountMode: 'explicit',
           channelInterpretation: 'speakers',
-          processorOptions: { sourceRate: AUDIO_RATE, targetRate: ctx.sampleRate || AUDIO_RATE },
         });
-        node.port.onmessage = () => {};
         node.onprocessorerror = () => {
           // Worklet processor died: rebuild on the ScriptProcessor fallback, keep the game alive.
           try { node.disconnect(); } catch (err) { /* ignore */ }
@@ -250,9 +241,11 @@ class AudioEngine {
     const create = ctx.createScriptProcessor || ctx.createJavaScriptNode;
     if (typeof create !== 'function') throw new Error('ScriptProcessorNode unavailable');
     const node = create.call(ctx, 1024, 1, 2);
-    node.onaudioprocess = (ev) => this.fillScript(ev);
+    const fifo = new AudioFifo(ctx.sampleRate);
+    node.onaudioprocess = ({ outputBuffer: out }) => fifo.pull(out.getChannelData(0), out.getChannelData(1));
     node.connect(ctx.destination);
     this.node = node;
+    this.fifo = fifo;
     this.backend = 'script';
     return node;
   }
@@ -269,96 +262,8 @@ class AudioEngine {
   }
 
   deliver(samples) {
-    if (this.backend === 'worklet' && this.node) {
-      try {
-        this.node.port.postMessage({ type: 'samples', samples }, [samples.buffer]);
-      } catch (err) {
-        try { this.node.port.postMessage({ type: 'samples', samples }); } catch (err2) { /* ignore */ }
-      }
-    } else if (this.backend === 'script') {
-      this.scriptPush(samples);
-    }
-  }
-
-  /* — ScriptProcessor fallback: same bounded FIFO + fade rules as audio-worklet.js — */
-
-  scriptPush(samples) {
-    const frames = samples.length >> 1;
-    if (frames <= 0) return;
-    this.sq.push({ data: new Int16Array(samples), frames, pos: 0 });
-    this.sqFrames += frames;
-    while (this.sq.length > 1 && this.sqFrames - this.sq[0].pos > AUDIO_QUEUE_MAX_FRAMES) {
-      const old = this.sq.shift();
-      this.sqFrames -= old.frames;
-      this.sqSilent = true; // dropped audio mid-stream: fade back in
-    }
-    const head = this.sq[0];
-    if (this.sq.length === 1 && head && this.sqFrames - head.pos > AUDIO_QUEUE_MAX_FRAMES) {
-      head.pos = this.sqFrames - AUDIO_QUEUE_MAX_FRAMES;
-      this.sqSilent = true;
-    }
-  }
-
-  fillScript(ev) {
-    const out = ev.outputBuffer;
-    const left = out.getChannelData(0);
-    const right = out.numberOfChannels > 1 ? out.getChannelData(1) : null;
-    const n = left.length;
-    left.fill(0);
-    if (right) right.fill(0);
-
-    const q = this.sq;
-    if (q.length === 0) {
-      this.sqSilent = true;
-      return;
-    }
-
-    const ratio = this.ratio;
-    let srcAvail = q[0].frames - q[0].pos;
-    for (let k = 1; k < q.length; k++) srcAvail += q[k].frames;
-    const availOut = Math.floor(srcAvail / ratio);
-    let fadeIn = this.sqSilent ? AUDIO_RAMP_FRAMES : 0;
-    const fadeOutStart = availOut <= n + AUDIO_RAMP_FRAMES ? Math.max(0, availOut - AUDIO_RAMP_FRAMES) : Infinity;
-    let produced = 0;
-
-    while (produced < n && q.length > 0) {
-      const head = q[0];
-      const d = head.data;
-      let sL;
-      let sR;
-      if (ratio === 1) {
-        const idx = (head.pos | 0) * 2;
-        sL = d[idx];
-        sR = d[idx + 1];
-      } else {
-        const f0 = Math.floor(head.pos);
-        const frac = head.pos - f0;
-        const i0 = f0 * 2;
-        const i1 = Math.min(f0 + 1, head.frames - 1) * 2;
-        sL = d[i0] + (d[i1] - d[i0]) * frac;
-        sR = d[i0 + 1] + (d[i1 + 1] - d[i0 + 1]) * frac;
-      }
-      let gain = 1;
-      if (fadeIn > 0) {
-        gain *= 1 - fadeIn / (AUDIO_RAMP_FRAMES + 1);
-        fadeIn--;
-      }
-      if (produced >= fadeOutStart) {
-        gain *= Math.max(0, (availOut - produced - 1) / AUDIO_RAMP_FRAMES);
-      }
-      const k = gain / 32768;
-      left[produced] = sL * k;
-      if (right) right[produced] = sR * k;
-      produced++;
-      head.pos += ratio;
-      if (head.pos >= head.frames) {
-        this.sqFrames -= head.frames;
-        q.shift();
-      }
-    }
-
-    this.sqSilent = produced < n;
-    if (q.length === 0) this.sqFrames = 0;
+    if (this.backend === 'worklet' && this.node) this.node.port.postMessage(samples, [samples.buffer]);
+    else if (this.backend === 'script') this.fifo.push(samples);
   }
 }
 
