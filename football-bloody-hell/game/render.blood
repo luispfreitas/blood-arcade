@@ -48,6 +48,9 @@ priv const HEART_ROWS: [u32; 8] = [0x0c6, 0x1ff, 0x1ff, 0x1ff, 0x0fe, 0x07c, 0x0
 priv const BAT_WING_UP: [i32; 4] = [-2, -3, -4, -4]
 priv const BAT_WING_DOWN: [i32; 4] = [2, 3, 3, 2]
 
+// 4x4 ordered dither: how early each pixel of a tile steps up to the next brightness.
+priv const BAYER: [u32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
 // What the ticker says while the commentator is quiet.
 priv const IDLE_LINES: [str; 3] = [
     "ARTERIAL PARK IS PUMPING!",
@@ -177,6 +180,40 @@ priv fn tint_crimson(mut frame: [u32]) {
         let g = (c >> 8) & 255
         let b = (c >> 16) & 255
         c = pack_rgb(std.num.min(r + 22 + (r >> 2), 255), (g * 7) >> 3, (b * 7) >> 3)
+    }
+}
+
+/// Rises from 0 to 100 and falls back over `period` ticks.
+priv fn swell(t: u32, period: u32) -> u32 {
+    let phase = t % period * 200 / period
+    if phase < 100 { phase } else { 200 - phase }
+}
+
+/// Adds `level` / 256 of the light `c` to the channel at `shift`. The brighter it already is, the less
+/// it gains, so overlapping lights never burn out to a flat blob.
+priv fn lit_channel(under: u32, c: u32, level: u32, shift: u32) -> u32 {
+    let base = (under >> shift) & 255
+    let light = (((c >> shift) & 255) * level) >> 8
+    base + (((255 - base) * light) >> 8)
+}
+
+/// Shines `c` on what is already drawn: `power` / 256 at the centre, fading to nothing at radius `r`.
+/// Light only ever adds, and it fades in dithered steps to match the pixel art.
+@inline(never)
+priv fn draw_light(mut frame: [u32], cx: i32, cy: i32, r: i32, c: u32, power: u32) {
+    let r2 = r * r
+    for y in std.num.max(cy - r, 0)..std.num.min(cy + r + 1, FRAME_H.to_i32()) {
+        for x in std.num.max(cx - r, 0)..std.num.min(cx + r + 1, FRAME_W.to_i32()) {
+            let d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy)
+            if d2 >= r2 { continue }
+            let near = ((r2 - d2) * 256 / r2).to_u32()
+            let smooth = ((near * near) >> 8) * power >> 8
+            let level = (smooth + BAYER[((y & 3) * 4 + (x & 3)).to_u32()] * 2) & ~31
+            if level == 0 { continue }
+            let idx = y.to_u32() * FRAME_W + x.to_u32()
+            let under = frame[idx]
+            frame[idx] = pack_rgb(lit_channel(under, c, level, 0), lit_channel(under, c, level, 8), lit_channel(under, c, level, 16))
+        }
     }
 }
 
@@ -941,10 +978,64 @@ priv fn draw_goal_bats(mut frame: [u32], s: State) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Lights
+// ---------------------------------------------------------------------------
+
+/// Everything that glows, shining on the turf and stands. Drawn before the goals, players and Heart,
+/// so they stay crisp on top of the light.
+priv fn draw_lights(mut frame: [u32], s: State, ox: i32, oy: i32) {
+    draw_goal_light(mut frame, s, ox, oy, true)
+    draw_goal_light(mut frame, s, ox, oy, false)
+    if s.golden {
+        draw_light(mut frame, MID_X.to_i32() + ox, PITCH_T.to_i32() + 42 + oy, 110, COL_MOON, 120)
+    }
+    if s.bag_active {
+        draw_light(mut frame, s.bag_x.to_i32() + ox, s.bag_y.to_i32() + oy, 30, COL_BLOOD_BRIGHT, 90 + swell(s.tick, 60) / 2)
+    }
+    for p in s.players {
+        if s.rage[p.team] > 0 {
+            draw_light(mut frame, p.x.to_i32() + ox, p.y.to_i32() + 4 + oy, 34, COL_AMBER, 48 + swell(s.tick, 40) / 5)
+        }
+    }
+    draw_ball_light(mut frame, s, ox, oy)
+}
+
+/// A maw breathes slowly, and flares in the scorers' color when it swallows the Heart.
+priv fn draw_goal_light(mut frame: [u32], s: State, ox: i32, oy: i32, left: bool) {
+    let x = ox + if left { PITCH_L.to_i32() - 4 } else { PITCH_R.to_i32() + 4 }
+    let y = MID_Y.to_i32() + oy
+    draw_light(mut frame, x, y, 54, if s.golden { COL_GOLD } else { COL_BLOOD_BRIGHT }, 80 + swell(s.tick, 72) / 3)
+    if s.phase is .Goal && s.goal_team is .Some(scorer) && (s.ball.x < MID_X) == left {
+        let left_over = GOAL_TICKS - std.num.min(s.step_in_phase, GOAL_TICKS)
+        let color = if scorer == VAMPIRE { COL_BLOOD_BRIGHT } else { COL_PLASMA_A }
+        draw_light(mut frame, x, y, 60 + (left_over / 2).to_i32(), color, left_over * 3 / 2)
+    }
+}
+
+/// The Heart glows a little brighter with each beat. A Blood Rocket burns steadily and lights its trail.
+priv fn draw_ball_light(mut frame: [u32], s: State, ox: i32, oy: i32) {
+    let x = s.ball.x.to_i32() + ox
+    let y = s.ball.y.to_i32() + oy
+    if s.ball.rocket == 0 {
+        let since_beat = std.num.min(s.tick % heartbeat_period(s), 12)
+        draw_light(mut frame, x, y + 2, 32, COL_BLOOD_BRIGHT, 60 + (12 - since_beat) * 3)
+        return
+    }
+    let n = s.trail_count
+    for k in 0..n {
+        if k % 3 != 0 { continue }
+        let dot = s.trail[(s.trail_head + TRAIL_COUNT - n + k) % TRAIL_COUNT]
+        draw_light(mut frame, dot.x.to_i32() + ox, dot.y.to_i32() + oy, 14 + k.to_i32(), COL_BLOOD_BRIGHT, 48 + k * 4)
+    }
+    draw_light(mut frame, x, y, 46, COL_BLOOD_A, 84)
+}
+
 priv fn draw_world(mut frame: [u32], s: State, ox: i32, oy: i32) {
     draw_stands(mut frame, s)
     draw_pitch(mut frame, s, ox, oy)
     draw_stains(mut frame, s, ox, oy)
+    draw_lights(mut frame, s, ox, oy)
     draw_goal(mut frame, s, ox, oy, true)
     draw_goal(mut frame, s, ox, oy, false)
     if s.golden {

@@ -2166,3 +2166,130 @@ test "the nearer player overlaps the farther one whatever their numbers" {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Lights
+// ---------------------------------------------------------------------------
+
+// Brightness of the 8x8 patch whose top left corner is (x, y): dithered light skips some pixels.
+priv fn check_glow(s: State, x: u32, y: u32) -> u32 {
+    let frame = check_frame()
+    render_frame(s, mut frame.view_of_mut())
+    let view = frame.view_of()
+    let sum: u32 = 0
+    for row in y..y + 8 {
+        for i in row * FRAME_W + x..row * FRAME_W + x + 8 {
+            sum += (view[i] & 255) + ((view[i] >> 8) & 255) + ((view[i] >> 16) & 255)
+        }
+    }
+    sum
+}
+
+test "a light only brightens, and stops at its radius" {
+    let frame = Vec.filled<u32>(147456, 0xff402010)
+    draw_light(mut frame.view_of_mut(), 200, 150, 30, COL_AMBER, 200)
+    let view = frame.view_of()
+    let lit: u32 = 0
+    for y in 100u32..200 {
+        for x in 150u32..250 {
+            let c = view[y * FRAME_W + x]
+            let dx = x.to_i32() - 200
+            let dy = y.to_i32() - 150
+            if dx * dx + dy * dy >= 900 { assert c == 0xff402010 }
+            assert (c & 255) >= 0x10 && ((c >> 8) & 255) >= 0x20 && ((c >> 16) & 255) >= 0x40
+            assert (c >> 24) == 255
+            if c != 0xff402010 { lit += 1 }
+        }
+    }
+    assert lit > 1000
+    assert (view[150 * FRAME_W + 200] & 255) > (view[150 * FRAME_W + 218] & 255)
+}
+
+test "stacked lights never overflow, on screen or off it" {
+    let frame = Vec.filled<u32>(147456, 0xff0000fa)
+    for _ in 0..40 { draw_light(mut frame.view_of_mut(), 4, 4, 40, COL_WHITE, 255) }
+    // An overflow would wrap a bright channel round to a dark one.
+    for x in 0u32..44 {
+        let c = frame.view_of()[4 * FRAME_W + x]
+        assert (c >> 24) == 255 && (c & 255) >= 0xfa
+    }
+    assert ((frame.view_of()[4 * FRAME_W + 4] >> 8) & 255) > 200
+    for at in [-200i32, -10, 520, 900] { draw_light(mut frame.view_of_mut(), at, at, 60, COL_WHITE, 255) }
+}
+
+test "light falls on the turf but not on the players, the Heart or the HUD" {
+    let dark = check_solo_state(.TwoPlayer)
+    dark.ball = Ball { x: 184.0, y: 152.0 }
+    let lit = dark
+    lit.bag_active = true
+    lit.bag_x = 192.0
+    lit.bag_y = 128.0
+    assert check_glow(lit, 208, 130) > check_glow(dark, 208, 130)
+    let fa = check_frame()
+    let fb = check_frame()
+    render_frame(dark, mut fa.view_of_mut())
+    render_frame(lit, mut fb.view_of_mut())
+    // The shirt at (200, 152), and the Heart's outline and middle.
+    for spot in [152 * FRAME_W + 200, 149 * FRAME_W + 179, 152 * FRAME_W + 184] {
+        assert fa.view_of()[spot] == fb.view_of()[spot]
+    }
+    assert fa.view_of()[152 * FRAME_W + 200] == COL_CRIMSON
+    lit.bag_y = PITCH_T + 2.0
+    assert check_glow(lit, 214, 48) > check_glow(dark, 214, 48)
+    assert check_pitch_diff(dark, lit, 0, 36) == 0
+}
+
+test "only the raging team's players light the turf" {
+    let calm = check_solo_state(.TwoPlayer)
+    let far = calm
+    far.players[1].x = 330.0
+    assert check_glow(calm, 200, 172) == check_glow(far, 200, 172)
+    calm.rage[PLASMA] = 200
+    far.rage[PLASMA] = 200
+    assert check_glow(calm, 200, 172) == check_glow(far, 200, 172)
+    calm.rage = [200, 0]
+    far.rage = [200, 0]
+    assert check_glow(calm, 200, 172) > check_glow(far, 200, 172)
+}
+
+test "a goal lights that maw in the scorers' color, then fades" {
+    for team in 0u32..2 {
+        let left = team == PLASMA
+        // Clear of the banner above and the crowd bats below.
+        let near: u32 = if left { 68 } else { 436 }
+        let far: u32 = 504 - near
+        let open = check_solo_state(.TwoPlayer)
+        open.ball = Ball { x: if left { 30.0 } else { 482.0 }, y: 150.0 }
+        let goal = open
+        goal.phase = .Goal
+        goal.goal_team = .Some(team)
+        goal.step_in_phase = 20
+        let spent = goal
+        spent.step_in_phase = GOAL_TICKS
+        assert check_glow(goal, near, 168) > check_glow(open, near, 168) + 2500
+        assert check_glow(goal, far, 168) == check_glow(open, far, 168)
+        assert check_glow(spent, near, 168) == check_glow(open, near, 168)
+        let frame = check_frame()
+        render_frame(goal, mut frame.view_of_mut())
+        let c = frame.view_of()[168 * FRAME_W + near]
+        assert ((c >> 16) & 255 > c & 255) == left
+    }
+}
+
+test "the Heart's glow beats, and a Blood Rocket's burns steadily" {
+    for rocket in [0u32, 40] {
+        let s = check_solo_state(.TwoPlayer)
+        s.ball = Ball { x: 256.0, y: 200.0, rocket }
+        s.tick = 0
+        let first = check_glow(s, 272, 206)
+        let changed = false
+        for t in 1u32..60 {
+            s.tick = t
+            if check_glow(s, 272, 206) != first { changed = true }
+        }
+        assert changed == (rocket == 0)
+        let away = s
+        away.ball.x = 100.0
+        assert first > check_glow(away, 272, 206)
+    }
+}

@@ -60,6 +60,10 @@ meter is full; P/Esc pause; M mute. P2: arrows move + Numpad (0/NumpadEnter/5 sh
   `WHAT A SAVE!`, `ARTERIAL PARK ERUPTS!`, `FANG-TASTIC FINISH!`, `BLOOD BAG!`.
 - Players face the way they aim in eight directions, and nearer players overlap farther ones. The
   Heart, player markers and charge bars always stay on top.
+- Glowing things light the turf and stands around them in dithered steps: the goal maws, the Heart (with
+  each beat), Blood Rockets and their trails, raging players, the Blood Bag and the Blood Moon. A goal
+  flares in the scorers' colour. Light never covers players, the Heart or the HUD, and the Heart must
+  stay easy to see inside any glow.
 - Bites and saves land with a short hit stop, screen shake and a white flash on the struck player.
 - Goal celebration: screen shake, splatter burst, crowd bats, big caption (`GOAL!`), hit-stop,
   crowd swell. Ball trail, pulsing heart ball, particles, stains, rage aura.
