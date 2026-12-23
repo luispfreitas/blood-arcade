@@ -1137,31 +1137,36 @@ test "kickoff formations are in bounds and in own halves" {
 }
 
 test "scripted bot finishes a full 1P match with valid scores" {
-    let s = state_init(2025u32)
-    s.mode = 0u32
-    s.difficulty = 1u32
-    start_match(mut s)
-    let t: u32 = 0u32
-    let goals: u32 = 0u32
-    let half_seen = false
-    while t < 13000u32 && s.phase != PHASE_RESULT {
-        s.buttons = check_bot_mask(s)
-        let prev_phase = s.phase
-        let prev_score = s.score[0] + s.score[1]
-        sim_tick(mut s)
-        if s.phase == PHASE_HALF_TIME { half_seen = true }
-        if s.phase == PHASE_GOAL && prev_phase != PHASE_GOAL {
-            goals += 1u32
+    let halves: u32 = 0u32
+    for seed in 2025u32..2028u32 {
+        let s = state_init(seed)
+        s.mode = 0u32
+        s.difficulty = 1u32
+        start_match(mut s)
+        let t: u32 = 0u32
+        let goals: u32 = 0u32
+        let half_seen = false
+        while t < 13000u32 && s.phase != PHASE_RESULT {
+            s.buttons = check_bot_mask(s)
+            let prev_phase = s.phase
+            let prev_score = s.score[0] + s.score[1]
+            sim_tick(mut s)
+            if s.phase == PHASE_HALF_TIME { half_seen = true }
+            if s.phase == PHASE_GOAL && prev_phase != PHASE_GOAL {
+                goals += 1u32
+            }
+            assert s.score[0] + s.score[1] >= prev_score
+            assert s.score[0] <= FIRST_TO && s.score[1] <= FIRST_TO
+            t += 1u32
         }
-        assert s.score[0] + s.score[1] >= prev_score
-        assert s.score[0] <= FIRST_TO && s.score[1] <= FIRST_TO
-        t += 1u32
+        assert s.phase == PHASE_RESULT
+        // Only a team reaching FIRST_TO may end a match before half-time.
+        assert half_seen || s.score[0] == FIRST_TO || s.score[1] == FIRST_TO
+        assert goals == s.score[0] + s.score[1]
+        assert s.score[0] != s.score[1]
+        if half_seen { halves += 1u32 }
     }
-    assert s.phase == PHASE_RESULT
-    assert half_seen
-    assert goals == s.score[0] + s.score[1]
-    assert s.score[0] <= FIRST_TO && s.score[1] <= FIRST_TO
-    assert s.score[0] != s.score[1]
+    assert halves > 0u32
 }
 
 // Simple scripted P1: chase, dribble to the open corner, charge and shoot.
@@ -1881,4 +1886,136 @@ test "title menu directions cancel across both players" {
     check_tick(mut c, BTN2_DOWN)
     check_tick(mut c, 0u32)
     assert c.menu_item == 1u32
+}
+
+// ---------------------------------------------------------------------------
+// Player switching, keeper challenges and readable match screens
+// ---------------------------------------------------------------------------
+
+test "pass without the ball switches the active player from either slot" {
+    for team in 0u32..2 {
+        let pass = if team == 0u32 { BTN_PASS } else { BTN2_PASS }
+        for slot in 1u32..3 {
+            let s = check_play_state(400u32 + slot, 1u32, 1u32)
+            check_park_players(mut s, true)
+            s.ball = zero_ball()
+            s.ball.x = PITCH_R - 40.0f32
+            s.ball.y = PITCH_T + 20.0f32
+            s.active[team] = slot
+            check_tap(mut s, pass)
+            assert s.active[team] == 3u32 - slot
+            check_tap(mut s, pass)
+            assert s.active[team] == slot
+        }
+    }
+}
+
+// Vampire FC's slot 1 dribbles straight at the right-hand goal mouth with only the keeper home.
+priv fn check_walk_in(diff: u32, y: f32) -> State {
+    let s = check_play_state(410u32 + diff, 0u32, diff)
+    check_park_players(mut s, true)
+    s.players[3].x = PITCH_R - 18.0f32
+    s.players[3].y = MID_Y
+    s.players[1].x = PITCH_R - 110.0f32
+    s.players[1].y = y
+    s.ball = zero_ball()
+    s.ball.x = s.players[1].x + 8.0f32
+    s.ball.y = y
+    s.ball.owner = 1u32
+    s
+}
+
+test "the keeper smothers a dribbler who walks the Heart at goal" {
+    for diff in 0u32..3 {
+        for lane in 0u32..5 {
+            let s = check_walk_in(diff, GOAL_Y0 + 12.0f32 + lane.to_f32() * 10.0f32)
+            let t: u32 = 0
+            while t < 120u32 && s.ball.owner == 1u32 {
+                check_tick(mut s, BTN_RIGHT)
+                t += 1
+            }
+            assert s.ball.owner == 3u32
+            assert s.stat_saves[1] == 1u32
+            assert s.score[0] == 0u32
+        }
+    }
+}
+
+test "the keeper leaves a dribbler alone outside the box" {
+    let s = check_walk_in(2u32, MID_Y)
+    for t in 0u32..20 {
+        check_tick(mut s, 0u32)
+    }
+    assert s.ball.owner == 1u32
+    assert absf(s.players[3].x - (PITCH_R - 18.0f32)) < 10.0f32
+}
+
+test "a keeper never smothers its own team's dribbler" {
+    let s = check_walk_in(2u32, MID_Y)
+    s.players[0].x = s.ball.x + 4.0f32
+    s.players[0].y = s.ball.y
+    keeper_smother(mut s)
+    assert s.ball.owner == 1u32
+}
+
+test "the Heart keeps a bone outline against the Vampire jersey" {
+    let s = check_play_state(420u32, 0u32, 1u32)
+    check_park_players(mut s, true)
+    s.tick = 5u32
+    s.shake = 0u32
+    s.players[1].x = MID_X
+    s.players[1].y = MID_Y
+    s.ball = zero_ball()
+    s.ball.y = MID_Y - 1.0f32
+    let frame = Vec.filled<u32>(147456u64, 0u32)
+    render_frame(s, mut frame.view_of_mut())
+    let view = frame.view_of()
+    // The heart's widest row spans x-4..x+4, so its outline sits one pixel beyond each side.
+    let row = (MID_Y.to_u32() - 3u32) * FRAME_W + MID_X.to_u32()
+    assert view[row - 5u32] == COL_BONE
+    assert view[row + 5u32] == COL_BONE
+    assert view[row] == COL_CRIMSON
+}
+
+// Counts pixels in rows y0..y1 of the pitch that differ between the two rendered states.
+priv fn check_pitch_diff(a: State, b: State, y0: u32, y1: u32) -> u32 {
+    let fa = Vec.filled<u32>(147456u64, 0u32)
+    let fb = Vec.filled<u32>(147456u64, 0u32)
+    render_frame(a, mut fa.view_of_mut())
+    render_frame(b, mut fb.view_of_mut())
+    let va = fa.view_of()
+    let vb = fb.view_of()
+    let diff: u32 = 0
+    for i in y0 * FRAME_W..y1 * FRAME_W {
+        if va[i] != vb[i] { diff += 1 }
+    }
+    diff
+}
+
+priv fn check_still_state(phase: u32, golden: u32, kicking: u32) -> State {
+    let s = state_init(430u32)
+    setup_kickoff(mut s, kicking)
+    s.golden = golden
+    s.phase = phase
+    s.tick = 5u32
+    s
+}
+
+test "the kickoff banner never covers the Heart or a player" {
+    for golden in 0u32..2 {
+        for kicking in 0u32..2 {
+            let live = if golden == 1u32 { PHASE_GOLDEN_GOAL } else { PHASE_PLAY }
+            let banner = check_still_state(PHASE_KICKOFF, golden, kicking)
+            let open = check_still_state(live, golden, kicking)
+            assert check_pitch_diff(banner, open, 96u32, 208u32) == 0u32
+            assert check_pitch_diff(banner, open, 46u32, 258u32) > 1000u32
+        }
+    }
+}
+
+test "the goal banner leaves the goal mouth and the celebration visible" {
+    let banner = check_still_state(PHASE_GOAL, 0u32, 0u32)
+    let open = check_still_state(PHASE_PLAY, 0u32, 0u32)
+    assert check_pitch_diff(banner, open, 112u32, 176u32) == 0u32
+    assert check_pitch_diff(banner, open, 40u32, 112u32) > 1000u32
 }

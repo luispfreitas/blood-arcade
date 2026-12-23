@@ -10,7 +10,7 @@ procedural in Blood.
 
 - `game/` — Blood core: `main.blood` (ABI v1 exports), `sim.blood` (fixed-step 60 Hz
   simulation), `render.blood` (framebuffer), `audio.blood` (32768 Hz stereo synth),
-  `types.blood`, `package.blood`, and `game_tests.blood` (38 Blood tests: `test "..." { ... }`,
+  `types.blood`, `package.blood`, and `game_tests.blood` (45 Blood tests: `test "..." { ... }`,
   run with `blood test`).
 - `web/` — static shell: `index.html`, `app.js`, `style.css`, `audio-worklet.js`,
   `site-adapter.js`, plus the committed build artifact `football-bloody-hell.wasm`.

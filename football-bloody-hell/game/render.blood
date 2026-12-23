@@ -205,8 +205,13 @@ pub fn fill_fang_right(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32)
 }
 
 pub fn dim_frame(mut frame: [u32]) {
-    let n = min_u32(frame.len().to_u32(), FRAME_WORDS)
-    let i: u32 = 0u32
+    dim_rows(mut frame, 0u32, FRAME_H)
+}
+
+/// Halves the brightness of full-width rows y0..y1, keeping what is underneath visible.
+priv fn dim_rows(mut frame: [u32], y0: u32, y1: u32) {
+    let n = min_u32(frame.len().to_u32(), y1 * FRAME_W)
+    let i: u32 = y0 * FRAME_W
     while i < n {
         let c = frame[i]
         let r = (c & 255u32) >> 1u32
@@ -263,6 +268,19 @@ pub fn draw_heart(mut frame: [u32], cx: i32, cy: i32, px: i32, col_main: u32, co
     fill_rect(mut frame, left + px, top + 2i32 * px, px, px, col_hi)
     fill_rect(mut frame, left + 5i32 * px, top + 5i32 * px, px, px, col_dark)
     fill_rect(mut frame, left + 6i32 * px, top + 4i32 * px, px, px, col_dark)
+}
+
+/// One-cell halo around the 9x8 heart; draw it first, then the heart on top.
+priv fn draw_heart_outline(mut frame: [u32], cx: i32, cy: i32, px: i32, col: u32) {
+    let left = cx - 4 * px
+    let top = cy - 4 * px
+    for row in 0u32..8 {
+        for bit in 0u32..9 {
+            if ((HEART_ROWS[row] >> bit) & 1) != 0u32 {
+                fill_rect(mut frame, left + (bit.to_i32() - 1) * px, top + (row.to_i32() - 1) * px, 3 * px, 3 * px, col)
+            }
+        }
+    }
 }
 
 pub fn draw_bat(mut frame: [u32], x: i32, y: i32, up: bool, col: u32) {
@@ -886,6 +904,8 @@ priv fn draw_ball(mut frame: [u32], s: State, ox: i32, oy: i32) {
     let rocket = s.ball.rocket > 0u32
     let mainc = if rocket { COL_AMBER } else if strong { COL_BLOOD_BRIGHT } else { COL_CRIMSON }
     let hic = if strong { COL_WHITE } else if rocket { COL_GOLD } else { COL_PINK }
+    // The Heart shares its crimson with the Vampire kit, so a bone rim keeps it readable everywhere.
+    draw_heart_outline(mut frame, bx, by, 1i32, COL_BONE)
     draw_heart(mut frame, bx, by, 1i32, mainc, hic, COL_CRIMSON_DARK)
     if strong {
         put_px(mut frame, bx - 6i32, by - 6i32, COL_WHITE)
@@ -1106,38 +1126,31 @@ priv fn sound_label(s: State) -> str {
 }
 
 priv fn draw_kickoff_overlay(mut frame: [u32], s: State) {
-    let x = 86i32
-    let y = 112i32
-    let w = 340i32
-    let h = 60i32
-    panel(mut frame, x, y, w, h)
+    // Kept clear of the Heart and both formations: above them, or below when the moon is up there.
+    let y = if s.golden == 1u32 { 210i32 } else { 48i32 }
+    panel(mut frame, 126i32, y, 260i32, 45i32)
     if s.golden == 1u32 {
-        draw_text_outline_c(mut frame, 256i32, y + 10i32, "BLOOD MOON", COL_GOLD, COL_BLACK, 3i32)
+        draw_text_outline_c(mut frame, 256i32, y + 8i32, "BLOOD MOON", COL_GOLD, COL_BLACK, 3i32)
         let blink = ((s.tick / 10u32) & 1u32) == 0u32
-        draw_text_c(mut frame, 256i32, y + 40i32, "SUDDEN DEATH - NEXT GOAL WINS", if blink { COL_BLOOD_BRIGHT } else { COL_BONE }, 1i32)
+        draw_text_c(mut frame, 256i32, y + 33i32, "SUDDEN DEATH - NEXT GOAL WINS", if blink { COL_BLOOD_BRIGHT } else { COL_BONE }, 1i32)
     } else {
-        draw_text_outline_c(mut frame, 256i32, y + 10i32, "KICK OFF!", COL_GOLD, COL_BLACK, 3i32)
+        draw_text_outline_c(mut frame, 256i32, y + 8i32, "KICK OFF!", COL_GOLD, COL_BLACK, 3i32)
         let sub = if s.half == 2u32 { "SECOND HALF" } else { "FIRST HALF" }
-        draw_text_c(mut frame, 256i32, y + 42i32, sub, COL_BONE_DIM, 1i32)
+        draw_text_c(mut frame, 256i32, y + 33i32, sub, COL_BONE_DIM, 1i32)
     }
 }
 
 priv fn draw_goal_overlay(mut frame: [u32], s: State) {
-    fill_rect(mut frame, 0, 84, 512, 90, COL_PANEL)
-    fill_rect(mut frame, 0, 84, 512, 2, COL_PANEL_EDGE)
-    fill_rect(mut frame, 0, 172, 512, 2, COL_PANEL_EDGE)
+    // See-through and above the goal mouth, so the Heart in the net stays the star of the moment.
+    // The ticker already carries the commentary line.
+    dim_rows(mut frame, 38u32, 110u32)
+    fill_rect(mut frame, 0, 38, 512, 1, COL_PANEL_EDGE)
+    fill_rect(mut frame, 0, 109, 512, 1, COL_PANEL_EDGE)
     let pop = if s.step_in_phase < 8u32 { (8u32 - s.step_in_phase).to_i32() } else { 0i32 }
-    draw_text_outline_c(mut frame, 256i32, 90i32 - pop, "GOAL!", COL_GOLD, COL_BLACK, 5i32)
+    draw_text_outline_c(mut frame, 256i32, 46i32 + pop, "GOAL!", COL_GOLD, COL_BLACK, 5i32)
     let wteam = if s.goal_team == 0u32 { "VAMPIRE FC SCORES!" } else { "PLASMA FC SCORES!" }
     let wcol = if s.goal_team == 0u32 { COL_BLOOD_BRIGHT } else { COL_CYAN }
-    draw_text_outline_c(mut frame, 256i32, 128i32, wteam, wcol, COL_BLACK, 2i32)
-    let pc = COL_AMBER
-    if s.commentary_id == C_ERUPTS || s.commentary_id == C_BHELL || s.commentary_id == C_PLASMA {
-        pc = if ((s.tick / 5u32) & 1u32) == 0u32 { COL_GOLD } else { COL_BLOOD_BRIGHT }
-    } else if s.goal_team == 1u32 {
-        pc = COL_CYAN
-    }
-    draw_text_outline_c(mut frame, 256i32, 150i32, commentary_text(s.commentary_id), pc, COL_BLACK, 2i32)
+    draw_text_outline_c(mut frame, 256i32, 90i32, wteam, wcol, COL_BLACK, 2i32)
 }
 
 priv fn draw_halftime_overlay(mut frame: [u32], s: State) {

@@ -159,6 +159,15 @@ pub fn keeper_range(s: State, team: u32) -> f32 {
     }
 }
 
+/// How far from its goal line a keeper starts closing down a dribbler, in pixels.
+pub fn keeper_rush_range(s: State, team: u32) -> f32 {
+    if is_ai_team(s, team) {
+        if s.difficulty == 0u32 { 36.0f32 } else if s.difficulty == 2u32 { 62.0f32 } else { 52.0f32 }
+    } else {
+        44.0f32
+    }
+}
+
 pub fn shoot_range(s: State, team: u32) -> f32 {
     if is_ai_team(s, team) {
         if s.difficulty == 0u32 { 98.0f32 } else if s.difficulty == 2u32 { 125.0f32 } else { 118.0f32 }
@@ -982,6 +991,41 @@ pub fn keeper_clear(mut s: State, idx: u32) {
     add_blood(mut s, team, 8u32)
 }
 
+/// Counts a save for keeper `idx` and plays its reward at (x, y).
+priv fn credit_save(mut s: State, idx: u32, x: f32, y: f32) {
+    let team = s.players[idx].team
+    let keeper_x = s.players[idx].x
+    s.stat_saves[team] += 1
+    add_blood(mut s, team, 25)
+    say(mut s, C_SAVE, 120)
+    audio_save(mut s, keeper_x)
+    audio_crowd_swell(mut s, 900)
+    spawn_burst(mut s, x, y, 6, 2.2, 18, COL_BONE, COL_PLASMA_A, 0.0)
+    s.shake = max_u32(s.shake, 4)
+}
+
+/// Lets the opposing keeper take the Heart off a dribbler's feet once it is within reach.
+/// Runs after every player has acted, so a shot released this tick always gets away.
+priv fn keeper_smother(mut s: State) {
+    let b = s.ball
+    if b.owner == BALL_NONE { return }
+    let carrier = b.owner
+    if s.players[carrier].slot == 0u32 { return }
+    let idx = (1u32 - s.players[carrier].team) * 3u32
+    let k = s.players[idx]
+    let locked = idx == b.lock_player && b.lock_ticks > 0u32
+    if k.stun > 0u32 || locked || dist_xy(k.x, k.y, b.x, b.y) > KEEPER_REACH { return }
+    s.players[carrier].charging = 0
+    s.players[carrier].charge = 0.0
+    s.players[carrier].charge_ticks = 0
+    s.players[idx].hold = 22
+    b.owner = idx
+    b.vx = 0.0
+    b.vy = 0.0
+    s.ball = b
+    credit_save(mut s, idx, b.x, b.y)
+}
+
 pub fn ball_step(mut s: State) {
     validate_owner(mut s)
     let b = s.ball
@@ -994,7 +1038,7 @@ pub fn ball_step(mut s: State) {
             let can = p.stun == 0u32 && !(i == b.lock_player && b.lock_ticks > 0u32)
             if can {
                 let d = dist_xy(p.x, p.y, b.x, b.y)
-                let rad = if p.slot == 0u32 { 9.5f32 } else { 10.5f32 }
+                let rad = if p.slot == 0u32 { KEEPER_REACH } else { 10.5f32 }
                 if d < rad && d < best_d {
                     best_d = d
                     best = i
@@ -1017,13 +1061,7 @@ pub fn ball_step(mut s: State) {
                 let toward_goal = (own_gx - b.x) * b.vx > 0.0f32
                 let opp_ball = b.last_team != p.team
                 if b.rocket == 1u32 || (speed > 4.2f32 && (opp_ball || toward_goal)) {
-                    s.stat_saves[p.team] += 1u32
-                    add_blood(mut s, p.team, 25u32)
-                    say(mut s, C_SAVE, 120u32)
-                    audio_save(mut s, p.x)
-                    audio_crowd_swell(mut s, 900i32)
-                    spawn_burst(mut s, b.x, b.y, 6u32, 2.2f32, 18u32, COL_BONE, COL_PLASMA_A, 0.0f32)
-                    s.shake = max_u32(s.shake, 4u32)
+                    credit_save(mut s, best, b.x, b.y)
                 }
             }
         }
@@ -1090,6 +1128,7 @@ pub fn ball_step(mut s: State) {
             b.x = clampf(b.x, PITCH_L + BALL_R, PITCH_R - BALL_R)
             b.y = clampf(b.y, PITCH_T + BALL_R, PITCH_B - BALL_R)
             s.ball = b
+            keeper_smother(mut s)
         }
     }
     trail_push(mut s)
@@ -1379,6 +1418,12 @@ pub fn keeper_ai(mut s: State, idx: u32) {
             ty = clampf(b.y, GOAL_Y0 - 8.0f32, GOAL_Y1 + 8.0f32)
             rush = true
         }
+    }
+    // Close down an opponent dribbling into the box instead of waiting on the line.
+    if b.owner != BALL_NONE && s.players[b.owner].team != team && dist_goal < keeper_rush_range(s, team) {
+        tx = b.x
+        ty = clampf(b.y, GOAL_Y0 - 8.0f32, GOAL_Y1 + 8.0f32)
+        rush = true
     }
     let min_kx = if d > 0.0f32 { PITCH_L + 10.0f32 } else { PITCH_R - 52.0f32 }
     let max_kx = if d > 0.0f32 { PITCH_L + 52.0f32 } else { PITCH_R - 10.0f32 }
@@ -1795,11 +1840,13 @@ pub fn play_step(mut s: State, held: u32, pressed: u32, released: u32) {
         }
     }
 
+    // Read who is controlled once: a switch mid-loop must not hand the same press to both players.
+    let controlled = s.active
     i = 0u32
     while i < 6u32 {
         let p = s.players[i]
         let team = p.team
-        let human = is_human_team(s, team) && p.slot != 0u32 && s.active[team] == p.slot
+        let human = is_human_team(s, team) && p.slot != 0u32 && controlled[team] == p.slot
         if p.stun > 0u32 {
             if p.charging != 0u32 {
                 s.players[i].charging = 0u32

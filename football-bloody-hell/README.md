@@ -49,7 +49,9 @@ and resumes; **SHOOT** confirms menus, rematches and skips half-time.
 - Tied at full time? **BLOOD MOON — SUDDEN DEATH**: the next golden goal wins. First team to 5
   goals ends it early.
 - Hold **shoot** to charge, aim with movement/facing, release to strike. Tap **pass** to find a
-  teammate; with no ball it switches to the player nearest the ball.
+  teammate; with no ball it switches to your other outfield player.
+- **Keepers come off their line** to take the ball from anyone dribbling close to goal, so shoot
+  or pass before you reach them.
 - **Tackle** lunges for a slide/bite; win the ball and spray a little cartoon blood.
 - Earn **Haemoglobin** for kicks, shots on target, tackles, saves, possession and goals. At a full
   meter press **RAGE** (or Enter) for ~6 seconds of **BLOODY HELL!**: crimson aura, faster legs,
@@ -138,21 +140,21 @@ reproduce them; step timing is hardware-dependent and reported, not asserted.
 
 | measurement | result |
 |---|---|
-| wasm artifact | `web/football-bloody-hell.wasm` — **175,207 bytes raw**, **59,014 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 58,384 bytes) |
+| wasm artifact | `web/football-bloody-hell.wasm` — **176,416 bytes raw**, **59,806 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 59,194 bytes) |
 | imports / exports | **0 imports**, 24 wasm exports (19 `fbh_*` + `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`) |
 | Blood state size | 4,460-byte flat fixed-size `State` behind a checked `std.hot` handle |
-| `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.072 ms, **avg 0.097–0.103 ms** across runs, p50 0.087–0.091 ms, p95 0.138–0.192 ms, max 0.28–0.40 ms (≈9,700–10,300 fps equivalent; report-only) |
+| `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.073 ms, **avg 0.089–0.090 ms** across runs, p50 0.082–0.084 ms, p95 0.121–0.122 ms, max 0.16–0.27 ms (≈11,100–11,200 fps equivalent; report-only) |
 | Browser step time reported by shell (`window.__fbh.stepTimeMs()`) | ~0.18–0.24 ms in headless Chromium |
 | startup | module compile ~0.32–0.36 ms, instantiate ~0.05 ms, alloc+create+reset ~0.09–0.15 ms in Node; page ready in headless Chromium within ~0.5 s |
 | audio cadence | 546 or 547 stereo frames every tick (32,768 Hz); 34/34 smoke checks including 541 consecutive 60-tick windows all summing to 32,768 frames within a reset epoch; muted ticks are all-zero with unchanged hashes and counts |
-| audio signal (smoke run) | nonzero on every scripted tick; peak ~21,000 of 32,767; 0 clipped samples in Blood tests; mute verified byte-zero |
+| audio signal (smoke run) | nonzero on every scripted tick; peak ~18,400 of 32,767; 0 clipped samples in Blood tests; mute verified byte-zero |
 | `blood check` / `blood lint` | ok / **0 findings** |
-| `blood test` (dev and `--release`) | **38 passed, 0 failed, 0 skipped** |
+| `blood test` (dev and `--release`) | **45 passed, 0 failed, 0 skipped** |
 | `scripts/smoke.mjs` | **34 passed, 0 failed, 0 warnings, 0 skipped** (zero imports, 600 scripted ticks, 900-tick determinism, scripted Practice goal reached, mute/setter/pause/slice contracts, memory unchanged across 600 steps) |
 | `scripts/browser-test.mjs` | **42 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 10 total requests all same-origin (0 external) |
 | screenshots | full-page browser captures: `docs/screenshots/title.png`, `playing.png`, `paused.png`, `mobile.png`, `mobile-playing.png` from headless Chromium at 1360×900 and 390×844 touch contexts; direct 512×288 framebuffer captures: `frame-title.png`, `frame-play.png`, `frame-goal.png`, `frame-rage.png`, `frame-result.png`, `frame-halftime.png`, `frame-bloodmoon.png` from `node scripts/capture-frames.mjs` |
 
-The wasm raw size is above the brief's rough "≤150 KB" aim but remains small (about 59 KB over
+The wasm raw size is above the brief's rough "≤150 KB" aim but remains small (about 60 KB over
 the wire gzipped) with zero imports; no wasm-opt post-processing is applied. See "Honest
 limitations".
 
@@ -259,7 +261,7 @@ the existing `public/shared.js` / `public/app.js` conventions.
 
 ## Tests and verification coverage
 
-- **Blood unit/integration tests (`game/game_tests.blood`, 38 tests, dev + release):** ABI
+- **Blood unit/integration tests (`game/game_tests.blood`, 45 tests, dev + release):** ABI
   constants and state size; reset/start-match/rematch determinism and seed sensitivity; mute
   hash-invariance and zero audio; 60-tick audio cadence / no clipping; player and ball bounds
   under random play plus wall bounces; scoring only in live play, both teams scoring, no score
@@ -273,7 +275,10 @@ the existing `public/shared.js` / `public/app.js` conventions.
   phases; allocation-free hot step; hash coverage of particle/stain fields; wrap-safe near-max
   uptime counters; goal net-box clamp through hit-stop; backward passes not hijacked by the
   own-goal guard; routine keeper pickups not counted as saves; monotonic difficulty scaling
-  parameters.
+  parameters; switching works from either outfield player; keepers smother close dribblers but
+  never their own team or a carrier outside the box; the ball outline stays visible against a
+  Vampire shirt; the kickoff banner never covers the ball or a player, and the goal banner
+  leaves the goal mouth visible.
 - **`scripts/smoke.mjs`:** independent Node ABI harness. Verified all required exports, zero
   imports, ABI v1, handle lifecycle, slice-length safety (wrong frame length returns 0 and
   writes/advances nothing), 600 scripted ticks with getter/flag/score invariants, 546/547 audio
@@ -307,16 +312,16 @@ the existing `public/shared.js` / `public/app.js` conventions.
 ## Honest limitations
 
 - **No human playtest session.** Balance and feel were validated with deterministic bots,
-  scripted inputs, fuzzing and headless browser runs, not by a person playing at length. After
-  the adversarial difficulty retune, a 90-match sweep (3 scripted bot skill levels × 10 seeds
-  per difficulty, using an independent scratch debug harness) gives: Practice 28W–2L (average
-  score 4.8–1.1), Normal 20W–10L (3.9–3.2), Brutal 9W–21L (2.6–4.2), with more matches
-  reaching half-time/golden goal on Normal and Brutal. Those are bot results, not a promise
-  about human feel. Tuning constants live in `game/types.blood` and `game/sim.blood`.
+  scripted inputs, fuzzing and headless browser runs, not by a person playing at length. A
+  300-match sweep per cell (scratch debug harness, not in this repo) gives these P1 win rates.
+  A precise scripted bot that shoots: Practice 84%, Normal 73%, Brutal 33%. The same bot with
+  deliberately clumsy inputs: 67%, 19%, 5%. Dribbling to the goal line instead of shooting still
+  pays somewhat better (precise 95%, 83%, 40%; clumsy 75%, 31%, 18%). Those are bot results, not
+  a promise about human feel. Tuning constants live in `game/types.blood` and `game/sim.blood`.
 - **Kickoff order:** Vampire FC kicks off the first half and a Blood Moon golden goal; Plasma FC
   kicks off the second half. Bot mirror matches were sensitive to bot policy; no human 2P
   fairness trial was run.
-- **wasm raw size is 175,207 B**, above the brief's rough ≤150 KB aim (~59 KB gzip-9; 58,384 B with system `gzip -9 -n`). It is
+- **wasm raw size is 176,416 B**, above the brief's rough ≤150 KB aim (~60 KB gzip-9; 59,194 B with system `gzip -9 -n`). It is
   still zero-import and fast. No wasm-opt pass is used; `blood build --release` output is committed
   as-is.
 - **2P on touch is not supported:** the touch pad is P1-only and 2P needs a keyboard (Numpad).

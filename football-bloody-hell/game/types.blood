@@ -74,6 +74,8 @@ pub const GOAL_Y1: f32 = 184.0f32
 pub const GOAL_DEPTH: f32 = 14.0f32
 pub const BALL_R: f32 = 4.2f32
 pub const PLAYER_R: f32 = 6.0f32
+// How close the Heart must be for a keeper to catch it or smother a dribbler.
+pub const KEEPER_REACH: f32 = 9.5f32
 
 
 // Palette (RGBA little-endian u32: R | G<<8 | B<<16 | 0xFF<<24).
