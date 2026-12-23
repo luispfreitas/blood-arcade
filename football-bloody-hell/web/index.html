@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Football: Bloody Hell!</title>
+  <meta name="description" content="Football: Bloody Hell! — The beautiful game needs a transfusion. A 3v3 arcade football game for one or two players, drawn and synthesised live in WebAssembly.">
+  <meta name="theme-color" content="#070208">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23070208'/%3E%3Cpath d='M16 5c5 4.5 8.5 8 8.5 12.5a8.5 8.5 0 0 1-17 0C7.5 13 11 9.5 16 5z' fill='%23e02447'/%3E%3Cpath d='M11.5 17.5h9l-2.2 3.2-2.3-2-2.3 2z' fill='%23f5ead6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true"></div>
+
+  <main class="page">
+    <header class="masthead">
+      <div class="brand">
+        <p class="eyebrow">LF ARCADE <span>·</span> CARTRIDGE 09 <span>·</span> 3v3</p>
+        <h1 class="title">Football: <span class="hell">Bloody Hell!</span></h1>
+        <p class="tagline">The beautiful game needs a transfusion.</p>
+      </div>
+      <div class="chrome">
+        <div id="streak-badge" class="streak-badge" role="status" aria-live="polite" title="Vampire FC (P1) win streak — saved on this device">BEST STREAK: 0</div>
+        <div class="chrome-btns">
+          <button id="btn-pause" class="chip" type="button" aria-label="Pause game" aria-pressed="false">PAUSE</button>
+          <button id="btn-mute" class="chip" type="button" aria-label="Mute or unmute sound" aria-pressed="false">SOUND ON</button>
+        </div>
+      </div>
+    </header>
+
+    <section id="game-shell" class="cabinet" aria-label="Football: Bloody Hell! game cabinet">
+      <div class="cabinet-marquee" aria-hidden="true">
+        <span class="marquee-text">VAMPIRE FC <b>VS</b> PLASMA FC</span>
+        <span class="bulbs"><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="marquee-text">ARTERIAL PARK <b>·</b> BLOOD MOON DERBY</span>
+      </div>
+      <div class="drips" aria-hidden="true"></div>
+
+      <div id="screen-wrap" class="screen-wrap">
+        <div id="screen-frame" class="screen-frame">
+          <canvas id="game" width="512" height="288" aria-label="Football: Bloody Hell!">
+            Your browser cannot display the canvas needed to play Football: Bloody Hell!.
+          </canvas>
+          <div class="crt" aria-hidden="true"></div>
+
+          <div id="loading" class="overlay overlay-loading" role="status" aria-live="polite">
+            <div class="pulse" aria-hidden="true"><span></span></div>
+            <p class="overlay-title">TRANSFUSION IN PROGRESS</p>
+            <p class="overlay-sub">Warming up the wasm core…</p>
+          </div>
+
+          <div id="error" class="overlay overlay-error" role="alert" hidden>
+            <p class="overlay-title">THE HEART FLATLINED</p>
+            <p id="error-message" class="overlay-sub"></p>
+            <p class="overlay-hint">Serve this folder over HTTP (for example <code>python3 -m http.server</code>) and reload to restart the core.</p>
+          </div>
+
+          <button id="touch-start" class="touch-start" type="button" aria-label="Start, confirm or rematch" tabindex="-1">START</button>
+
+          <div id="touch-controls" aria-label="Touch controls">
+            <div class="t-system">
+              <button class="tbtn t-sys" type="button" data-btn="pause" aria-label="Pause or resume" tabindex="-1">PAUSE</button>
+              <button class="tbtn t-sys" type="button" data-btn="mute" aria-label="Toggle sound" tabindex="-1">MUTE</button>
+            </div>
+            <div class="dpad" role="group" aria-label="Move">
+              <button class="tbtn t-dir d-up" type="button" data-btn="up" aria-label="Move up" tabindex="-1">▲</button>
+              <button class="tbtn t-dir d-left" type="button" data-btn="left" aria-label="Move left" tabindex="-1">◀</button>
+              <span class="dpad-hub" aria-hidden="true"></span>
+              <button class="tbtn t-dir d-right" type="button" data-btn="right" aria-label="Move right" tabindex="-1">▶</button>
+              <button class="tbtn t-dir d-down" type="button" data-btn="down" aria-label="Move down" tabindex="-1">▼</button>
+            </div>
+            <div class="t-actions" role="group" aria-label="Actions">
+              <button class="tbtn t-act a-rage" type="button" data-btn="rage" aria-label="Bloody Hell rage" tabindex="-1">RAGE</button>
+              <button class="tbtn t-act a-pass" type="button" data-btn="pass" aria-label="Pass or switch player" tabindex="-1">PASS</button>
+              <button class="tbtn t-act a-tackle" type="button" data-btn="tackle" aria-label="Tackle or bite" tabindex="-1">TACKLE</button>
+              <button class="tbtn t-act a-shoot" type="button" data-btn="shoot" aria-label="Shoot, hold to charge" tabindex="-1">SHOOT</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="cabinet-base" aria-hidden="true">
+        <span class="vent"></span>
+        <span class="cab-label">BLOOD·WASM CORE <b>v1</b></span>
+        <span class="vent"></span>
+      </div>
+    </section>
+
+    <footer class="legend" id="controls-legend" aria-label="Controls and scoring legend">
+      <div class="legend-head">
+        <h2>HOW TO PLAY</h2>
+        <button id="btn-touch" class="chip chip-small" type="button" aria-label="Toggle on-screen touch pad">TOUCH PAD: AUTO</button>
+      </div>
+      <div class="legend-grid">
+        <section class="legend-card">
+          <h3><span class="dot red"></span>1 PLAYER &amp; MENUS</h3>
+          <p>Move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>/<kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> · Shoot <kbd>Space</kbd>/<kbd>J</kbd> (hold; confirms menus) · Pass <kbd>Z</kbd>/<kbd>K</kbd> · Tackle <kbd>X</kbd>/<kbd>L</kbd> · <span class="nowrap">Rage <kbd>C</kbd></span></p>
+          <p><kbd>Enter</kbd> start/confirm/rage · <kbd>P</kbd>/<kbd>Esc</kbd> pause · <kbd>M</kbd> mute · Menus: <kbd>W</kbd><kbd>S</kbd> choose, <kbd>A</kbd><kbd>D</kbd> difficulty.</p>
+        </section>
+        <section class="legend-card">
+          <h3><span class="dot cyan"></span>2 PLAYERS (LOCAL)</h3>
+          <p><b>P1:</b> <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> · <kbd>Space</kbd>/<kbd>J</kbd> shoot · <kbd>Z</kbd>/<kbd>K</kbd> pass · <kbd>X</kbd>/<kbd>L</kbd> tackle · <kbd>C</kbd> rage · <kbd>Enter</kbd> start</p>
+          <p><b>P2:</b> <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> move · Numpad <kbd>0</kbd> or Numpad <kbd>Enter</kbd> shoot · <kbd>1</kbd> pass · <kbd>2</kbd> tackle · <kbd>3</kbd> rage · <kbd>7</kbd> start</p>
+          <p>2P: pick “KICK OFF – 2 PLAYERS” in the title menu.</p>
+        </section>
+        <section class="legend-card">
+          <h3><span class="dot bone"></span>TOUCH &amp; STREAKS</h3>
+          <p>Touch: d-pad, <b>SHOOT</b> <b>PASS</b> <b>TACKLE</b> <b>RAGE</b>, <b>START</b>, <b>PAUSE</b>, <b>MUTE</b>. Hold <b>SHOOT</b> to charge; tap it to confirm.</p>
+          <p>1P wins with <b>Vampire FC</b> (vs CPU) build your streak; a loss or draw resets it. Every result counts as a match. Saved on this device.</p>
+        </section>
+      </div>
+    </footer>
+  </main>
+
+  <noscript><p class="noscript">Football: Bloody Hell! needs JavaScript and WebAssembly to run.</p></noscript>
+
+  <script type="module" src="./site-adapter.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
