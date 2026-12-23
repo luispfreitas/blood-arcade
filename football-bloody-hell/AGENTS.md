@@ -10,7 +10,7 @@ procedural in Blood.
 
 - `game/` — Blood core: `main.blood` (ABI v1 exports), `sim.blood` (fixed-step 60 Hz
   simulation), `render.blood` (framebuffer), `audio.blood` (32768 Hz stereo synth),
-  `types.blood`, `package.blood`, and `game_tests.blood` (70 Blood tests: `test "..." { ... }`,
+  `types.blood`, `package.blood`, and `game_tests.blood` (75 Blood tests: `test "..." { ... }`,
   run with `blood test`).
 - `web/` — static shell: `index.html`, `app.js`, `style.css`, `audio-worklet.js`,
   `audio-fifo.js` (jitter buffer shared by the worklet and the ScriptProcessor fallback),
@@ -52,19 +52,19 @@ node scripts/audio-test.mjs           # playback glitches under realistic displa
 ```
 
 - `scripts/build.sh` prints raw/gzip-9 artifact size, verifies zero imports, all required ABI
-  exports (including `fbh_set_muted`, `fbh_set_difficulty`, `fbh_root`) and
+  exports (including `fbh_set_muted`, `fbh_set_difficulty`, `fbh_set_reduced_motion`, `fbh_root`) and
   `fbh_abi_version() === 1`. If the build fails on a missing export, fix the core rather than
   relaxing the list.
-- `node scripts/smoke.mjs` checks: constants (512x288, 147456 frame words, 2048 i16 audio
-  samples), zero imports, all ABI exports, `fbh_abi_version() === 1`, bad frame-length slice
-  returning 0 with no writes/state change, 600 scripted ticks (546/547 audio frames every tick,
-  every 60-tick window within the run sums to 32768, frame non-zero/non-blank/alpha=0xFF, no
-  memory growth, getters/flags, score monotonic, pause toggle), determinism across fresh
-  instances (same seed identical; different inputs or reset seed differ), `fbh_start_match`
-  invalid-arg no-ops and KICKOFF->PLAY, `fbh_set_difficulty` TITLE-only rule, mute
-  hash-invariance + zero samples with unchanged frame counts (twin comparison) + unmute
-  non-silence, scripted goal at 1P Practice, and report-only step timing (min/avg/p50/p95/max;
-  never a flaky hard timing fail).
+- `node scripts/smoke.mjs` checks: constants (512x288, 147456 frame words, 2048 i16 audio samples),
+  zero imports, all ABI exports, `fbh_abi_version() === 1`, bad frame-length slice returning 0 with
+  no writes/state change, 600 scripted ticks (546/547 audio frames every tick, every 60-tick window
+  within the run sums to 32768, frame non-zero/non-blank/alpha=0xFF, no memory growth,
+  getters/flags, score monotonic, pause toggle), determinism across fresh instances (same seed
+  identical; different inputs or reset seed differ), `fbh_start_match` invalid-arg no-ops and
+  KICKOFF->PLAY, `fbh_set_difficulty` TITLE-only rule, mute hash-invariance + zero samples with
+  unchanged frame counts (twin comparison) + unmute non-silence, reduced-motion twin (same hash and
+  audio, still title), scripted goal at 1P Practice, and report-only step timing
+  (min/avg/p50/p95/max; never a flaky hard timing fail).
   - Env: `FBH_WASM=/abs/path.wasm` tests another artifact (e.g. a scratch build);
     `FBH_REQUIRE_GOAL=1` makes a not-reached scripted goal a hard failure (otherwise it is a
     loud WARN, and only exits 0 when core Blood tests covering scoring are detected in
@@ -79,7 +79,8 @@ node scripts/audio-test.mjs           # playback glitches under realistic displa
   Numpad5 stays unmapped on TITLE, Enter starts a match, canvas changes, gameplay keys advance
   `frameCount`, pause via P (PAUSED phase 6 + frozen clock), mute via M toggles `flags` bit0,
   and a second coarse-pointer context (390x844, touch) shows `#touch-controls`, taps
-  `[data-btn="shoot"]` (starts the match via core confirm) and `[data-btn="up"]`. It saves
+  `[data-btn="shoot"]` (starts the match via core confirm) and `[data-btn="up"]`; a third context
+  checks that `prefers-reduced-motion` reaches the core on load and live. It saves
   screenshots into `docs/screenshots/` even on failures. On a partial/stub wasm ABI the strict
   real-game transition/mute/Numpad5/touch-start checks are skipped with an explicit note
   (derived from missing wasm exports, not stub quirks). Timing is not asserted (no flaky
@@ -99,12 +100,15 @@ node scripts/audio-test.mjs           # playback glitches under realistic displa
   all required exports, phase ids, constants (`KICKOFF_TICKS=75`, `HALF_TICKS=2700`, etc.),
   input bits (reserved bits 20..31 masked off; Numpad5 unmapped), flags bits, slice rules
   (wrong frame length returns 0 writes nothing; audio 546/547 frames every tick, 60 ticks =
-  32768), menu/transition behavior, `fbh_set_muted`/`fbh_set_difficulty` rules.
+  32768), menu/transition behavior, `fbh_set_muted`/`fbh_set_difficulty`/`fbh_set_reduced_motion` rules.
 - `fbh_state_hash` is deterministic canonical state (FNV-1a-style word mixing): includes reset
   seed/match serial/RNG/full particle+stain fields/synth state/latches with MUTE bit masked off;
-  excludes mute flag, frame/audio output buffers, handle, shell storage. Toggling mute or calling
-  `fbh_set_muted` must never change the hash or advance simulation. Unbounded uptime counters use
-  wrapping arithmetic so near-2^32 ticks never trap.
+  excludes mute and reduced-motion flags, frame/audio output buffers, handle, shell storage.
+  Toggling mute or calling `fbh_set_muted`/`fbh_set_reduced_motion` must never change the hash or
+  advance simulation. Unbounded uptime counters use wrapping arithmetic so near-2^32 ticks never
+  trap.
+- **Reduced motion:** decorations in `render.blood` animate from `s.decor_tick()`, never `s.tick`, so
+  they stand still when it is on. Anything driven by another timer must check `s.reduced_motion`.
 - Audio cadence: 546/547 frames every tick; any 60 consecutive ticks within a reset epoch sum to
   32,768. `fbh_reset` restarts the cadence at carry 0, so a window straddling reset is exempt.
 - **Commit the wasm artifact** (`web/football-bloody-hell.wasm`) whenever the core changes;

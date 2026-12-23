@@ -183,6 +183,9 @@ priv fn tint_crimson(mut frame: [u32]) {
     }
 }
 
+/// The clock that decorations run on. Reduced motion stops it at 0, where every `blink` is on.
+priv fn State.decor_tick(s: State) -> u32 { if s.reduced_motion { 0 } else { s.tick } }
+
 /// Rises from 0 to 100 and falls back over `period` ticks.
 priv fn swell(t: u32, period: u32) -> u32 {
     let phase = t % period * 200 / period
@@ -202,6 +205,7 @@ priv fn lit_channel(under: u32, c: u32, level: u32, shift: u32) -> u32 {
 @inline(never)
 priv fn draw_light(mut frame: [u32], cx: i32, cy: i32, r: i32, c: u32, power: u32) {
     let r2 = r * r
+    let len = frame.len()
     for y in std.num.max(cy - r, 0)..std.num.min(cy + r + 1, FRAME_H.to_i32()) {
         for x in std.num.max(cx - r, 0)..std.num.min(cx + r + 1, FRAME_W.to_i32()) {
             let d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy)
@@ -209,8 +213,8 @@ priv fn draw_light(mut frame: [u32], cx: i32, cy: i32, r: i32, c: u32, power: u3
             let near = ((r2 - d2) * 256 / r2).to_u32()
             let smooth = ((near * near) >> 8) * power >> 8
             let level = (smooth + BAYER[((y & 3) * 4 + (x & 3)).to_u32()] * 2) & ~31
-            if level == 0 { continue }
-            let idx = y.to_u32() * FRAME_W + x.to_u32()
+            let idx = (y.to_u32() * FRAME_W + x.to_u32()).to_u64()
+            if level == 0 || idx >= len { continue }
             let under = frame[idx]
             frame[idx] = pack_rgb(lit_channel(under, c, level, 0), lit_channel(under, c, level, 8), lit_channel(under, c, level, 16))
         }
@@ -374,7 +378,7 @@ priv fn draw_clock_c(mut frame: [u32], s: State, cx: i32, y: i32, col: u32) {
 // ---------------------------------------------------------------------------
 
 priv fn stand_cell(s: State, id: u32) -> u32 {
-    let h = rng_step((s.tick / 9) ^ id.wrapping_mul(2654435761))
+    let h = rng_step((s.decor_tick() / 9) ^ id.wrapping_mul(2654435761))
     if h % 5 == 0 {
         COL_LIT[(h >> 8) % 6]
     } else if h % 11 == 0 {
@@ -411,7 +415,7 @@ priv fn draw_stands(mut frame: [u32], s: State) {
     draw_strip_cells(mut frame, s, 38, 0)
     draw_strip_cells(mut frame, s, 260, 1)
     // animated bats fluttering in the side stands
-    let t = s.tick
+    let t = s.decor_tick()
     let bat_col = if s.golden { COL_MOON } else { COL_CRIMSON_DARK }
     draw_bat(mut frame, 8 + cycle(t.wrapping_add(5), 1, 30), 62 + cycle(t, 7, 5), blink(t, 6), bat_col)
     draw_bat(mut frame, 496 - cycle(t.wrapping_add(17), 1, 30), 204 - cycle(t, 6, 6), blink(t, 5), bat_col)
@@ -504,7 +508,7 @@ priv fn draw_goal(mut frame: [u32], s: State, ox: i32, oy: i32, left: bool) {
     let x0 = ox + if left { PITCH_L.to_i32() - 14 } else { PITCH_R.to_i32() }
     // maw interior
     fill_rect(mut frame, x0, gy0, 14, gy1 - gy0, COL_NET_BG)
-    let pulse = blink(s.tick, 8)
+    let pulse = blink(s.decor_tick(), 8)
     let glow = if s.golden {
         if pulse { COL_GOLD } else { COL_LINE_GOLD }
     } else if pulse {
@@ -523,7 +527,7 @@ priv fn draw_goal(mut frame: [u32], s: State, ox: i32, oy: i32, left: bool) {
     // heart in the net
     let heart_x = x0 + 7
     let heart_y = (gy0 + gy1) / 2
-    let beat = s.tick % 36 < 5
+    let beat = !s.reduced_motion && s.tick % 36 < 5
     draw_heart(mut frame, heart_x, heart_y, 1, if beat { COL_BLOOD_BRIGHT } else { glow }, COL_PINK, COL_CRIMSON_DARK)
     if beat {
         ring_circle(mut frame, heart_x, heart_y, 7, 1, glow)
@@ -554,7 +558,7 @@ priv fn draw_blood_moon(mut frame: [u32], s: State, ox: i32, oy: i32) {
     put_px(mut frame, mx - 12, my - 10, COL_PINK)
     put_px(mut frame, mx - 11, my - 11, COL_PINK)
     // bats circling the moon
-    let t = s.tick
+    let t = s.decor_tick()
     let flight = t.wrapping_mul(2)
     let right_bat = cycle(flight, 1, 80) - 40
     let left_bat = 40 - cycle(flight.wrapping_add(30), 1, 80)
@@ -570,7 +574,7 @@ priv fn draw_trail(mut frame: [u32], s: State, ox: i32, oy: i32) {
     for k in 0..n {
         let dot = s.trail[(s.trail_head + TRAIL_COUNT - n + k) % TRAIL_COUNT]
         let growth = k.to_i32() * (if rocket { 6 } else { 3 }) / n.to_i32()
-        let bright = if rocket { k & 1 == 0 } else { k * 2 >= n }
+        let bright = if rocket && !s.reduced_motion { k & 1 == 0 } else { k * 2 >= n }
         let col = if bright { COL_BLOOD_B } else { COL_CRIMSON_DARK }
         fill_circle(mut frame, dot.x.to_i32() + ox, dot.y.to_i32() + oy, 1 + growth, col)
     }
@@ -579,9 +583,9 @@ priv fn draw_trail(mut frame: [u32], s: State, ox: i32, oy: i32) {
 priv fn draw_bag(mut frame: [u32], s: State, ox: i32, oy: i32) {
     if !s.bag_active { return }
     let bx = s.bag_x.to_i32() + ox
-    let by = s.bag_y.to_i32() + oy + cycle(s.tick, 10, 2) * 2 - 1
+    let by = s.bag_y.to_i32() + oy + cycle(s.decor_tick(), 10, 2) * 2 - 1
     fill_ellipse(mut frame, bx, by + 10, 6, 2, COL_SHADOW)
-    let halo = 11 + cycle(s.tick, 5, 2) * 2
+    let halo = 11 + cycle(s.decor_tick(), 5, 2) * 2
     ring_circle(mut frame, bx, by, halo, 1, COL_BLOOD_A)
     ring_circle(mut frame, bx, by, halo + 3, 1, COL_DEEP)
     // hanger + tab
@@ -651,22 +655,22 @@ priv fn draw_player(mut frame: [u32], s: State, i: u32, ox: i32, oy: i32) {
     let py = p.y.to_i32() + oy
     fill_ellipse(mut frame, px, py + 8, 6, 2, COL_SHADOW)
     if s.rage[p.team] > 0 {
-        draw_rage_aura(mut frame, s.tick, i, px, py)
+        draw_rage_aura(mut frame, s.decor_tick(), i, px, py)
     }
-    let pen = Pen { x: px, y: py, flat: if p.flash > 0 { .Some(COL_WHITE) } else { .None } }
+    let pen = Pen { x: px, y: py, flat: if p.flash > 0 && !s.reduced_motion { .Some(COL_WHITE) } else { .None } }
     if p.stun > 0 {
-        draw_knocked_down(mut frame, s.tick, p.team, pen)
+        draw_knocked_down(mut frame, s.decor_tick(), p.team, pen)
     } else if p.tackle_ticks > 0 {
         let (look_x, look_y) = look_along(p.tackle_dx, p.tackle_dy)
         pen.flip = look_x < 0
-        draw_sliding(mut frame, s.tick, p.team, pen, look_x != 0, look_y)
+        draw_sliding(mut frame, s.decor_tick(), p.team, pen, look_x != 0, look_y)
     } else {
         let (look_x, look_y) = look_along(p.face_x, p.face_y)
         pen.flip = look_x < 0
         if p.team == VAMPIRE {
             draw_vampire(mut frame, p, pen, look_x.abs(), look_y)
         } else {
-            draw_plasma(mut frame, p, pen, look_x.abs(), look_y, cycle(s.tick / 8 + i, 1, 2))
+            draw_plasma(mut frame, p, pen, look_x.abs(), look_y, cycle(s.decor_tick() / 8 + i, 1, 2))
         }
         if p.kick_anim > 0 {
             let kx = px + (p.face_x * 8.0).to_i32()
@@ -684,10 +688,10 @@ priv fn draw_player_status(mut frame: [u32], s: State, i: u32, ox: i32, oy: i32)
     let px = p.x.to_i32() + ox
     let py = p.y.to_i32() + oy
     if !p.is_keeper() && is_human_team(s, p.team) && s.active[p.team] == p.slot {
-        draw_active_marker(mut frame, px, py - 20 - cycle(s.tick, 7, 2) * 2, p.team)
+        draw_active_marker(mut frame, px, py - 20 - cycle(s.decor_tick(), 7, 2) * 2, p.team)
     }
     if p.charging && p.stun == 0 && p.tackle_ticks == 0 {
-        draw_charge_bar(mut frame, s.tick, p.charge, px, py - 17)
+        draw_charge_bar(mut frame, s.decor_tick(), p.charge, px, py - 17)
     }
 }
 
@@ -923,13 +927,17 @@ priv fn heartbeat_period(s: State) -> u32 {
     else { 50 }
 }
 
+/// Ticks since the ball last beat. With reduced motion that was always long ago.
+priv fn since_heartbeat(s: State) -> u32 {
+    if s.reduced_motion { 60 } else { s.tick % heartbeat_period(s) }
+}
+
 priv fn draw_ball(mut frame: [u32], s: State, ox: i32, oy: i32) {
     let bx = s.ball.x.to_i32() + ox
     let by = s.ball.y.to_i32() + oy
-    let period = heartbeat_period(s)
-    let ph = s.tick % period
-    let strong = ph < 3
-    let weak = period > 12 && ph >= 7 && ph < 9
+    let since_beat = since_heartbeat(s)
+    let strong = since_beat < 3
+    let weak = heartbeat_period(s) > 12 && since_beat >= 7 && since_beat < 9
     fill_ellipse(mut frame, bx + 1, by + 5, 5, 2, COL_SHADOW)
     if strong {
         ring_circle(mut frame, bx, by, 8, 1, COL_PINK)
@@ -991,25 +999,30 @@ priv fn draw_lights(mut frame: [u32], s: State, ox: i32, oy: i32) {
         draw_light(mut frame, MID_X.to_i32() + ox, PITCH_T.to_i32() + 42 + oy, 110, COL_MOON, 120)
     }
     if s.bag_active {
-        draw_light(mut frame, s.bag_x.to_i32() + ox, s.bag_y.to_i32() + oy, 30, COL_BLOOD_BRIGHT, 90 + swell(s.tick, 60) / 2)
+        draw_light(mut frame, s.bag_x.to_i32() + ox, s.bag_y.to_i32() + oy, 30, COL_BLOOD_BRIGHT, 90 + swell(s.decor_tick(), 60) / 2)
     }
     for p in s.players {
         if s.rage[p.team] > 0 {
-            draw_light(mut frame, p.x.to_i32() + ox, p.y.to_i32() + 4 + oy, 34, COL_AMBER, 48 + swell(s.tick, 40) / 5)
+            draw_light(mut frame, p.x.to_i32() + ox, p.y.to_i32() + 4 + oy, 34, COL_AMBER, 48 + swell(s.decor_tick(), 40) / 5)
         }
     }
     draw_ball_light(mut frame, s, ox, oy)
 }
 
-/// A maw breathes slowly, and flares in the scorers' color when it swallows the Heart.
+/// A maw breathes slowly, and flares in the scorers' color when it swallows the Heart. With reduced
+/// motion that light rises and falls gently instead of bursting out.
 priv fn draw_goal_light(mut frame: [u32], s: State, ox: i32, oy: i32, left: bool) {
     let x = ox + if left { PITCH_L.to_i32() - 4 } else { PITCH_R.to_i32() + 4 }
     let y = MID_Y.to_i32() + oy
-    draw_light(mut frame, x, y, 54, if s.golden { COL_GOLD } else { COL_BLOOD_BRIGHT }, 80 + swell(s.tick, 72) / 3)
+    draw_light(mut frame, x, y, 54, if s.golden { COL_GOLD } else { COL_BLOOD_BRIGHT }, 80 + swell(s.decor_tick(), 72) / 3)
     if s.phase is .Goal && s.goal_team is .Some(scorer) && (s.ball.x < MID_X) == left {
         let left_over = GOAL_TICKS - std.num.min(s.step_in_phase, GOAL_TICKS)
         let color = if scorer == VAMPIRE { COL_BLOOD_BRIGHT } else { COL_PLASMA_A }
-        draw_light(mut frame, x, y, 60 + (left_over / 2).to_i32(), color, left_over * 3 / 2)
+        if s.reduced_motion {
+            draw_light(mut frame, x, y, 90, color, swell(left_over, GOAL_TICKS))
+        } else {
+            draw_light(mut frame, x, y, 60 + (left_over / 2).to_i32(), color, left_over * 3 / 2)
+        }
     }
 }
 
@@ -1018,7 +1031,7 @@ priv fn draw_ball_light(mut frame: [u32], s: State, ox: i32, oy: i32) {
     let x = s.ball.x.to_i32() + ox
     let y = s.ball.y.to_i32() + oy
     if s.ball.rocket == 0 {
-        let since_beat = std.num.min(s.tick % heartbeat_period(s), 12)
+        let since_beat = std.num.min(since_heartbeat(s), 12)
         draw_light(mut frame, x, y + 2, 32, COL_BLOOD_BRIGHT, 60 + (12 - since_beat) * 3)
         return
     }
@@ -1061,7 +1074,7 @@ priv fn draw_meter(mut frame: [u32], s: State, team: u32) {
     let h = 8
     let rage = s.rage[team] > 0
     let full = s.blood[team] >= BLOOD_MAX
-    let on = blink(s.tick, 5)
+    let on = blink(s.decor_tick(), 5)
     let edge = if rage { COL_BLOOD_BRIGHT }
         else if !full { COL_PANEL_EDGE }
         else if on { COL_AMBER }
@@ -1113,7 +1126,7 @@ priv fn draw_hud(mut frame: [u32], s: State) {
     fill_circle(mut frame, 340, 18, 2, COL_PANEL_EDGE)
     // score + clock
     draw_score(mut frame, 256, 3, s.score, if s.golden { COL_GOLD } else { COL_BONE }, 2)
-    let clock_lit = s.phase is .Paused && blink(s.tick, 12)
+    let clock_lit = s.phase is .Paused && blink(s.decor_tick(), 12)
     draw_clock_c(mut frame, s, 256, 22, if clock_lit { COL_GOLD } else { COL_BONE_DIM })
 }
 
@@ -1157,7 +1170,7 @@ priv fn draw_ticker(mut frame: [u32], s: State) {
     draw_heart(mut frame, 500, 279, 1, COL_CRIMSON, COL_PINK, COL_CRIMSON_DARK)
     let speaking: Option<Commentary> = if s.commentary_timer > 0 { s.commentary } else { .None }
     match speaking {
-        .Some(c) => draw_text_c(mut frame, 256, 273, commentary_text(c), commentary_color(c, s.tick), 2),
+        .Some(c) => draw_text_c(mut frame, 256, 273, commentary_text(c), commentary_color(c, s.decor_tick()), 2),
         .None => draw_text_c(mut frame, 256, 276, IDLE_LINES[s.tick / 200 % 3], COL_BONE_DIM, 1),
     }
 }
@@ -1193,7 +1206,7 @@ priv fn draw_kickoff_overlay(mut frame: [u32], s: State) {
     draw_panel(mut frame, 126, y, 260, 45)
     if s.golden {
         draw_text_outline_c(mut frame, 256, y + 8, "BLOOD MOON", COL_GOLD, COL_BLACK, 3)
-        let col = if blink(s.tick, 10) { COL_BLOOD_BRIGHT } else { COL_BONE }
+        let col = if blink(s.decor_tick(), 10) { COL_BLOOD_BRIGHT } else { COL_BONE }
         draw_text_c(mut frame, 256, y + 33, "SUDDEN DEATH - NEXT GOAL WINS", col, 1)
     } else {
         draw_text_outline_c(mut frame, 256, y + 8, "KICK OFF!", COL_GOLD, COL_BLACK, 3)
@@ -1207,7 +1220,7 @@ priv fn draw_goal_overlay(mut frame: [u32], s: State) {
     dim_rows(mut frame, 38, 110)
     fill_rect(mut frame, 0, 38, 512, 1, COL_PANEL_EDGE)
     fill_rect(mut frame, 0, 109, 512, 1, COL_PANEL_EDGE)
-    let drop = 8 - std.num.min(s.step_in_phase, 8).to_i32()
+    let drop: i32 = if s.reduced_motion { 0 } else { 8 - std.num.min(s.step_in_phase, 8).to_i32() }
     draw_text_outline_c(mut frame, 256, 46 + drop, "GOAL!", COL_GOLD, COL_BLACK, 5)
     if s.goal_team == .Some(VAMPIRE) {
         draw_text_outline_c(mut frame, 256, 90, "VAMPIRE FC SCORES!", COL_BLOOD_BRIGHT, COL_BLACK, 2)
@@ -1222,7 +1235,7 @@ priv fn draw_halftime_overlay(mut frame: [u32], s: State) {
     draw_text_outline_c(mut frame, 256, 72, "HALF TIME", COL_GOLD, COL_BLACK, 4)
     draw_score(mut frame, 256, 112, s.score, COL_BONE, 3)
     draw_text_c(mut frame, 256, 142, "SIDES SWAPPED AFTER THE BREAK", COL_BONE_DIM, 1)
-    let on = blink(s.tick, 14)
+    let on = blink(s.decor_tick(), 14)
     draw_text_c(mut frame, 256, 156, "SECOND HALF SOON...", if on { COL_BLOOD_BRIGHT } else { COL_CRIMSON_DARK }, 1)
     let skip_col = if s.step_in_phase <= HALF_TIME_SKIP_AFTER {
         COL_BONE_DIM
@@ -1246,7 +1259,7 @@ priv fn draw_paused_overlay(mut frame: [u32], s: State) {
     draw_text_c(mut frame, 256, 144, "FULL BLOOD METER? PRESS C OR ENTER FOR BLOODY HELL!", COL_AMBER, 1)
     draw_text_c(mut frame, 256, 156, "FIRST TO 5 WINS - TIED AT FULL TIME MEANS BLOOD MOON", COL_AMBER, 1)
     draw_sound_status(mut frame, s, 170)
-    let col = if blink(s.tick, 16) { COL_GOLD } else { COL_AMBER }
+    let col = if blink(s.decor_tick(), 16) { COL_GOLD } else { COL_AMBER }
     draw_text_outline_c(mut frame, 256, 192, "ENTER, P OR PAUSE TO RESUME", col, COL_BLACK, 2)
     draw_text_c(mut frame, 256, 218, "M: MUTE   P: PAUSE", COL_BONE_DIM, 1)
 }
@@ -1275,7 +1288,7 @@ priv fn draw_result_overlay(mut frame: [u32], s: State) {
     let x = draw_stat(mut frame, 121, 148, "SHOTS ", s.stat_shots)
     x = draw_stat(mut frame, x, 148, "  TACKLES ", s.stat_tackles)
     draw_stat(mut frame, x, 148, "  SAVES ", s.stat_saves)
-    let col = if blink(s.tick, 16) { COL_GOLD } else { COL_AMBER }
+    let col = if blink(s.decor_tick(), 16) { COL_GOLD } else { COL_AMBER }
     draw_text_outline_c(mut frame, 256, 172, "ENTER / SHOOT: REMATCH", col, COL_BLACK, 2)
     draw_text_c(mut frame, 256, 196, "P / ESC / PAUSE: BACK TO TITLE", COL_BONE_DIM, 1)
     draw_sound_status(mut frame, s, 210)
@@ -1310,7 +1323,8 @@ priv fn draw_ecg(mut frame: [u32], t: u32, base_y: i32, col: u32) {
 }
 
 /// The drippy logo with a pulsing Heart either side.
-priv fn draw_logo(mut frame: [u32], t: u32) {
+priv fn draw_logo(mut frame: [u32], s: State) {
+    let t = s.decor_tick()
     draw_text_c(mut frame, 259, 17, "FOOTBALL:", COL_DEEP, 4)
     draw_text_outline_c(mut frame, 256, 14, "FOOTBALL:", COL_BONE, COL_BLACK, 4)
     draw_text_c(mut frame, 259, 51, "BLOODY HELL!", COL_DEEP, 5)
@@ -1322,7 +1336,7 @@ priv fn draw_logo(mut frame: [u32], t: u32) {
         fill_rect(mut frame, x - 1, 81 + len, 4, 3, COL_BLOOD_BRIGHT)
         put_px(mut frame, x, 84 + len, COL_BLOOD_A)
     }
-    let beat = t % 48 < 4
+    let beat = !s.reduced_motion && t % 48 < 4
     for x in [58i32, 454] {
         draw_heart(mut frame, x, 58, if beat { 3 } else { 2 }, COL_CRIMSON, COL_PINK, COL_CRIMSON_DARK)
         if beat {
@@ -1344,7 +1358,7 @@ priv fn draw_menu_row(mut frame: [u32], s: State, item: MenuItem, y: i32) {
     if selected {
         fill_rect(mut frame, 108, y - 5, 296, 20, COL_DEEP)
         draw_rect_outline(mut frame, 108, y - 5, 296, 20, COL_AMBER, 1)
-        fill_fang_right(mut frame, 116 + cycle(s.tick, 6, 2), y, 6, 9, COL_GOLD)
+        fill_fang_right(mut frame, 116 + cycle(s.decor_tick(), 6, 2), y, 6, 9, COL_GOLD)
     }
     let label = match item {
         .OnePlayer => "KICK OFF - 1 PLAYER",
@@ -1355,7 +1369,7 @@ priv fn draw_menu_row(mut frame: [u32], s: State, item: MenuItem, y: i32) {
 }
 
 priv fn draw_title(mut frame: [u32], s: State) {
-    let t = s.tick
+    let t = s.decor_tick()
     fill_rect(mut frame, 0, 0, 512, 288, COL_BG)
     // pulsing rings behind the logo
     let r = 118 + cycle(t, 3, 34)
@@ -1363,15 +1377,15 @@ priv fn draw_title(mut frame: [u32], s: State) {
     ring_circle(mut frame, 256, 64, r + 24, 2, COL_PANEL)
     ring_circle(mut frame, 256, 64, r + 48, 1, COL_PANEL)
     draw_side_stands(mut frame, s)
-    // fluttering bats
-    for bat in 0u32..3 {
+    // fluttering bats; standing still they would look like marks on the logo
+    for bat in 0u32..(if s.reduced_motion { 0 } else { 3 }) {
         let x = cycle(t.wrapping_mul(2).wrapping_add(bat * 173), 1, 540) - 14
         let y = 20 + bat.to_i32() * 12 + cycle(t / 7 + bat, 1, 6)
         draw_bat(mut frame, x, y, blink(t / 4 + bat, 1), COL_CRIMSON)
     }
     fill_rect(mut frame, 0, 108, 512, 10, COL_BG)
     draw_ecg(mut frame, t, 115, COL_CRIMSON)
-    draw_logo(mut frame, t)
+    draw_logo(mut frame, s)
     draw_text_c(mut frame, 256, 100, "THE BEAUTIFUL GAME NEEDS A TRANSFUSION.", COL_BONE, 1)
     draw_panel(mut frame, 92, 120, 328, 76)
     draw_menu_row(mut frame, s, .OnePlayer, 132)
@@ -1393,13 +1407,13 @@ priv fn draw_title(mut frame: [u32], s: State) {
 priv fn draw_match_screen(mut frame: [u32], s: State) {
     let ox = 0
     let oy = 0
-    if s.shake > 0 && s.phase is .Play | .GoldenGoal | .Goal {
+    if s.shake > 0 && !s.reduced_motion && s.phase is .Play | .GoldenGoal | .Goal {
         let amp = if s.shake > 20 { 2 } else { 1 }
         ox = (cycle(s.tick.wrapping_mul(7), 1, 5) - 2) * amp
         oy = (cycle(s.tick.wrapping_mul(5), 1, 5) - 2) * amp
     }
     draw_world(mut frame, s, ox, oy)
-    if s.phase is .Goal {
+    if s.phase is .Goal && !s.reduced_motion {
         draw_goal_bats(mut frame, s)
     }
     // BLOODY HELL! screen tint over the world (HUD and ticker stay crisp)
@@ -1415,7 +1429,7 @@ priv fn draw_match_screen(mut frame: [u32], s: State) {
         .Paused => draw_paused_overlay(mut frame, s),
         .Result => draw_result_overlay(mut frame, s),
         .Play | .GoldenGoal => {
-            if s.golden && blink(s.tick, 8) {
+            if s.golden && blink(s.decor_tick(), 8) {
                 fill_rect(mut frame, 198, 37, 116, 9, COL_BLACK)
                 draw_text_c(mut frame, 256, 38, "BLOOD MOON", COL_GOLD, 1)
             }

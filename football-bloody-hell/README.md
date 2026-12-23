@@ -76,6 +76,7 @@ and resumes; **SHOOT** confirms menus, rematches and skips half-time.
   whistle, crowd murmur and swells, splatter, goal and power-up stingers, UI blips; AudioWorklet
   playback with a ScriptProcessor fallback.
 - Touch overlay for coarse-pointer devices, keyboard controls, mute, pause, CSS scanlines.
+- Follows the system "reduce motion" setting, live: no screen shake, flashes, blinking or pulsing.
 - Local storage keys `lf_arcade_football_bloody_hell_*` for win streak, best streak, wins, matches,
   last difficulty and mute.
 
@@ -144,18 +145,18 @@ reproduce them; step timing is hardware-dependent and reported, not asserted.
 
 | measurement | result |
 |---|---|
-| wasm artifact | `web/football-bloody-hell.wasm` — **138,324 bytes raw**, **52,957 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 52,598 bytes) |
-| imports / exports | **0 imports**, 24 wasm exports (19 `fbh_*` + `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`) |
+| wasm artifact | `web/football-bloody-hell.wasm` — **139,837 bytes raw**, **53,551 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 53,170 bytes) |
+| imports / exports | **0 imports**, 25 wasm exports (20 `fbh_*` + `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`) |
 | Blood state size | 5,016-byte flat fixed-size `State` behind a checked `std.hot` handle |
-| `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.201–0.203 ms, **avg 0.273–0.275 ms** across runs, p50 0.240–0.242 ms, p95 0.427–0.433 ms, max 0.51–0.66 ms (≈3,600–3,700 fps equivalent; report-only) |
+| `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.202–0.205 ms, **avg 0.272–0.279 ms** across runs, p50 0.240–0.244 ms, p95 0.428–0.435 ms, max 0.51–0.58 ms (≈3,600–3,700 fps equivalent; report-only) |
 | Browser step time reported by shell (`window.__fbh.stepTimeMs()`) | ~0.40–0.56 ms in headless Chromium |
 | startup | module compile ~0.28–0.32 ms, instantiate ~0.05 ms, alloc+create+reset ~0.09–0.16 ms in Node; page ready in headless Chromium within ~0.5 s |
-| audio cadence | 546 or 547 stereo frames every tick (32,768 Hz); 34/34 smoke checks including 541 consecutive 60-tick windows all summing to 32,768 frames within a reset epoch; muted ticks are all-zero with unchanged hashes and counts |
+| audio cadence | 546 or 547 stereo frames every tick (32,768 Hz); 35/35 smoke checks including 541 consecutive 60-tick windows all summing to 32,768 frames within a reset epoch; muted ticks are all-zero with unchanged hashes and counts |
 | audio signal (smoke run) | nonzero on every scripted tick; peak ~17,400 of 32,767; loud peaks bend smoothly instead of clipping; mute verified byte-zero |
 | `blood check` / `blood lint` | ok / **0 findings** |
-| `blood test` (dev and `--release`) | **70 passed, 0 failed, 0 skipped** |
-| `scripts/smoke.mjs` | **34 passed, 0 failed, 0 warnings, 0 skipped** (zero imports, 600 scripted ticks, 900-tick determinism, scripted Practice goal reached, mute/setter/pause/slice contracts, memory unchanged across 600 steps) |
-| `scripts/browser-test.mjs` | **42 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 12 total requests all same-origin (0 external) |
+| `blood test` (dev and `--release`) | **75 passed, 0 failed, 0 skipped** |
+| `scripts/smoke.mjs` | **35 passed, 0 failed, 0 warnings, 0 skipped** (zero imports, 600 scripted ticks, 900-tick determinism, scripted Practice goal reached, mute/reduced-motion/setter/pause/slice contracts, memory unchanged across 600 steps) |
+| `scripts/browser-test.mjs` | **50 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 18 total requests all same-origin (0 external) |
 | `scripts/audio-test.mjs` | **8 of 8 timing cases pass**: no glitches with ordinary display/device timing, latency about 37–70 ms |
 | screenshots | full-page browser captures: `docs/screenshots/title.png`, `playing.png`, `paused.png`, `mobile.png`, `mobile-playing.png` from headless Chromium at 1360×900 and 390×844 touch contexts; direct 512×288 framebuffer captures: `frame-title.png`, `frame-play.png`, `frame-goal.png`, `frame-rage.png`, `frame-result.png`, `frame-halftime.png`, `frame-bloodmoon.png` from `node scripts/capture-frames.mjs` |
 
@@ -217,11 +218,12 @@ Full contract in [`docs/ABI.md`](docs/ABI.md). Summary:
 | `fbh_state_hash` | `(h: u64) -> u64` | canonical FNV-1a 64 simulation hash |
 | `fbh_start_match` | `(h, mode, difficulty) -> u32` | direct match start for tests/tools |
 | `fbh_set_muted` | `(h, muted: u32) -> u32` | sets mute in any phase; returns effective 0/1; no hash change |
+| `fbh_set_reduced_motion` | `(h, reduced: u32) -> u32` | stills everything but the match in any phase; returns effective 0/1; picture only |
 | `fbh_set_difficulty` | `(h, difficulty: u32) -> u32` | sets difficulty in TITLE (0..2); returns 1 on success, 0 if rejected |
 | `fbh_get_phase` | `(h) -> u32` | 0 TITLE, 1 KICKOFF, 2 PLAY, 3 GOAL, 4 HALF_TIME, 5 RESULT, 6 PAUSED, 7 GOLDEN_GOAL |
 | `fbh_get_score` | `(h, team) -> u32` | 0 Vampire FC, 1 Plasma FC |
 | `fbh_get_mode` / `fbh_get_difficulty` | `(h) -> u32` | 0 1P / 1 2P; 0 Practice, 1 Normal, 2 Brutal |
-| `fbh_get_flags` | `(h) -> u32` | bit0 mute, bit1 rage, bit2 golden goal, bit3 paused, bit4 in match |
+| `fbh_get_flags` | `(h) -> u32` | bit0 mute, bit1 rage, bit2 golden goal, bit3 paused, bit4 in match, bit5 reduced motion |
 | `fbh_get_clock` / `fbh_get_team_blood` / `fbh_get_frame_count` | getters | clock ticks, blood 0..1000, total ticks |
 
 `fbh_root(x: u64) -> u64 { x }` is the cdylib root anchor. The module imports nothing, uses no
@@ -269,44 +271,46 @@ the existing `public/shared.js` / `public/app.js` conventions.
 
 ## Tests and verification coverage
 
-- **Blood unit/integration tests (`game/game_tests.blood`, 70 tests, dev + release):** ABI
-  constants, enum numbers and state size; reset/start-match/rematch determinism and seed sensitivity; mute
-  hash-invariance and zero audio; 60-tick audio cadence / no clipping; tuning,
-  shared beat, smooth loud peaks and spare voices; player and ball bounds
-  under random play plus wall bounces; scoring only in live play, both teams scoring, no score
-  decrement; no goals outside live phases; half-time swap/auto-resume/skip and 30/31-tick
-  boundary; full-time winner, tie → Blood Moon golden goal → winner, goal on the final tick,
-  first-to-5 early finish; blood meter sources/caps, rage speed/rockets/360-tick duration, AI
-  rage trigger; tackle win/stun/blood/cooldown; pass own-goal safety; formation bounds; a
-  scripted bot full 1P match; title menu/difficulty/2P selection and direction conflicts;
-  held-confirm edge latching; pause freeze/charge-clear/resume; result rematch/title; ABI
-  slice/mute/difficulty/setter/latch contracts through handles; renderer opaque pixels in all
-  phases; allocation-free hot step; hash coverage of particle/stain fields; wrap-safe near-max
-  uptime counters; goal net-box clamp through hit-stop; backward passes not hijacked by the
-  own-goal guard; routine keeper pickups not counted as saves, Blood Rocket stops always counted; sudden-death shake timing; monotonic difficulty scaling
-  parameters; switching works from either outfield player; keepers smother close dribblers but
-  never their own team or a carrier outside the box; the ball outline stays visible against a
-  Vampire shirt; the kickoff banner never covers the ball or a player, and the goal banner
-  leaves the goal mouth visible; hit stop freezes clock, rage and players but not the shake; early
-  shots, passes and tackles act on time and expire; every facing draws a different sprite and nearer
-  players overlap farther ones; lights only brighten the pitch and never overflow, leave players, the
-  Heart and the HUD untouched, and flare in the scorers' color.
+- **Blood unit/integration tests (`game/game_tests.blood`, 75 tests, dev + release):** ABI
+  constants, enum numbers and state size; reset/start-match/rematch determinism and seed
+  sensitivity; mute hash-invariance and zero audio; 60-tick audio cadence / no clipping; tuning,
+  shared beat, smooth loud peaks and spare voices; player and ball bounds under random play plus
+  wall bounces; scoring only in live play, both teams scoring, no score decrement; no goals outside
+  live phases; half-time swap/auto-resume/skip and 30/31-tick boundary; full-time winner, tie →
+  Blood Moon golden goal → winner, goal on the final tick, first-to-5 early finish; blood meter
+  sources/caps, rage speed/rockets/360-tick duration, AI rage trigger; tackle
+  win/stun/blood/cooldown; pass own-goal safety; formation bounds; a scripted bot full 1P match;
+  title menu/difficulty/2P selection and direction conflicts; held-confirm edge latching; pause
+  freeze/charge-clear/resume; result rematch/title; ABI slice/mute/difficulty/setter/latch contracts
+  through handles; renderer opaque pixels in all phases; allocation-free hot step; hash coverage of
+  particle/stain fields; wrap-safe near-max uptime counters; goal net-box clamp through hit-stop;
+  backward passes not hijacked by the own-goal guard; routine keeper pickups not counted as saves,
+  Blood Rocket stops always counted; sudden-death shake timing; monotonic difficulty scaling
+  parameters; switching works from either outfield player; keepers smother close dribblers but never
+  their own team or a carrier outside the box; the ball outline stays visible against a Vampire
+  shirt; the kickoff banner never covers the ball or a player, and the goal banner leaves the goal
+  mouth visible; hit stop freezes clock, rage and players but not the shake; early shots, passes and
+  tackles act on time and expire; every facing draws a different sprite and nearer players overlap
+  farther ones; lights only brighten the pitch and never overflow, leave players, the Heart and the
+  HUD untouched, and flare in the scorers' color; reduced motion holds every screen still, drops the
+  shake and flashes, and changes nothing but the picture.
 - **`scripts/smoke.mjs`:** independent Node ABI harness. Verified all required exports, zero
   imports, ABI v1, handle lifecycle, slice-length safety (wrong frame length returns 0 and
   writes/advances nothing), 600 scripted ticks with getter/flag/score invariants, 546/547 audio
   frames and 60-tick sums, frame opacity/non-blankness, memory stability, determinism across two
   fresh instances (state hash, frame and audio hash every tick), input and seed sensitivity,
-  `fbh_start_match`/`fbh_set_difficulty`/`fbh_set_muted` contracts, scripted Practice goal
-  reachability through the public ABI (goal detected, score +1, phase GOAL, retained after the
-  celebration), and report-only performance.
+  `fbh_start_match`/`fbh_set_difficulty`/`fbh_set_muted`/`fbh_set_reduced_motion` contracts,
+  scripted Practice goal reachability through the public ABI (goal detected, score +1, phase GOAL,
+  retained after the celebration), and report-only performance.
 - **`scripts/audio-test.mjs`:** plays a pure tone through `web/audio-fifo.js` with simulated display
   jitter, stalls, clock drift and device block sizes, and counts clicks, gaps and dips.
 - **`scripts/browser-test.mjs`:** headless Chromium against a real static server. Verified page
   ready state, 512×288 canvas non-blankness and pixel changes, debug hook, Numpad5 unmapped,
-  Enter/touch-SHOOT start, KICKOFF→PLAY, keyboard input advancing frames, P pause (phase 6,
-  clock frozen while `frameCount` keeps ticking to draw/audio) and resume, M mute toggle/restore,
-  AudioWorklet running after a gesture, touch layout visibility/taps, zero console/page errors,
-  zero failed/non-2xx requests, zero external requests, and screenshots.
+  Enter/touch-SHOOT start, KICKOFF→PLAY, keyboard input advancing frames, P pause (phase 6, clock
+  frozen while `frameCount` keeps ticking to draw/audio) and resume, M mute toggle/restore,
+  AudioWorklet running after a gesture, touch layout visibility/taps, reduced motion on load and
+  live, zero console/page errors, zero failed/non-2xx requests, zero external requests, and
+  screenshots.
 - **Independent adversarial verification (DeepSeek Flash Max agents, scratch only, no repo
   edits):** a design/ABI review before implementation; a technical verifier that ran 239 custom
   ABI checks, 104,000 ABI fuzz ticks (all phases, goals, rematches, pause, mute, rage), 200,000
@@ -354,9 +358,9 @@ the existing `public/shared.js` / `public/app.js` conventions.
   844×390, 667×375 and 740×360 touch landscape (touch pad overlays the canvas inside the
   viewport, all controls reachable, legend below the fold) and `?embed=1` portrait/landscape
   touch contexts. Real phones, tablets, Firefox and Safari were not tested.
-- **Reduced motion:** `prefers-reduced-motion` tames the DOM chrome (CSS animations, scanline
-  sweep, pulses), but the canvas game keeps animating — heartbeat/ECG, drips, bats, crowd
-  flicker, screen shake and rage tints are not reduced by a media query or in-game option.
+- **Reduced motion:** follows the system setting only; there is no in-game switch. Splatter particles,
+  the ball's trail and the ticker's changing lines stay, and the crimson rage tint still switches on
+  and off at once.
 - **Pixel scaling:** the shell snaps to exact integer device-pixel texels when close (1024×576
   on 1360×900 and 390×844 @3x). On some widths/DPRs (e.g. 390×844 @2x or 1280×720 @1.25x) it
   fills the width with fractional device-pixel texels and relies on `image-rendering: pixelated`
@@ -368,9 +372,9 @@ the existing `public/shared.js` / `public/app.js` conventions.
   are light added to the pitch), the font is an
   uppercase 5×7 bitmap font, and there is no replay/rewind, online play, leaderboard, Blood Bag
   variety, or multiple stadiums. Only one Blood Bag pickup exists on the pitch at a time.
-- **State hash:** word-wise FNV-1a-style 64-bit mixing, not a bytewise canonical FNV-1a digest;
-  it excludes the mute flag, handle and output buffers, and a 60-tick audio window that straddles
-  an `fbh_reset` call is not guaranteed to sum to 32,768.
+- **State hash:** word-wise FNV-1a-style 64-bit mixing, not a bytewise canonical FNV-1a digest; it
+  excludes the mute and reduced-motion flags, handle and output buffers, and a 60-tick audio window
+  that straddles an `fbh_reset` call is not guaranteed to sum to 32,768.
 - **Site adapter:** `web/site-adapter.js` is a standalone optional iframe-mount shim shaped from
   reading the site conventions; it was not wired into or tested inside `luisfreitas-site` (no
   site files were modified).

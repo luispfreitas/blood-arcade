@@ -33,6 +33,7 @@ const REQUIRED_EXPORTS = [
   'fbh_start_match',
   'fbh_set_muted',
   'fbh_set_difficulty',
+  'fbh_set_reduced_motion',
   'fbh_get_phase',
   'fbh_get_score',
   'fbh_get_mode',
@@ -526,11 +527,12 @@ async function main() {
   let browser = null;
   let desktopCtx = null;
   let mobileCtx = null;
+  let motionCtx = null;
   let desktopPage = null;
   let mobilePage = null;
   let desktopLoaded = false;
   const savedShots = new Set();
-  const buckets = { desktop: newBucket(), mobile: newBucket() };
+  const buckets = { desktop: newBucket(), mobile: newBucket(), motion: newBucket() };
 
   const saveShot = async (page, name) => {
     if (!page) return null;
@@ -1043,6 +1045,41 @@ async function main() {
         await saveShot(mobilePage, 'mobile.png');
       }
     }
+
+    // -----------------------------------------------------------------------
+    // Reduced motion: the system setting reaches the core on load and live
+    // -----------------------------------------------------------------------
+    if (!abiComplete) {
+      skip('motion.setting', 'partial/stub ABI build: fbh_set_reduced_motion not available');
+    } else {
+      motionCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      const page = await motionCtx.newPage();
+      instrument(page, srv.url, buckets.motion);
+      await page.goto(srv.url + '/', { waitUntil: 'load', timeout: 15000 });
+      const reducedAtStart = await waitHookNumber(page, 'flags', (v) => (v & 32) !== 0, 10000);
+      if (reducedAtStart !== null) pass('motion.on_load', `flags=0x${reducedAtStart.toString(16)} with prefers-reduced-motion: reduce`);
+      else fail('motion.on_load', 'flags bit5 was not set with prefers-reduced-motion: reduce');
+
+      // How many different title frames the canvas shows over half a second.
+      const countPictures = () => page.evaluate(async () => {
+        const canvas = document.getElementById('game');
+        const seen = new Set();
+        for (let i = 0; i < 10; i++) {
+          seen.add(canvas.toDataURL());
+          await new Promise((done) => setTimeout(done, 50));
+        }
+        return seen.size;
+      });
+      const still = await countPictures();
+      if (still === 1) pass('motion.title_still', 'the title canvas showed 1 picture over 0.5s');
+      else fail('motion.title_still', `the title canvas showed ${still} different pictures over 0.5s`);
+
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const restored = await waitHookNumber(page, 'flags', (v) => (v & 32) === 0, 2000);
+      const moving = await countPictures();
+      if (restored !== null && moving > 1) pass('motion.live_change', `turning the setting off cleared bit5 and the title moved again (${moving} pictures)`);
+      else fail('motion.live_change', `after turning the setting off: bit5 cleared=${restored !== null}, pictures=${moving}`);
+    }
   } catch (e) {
     fail('browser.uncaught', firstLine(e));
     console.error(e);
@@ -1055,7 +1092,7 @@ async function main() {
     if (mobilePage && !savedShots.has('mobile.png')) {
       await saveShot(mobilePage, 'mobile.png');
     }
-    for (const ctx of [desktopCtx, mobileCtx]) {
+    for (const ctx of [desktopCtx, mobileCtx, motionCtx]) {
       if (ctx) {
         try {
           await ctx.close();
@@ -1077,15 +1114,16 @@ async function main() {
   // Console / network assertions (all events delivered by now).
   checkBucket('desktop', buckets.desktop);
   checkBucket('mobile', buckets.mobile);
+  checkBucket('motion', buckets.motion);
 
-  const all = [...buckets.desktop.requests, ...buckets.mobile.requests];
-  summary.requests = all.length;
-  summary.dataRequests = all.filter((r) => r.url.startsWith('data:')).length;
-  summary.externalRequests = buckets.desktop.externalRequests.length + buckets.mobile.externalRequests.length;
-  summary.consoleErrors = buckets.desktop.consoleErrors.length + buckets.mobile.consoleErrors.length;
-  summary.consoleWarnings = buckets.desktop.consoleWarnings.length + buckets.mobile.consoleWarnings.length;
-  summary.pageErrors = buckets.desktop.pageErrors.length + buckets.mobile.pageErrors.length;
-  summary.failedRequests = buckets.desktop.failedRequests.length + buckets.mobile.failedRequests.length;
+  const total = (key) => Object.values(buckets).reduce((n, bucket) => n + bucket[key].length, 0);
+  summary.requests = total('requests');
+  summary.dataRequests = Object.values(buckets).flatMap((b) => b.requests).filter((r) => r.url.startsWith('data:')).length;
+  summary.externalRequests = total('externalRequests');
+  summary.consoleErrors = total('consoleErrors');
+  summary.consoleWarnings = total('consoleWarnings');
+  summary.pageErrors = total('pageErrors');
+  summary.failedRequests = total('failedRequests');
   summary.serverHits = srv.hits.length;
 }
 

@@ -67,6 +67,8 @@ meter is full; P/Esc pause; M mute. P2: arrows move + Numpad (0/NumpadEnter/5 sh
 - Bites and saves land with a short hit stop, screen shake and a white flash on the struck player.
 - Goal celebration: screen shake, splatter burst, crowd bats, big caption (`GOAL!`), hit-stop,
   crowd swell. Ball trail, pulsing heart ball, particles, stains, rage aura.
+- With the system "reduce motion" setting on, only the match itself moves: no screen shake, flashes,
+  blinking, pulsing or flying bats, and goals glow slowly instead of bursting. It plays exactly the same.
 - Pause overlay with controls and mute indicator. Half-time overlay. Full-time/result screen with
   winner text, final score, rematch hint, best-streak note handled by shell DOM.
 - Pause/mute/half-time/golden-goal overlays all legible. Cohesive palette: blacks, deep crimson,

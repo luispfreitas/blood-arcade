@@ -15,6 +15,7 @@
  * extends win_streak/best_streak/wins; a loss or draw resets win_streak. Every RESULT screen
  * increments matches once (local 2P friendlies only count as matches played, never streaks).
  * Mute + difficulty are persisted and restored through fbh_set_muted / fbh_set_difficulty.
+ * The system "reduce motion" setting is followed live through fbh_set_reduced_motion.
  */
 
 import { AudioFifo } from './audio-fifo.js';
@@ -54,7 +55,7 @@ const TOUCH_BITS = Object.freeze({
 
 /* Exports the shell cannot run without. Everything else in docs/ABI.md (getters for mode,
  * difficulty, flags, clock, frame_count, team_blood; fbh_set_muted, fbh_set_difficulty,
- * fbh_state_hash, fbh_start_match, fbh_destroy, blood_free) is used when present and degrades
+ * fbh_set_reduced_motion, fbh_state_hash, fbh_start_match, fbh_destroy, blood_free) is used when present and degrades
  * gracefully when absent, so the same shell runs against both the plumbing stub and the full core. */
 const REQUIRED_EXPORTS = ['memory', 'blood_alloc', 'fbh_abi_version', 'fbh_create', 'fbh_reset', 'fbh_set_buttons', 'fbh_step', 'fbh_get_phase', 'fbh_get_score'];
 
@@ -906,6 +907,14 @@ function validateCore(module, instance) {
   return ex;
 }
 
+/* style.css handles the page around the game; the core stills everything it draws itself. */
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+reducedMotion.addEventListener('change', applyReducedMotion);
+
+function applyReducedMotion() {
+  if (opt('fbh_set_reduced_motion')) wasm.fbh_set_reduced_motion(handle, reducedMotion.matches ? 1 : 0);
+}
+
 function setupCore(ex) {
   wasm = ex;
   // __wasm_call_ctors runs static initialisers; call it once, if the runtime exports it.
@@ -934,6 +943,7 @@ function setupCore(ex) {
   // Both are optional so the shell still runs against the older plumbing stub.
   if (opt('fbh_set_muted')) ex.fbh_set_muted(handle, persist.muted ? 1 : 0);
   if (opt('fbh_set_difficulty')) ex.fbh_set_difficulty(handle, persist.lastDifficulty);
+  applyReducedMotion();
 
   localFrameCount = 0;
   memBuffer = null;

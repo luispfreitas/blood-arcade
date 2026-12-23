@@ -424,6 +424,8 @@ pub struct State {
     buttons: u32 = 0
     prev_buttons: u32 = 0
     muted: bool = false
+    /// Drawing only: keeps the screen from shaking, flashing and pulsing.
+    reduced_motion: bool = false
     mode: Mode = .OnePlayer
     difficulty: Difficulty = .Normal
     menu_item: MenuItem = .OnePlayer

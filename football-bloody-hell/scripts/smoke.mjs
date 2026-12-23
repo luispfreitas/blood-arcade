@@ -35,6 +35,7 @@ const REQUIRED_EXPORTS = [
   'fbh_start_match',
   'fbh_set_muted',
   'fbh_set_difficulty',
+  'fbh_set_reduced_motion',
   'fbh_get_phase',
   'fbh_get_score',
   'fbh_get_mode',
@@ -77,6 +78,7 @@ const SEED_DET = 0xc0ffee01;
 const SEED_START = 0x5eed0001;
 const SEED_GOAL = 0x600a1abc;
 const SEED_MUTE = 0x0badf00d;
+const SEED_MOTION = 0x57111000;
 const SEED_PERF = 0x9e3779b9;
 
 // ---------------------------------------------------------------------------
@@ -663,6 +665,13 @@ async function main() {
     runMuteTest(mod);
   } else {
     skip('mute.contract', 'missing export fbh_set_muted/fbh_get_flags/fbh_state_hash and/or step/create exports');
+  }
+
+  // ---- Reduced motion --------------------------------------------------------
+  if (hasMemory && [...baseGameExports, 'fbh_set_reduced_motion', 'fbh_get_flags', 'fbh_state_hash'].every(hasFn)) {
+    runReducedMotionTest(mod);
+  } else {
+    skip('motion.reduced_twin', 'missing export fbh_set_reduced_motion/fbh_get_flags/fbh_state_hash and/or step/create exports');
   }
 
   // ---- Performance -----------------------------------------------------------
@@ -1943,6 +1952,62 @@ function runMuteTest(mod) {
     fail('mute.contract', `trap/error: ${errText(e)}`);
   } finally {
     for (const g of [gM, gU, gE, gN]) {
+      if (g) g.dispose();
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reduced motion: changes only the picture. Same state hash and audio as a twin
+// without it, and a title screen that holds still.
+// ---------------------------------------------------------------------------
+
+function runReducedMotionTest(mod) {
+  const TITLE_TICKS = 120;
+  const PLAY_TICKS = 600;
+  let gR = null;
+  let gN = null;
+  try {
+    gR = createFreshGame(mod, SEED_MOTION, 'motionReduced');
+    gN = createFreshGame(mod, SEED_MOTION, 'motionNormal');
+    const flags = (g) => g.exports.fbh_get_flags(g.handle) >>> 0;
+    const hash = (g) => normHash(g.exports.fbh_state_hash(g.handle));
+    const picture = (g) => Buffer.from(g.frame.buffer, g.frame.byteOffset, g.frame.byteLength);
+    const problems = [];
+    if ((gR.exports.fbh_set_reduced_motion(gR.handle, 1) >>> 0) !== 1) problems.push('set_reduced_motion(1) did not return 1');
+    if ((gN.exports.fbh_set_reduced_motion(gN.handle, 0) >>> 0) !== 0) problems.push('set_reduced_motion(0) did not return 0');
+    if (flags(gR) !== 32 || flags(gN) !== 0) problems.push(`flags ${flags(gR)}/${flags(gN)}, expected 32/0`);
+
+    const titles = { reduced: new Set(), normal: new Set() };
+    let differing = 0;
+    for (let i = 0; i < TITLE_TICKS + PLAY_TICKS && !problems.length; i++) {
+      const mask = i < TITLE_TICKS ? 0 : scriptMask(i - TITLE_TICKS);
+      const nR = stepGame(gR, mask);
+      const nN = stepGame(gN, mask);
+      if (hash(gR) !== hash(gN)) problems.push(`tick ${i}: state hash differs`);
+      if (nR !== nN || gR.audio.subarray(0, nR * 2).some((v, k) => v !== gN.audio[k])) problems.push(`tick ${i}: audio differs`);
+      if (i < TITLE_TICKS) {
+        titles.reduced.add(picture(gR).toString('latin1'));
+        titles.normal.add(picture(gN).toString('latin1'));
+      } else if (!picture(gR).equals(picture(gN))) differing++;
+    }
+    if (!problems.length) {
+      if (titles.reduced.size !== 1) problems.push(`reduced title drew ${titles.reduced.size} different frames, expected 1`);
+      if (titles.normal.size < 10) problems.push(`normal title drew only ${titles.normal.size} different frames`);
+      if (differing === 0) problems.push('the picture never differed in play');
+    }
+    if (problems.length) {
+      fail('motion.reduced_twin', problems.join('; '));
+    } else {
+      pass(
+        'motion.reduced_twin',
+        `${TITLE_TICKS} title + ${PLAY_TICKS} scripted ticks: state hash and audio equal to a normal twin every tick; title drew 1 frame (normal: ${titles.normal.size}); picture differed on ${differing} play ticks`,
+      );
+    }
+  } catch (e) {
+    fail('motion.reduced_twin', `trap/error: ${errText(e)}`);
+  } finally {
+    for (const g of [gR, gN]) {
       if (g) g.dispose();
     }
   }

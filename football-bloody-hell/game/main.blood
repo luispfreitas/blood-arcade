@@ -72,6 +72,14 @@ pub fn fbh_set_muted(handle: u64, muted: u32) -> u32 {
     })
 }
 
+@export("fbh_set_reduced_motion")
+pub fn fbh_set_reduced_motion(handle: u64, reduced: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        s.reduced_motion = reduced != 0
+        flag(s.reduced_motion)
+    })
+}
+
 @export("fbh_set_difficulty")
 pub fn fbh_set_difficulty(handle: u64, difficulty: u32) -> u32 {
     std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
@@ -112,6 +120,7 @@ pub fn fbh_get_flags(handle: u64) -> u32 {
             | flag(s.golden) << 2
             | flag(s.phase is .Paused) << 3
             | flag(s.phase.in_match()) << 4
+            | flag(s.reduced_motion) << 5
     })
 }
 

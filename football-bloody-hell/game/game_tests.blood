@@ -1554,9 +1554,13 @@ test "renderer fills every pixel opaque in all phases" {
         assert nonbg > 40000
     }
     // partial frame slices never trap and only touch their own length
-    let part = Vec.filled<u32>(1000, 0)
-    render_frame(s, mut part.view_of_mut())
-    assert (part.view_of()[0] >> 24) == 255
+    for phase in [Phase.Title, .GoldenGoal] {
+        let part = Vec.filled<u32>(1000, 0)
+        s.phase = phase
+        s.golden = phase is .GoldenGoal
+        render_frame(s, mut part.view_of_mut())
+        assert (part.view_of()[0] >> 24) == 255
+    }
     // renderer is deterministic for the same state
     let m = check_play_state(122, .OnePlayer, .Normal)
     let fa = check_frame()
@@ -2292,4 +2296,141 @@ test "the Heart's glow beats, and a Blood Rocket's burns steadily" {
         away.ball.x = 100.0
         assert first > check_glow(away, 272, 206)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Reduced motion
+// ---------------------------------------------------------------------------
+
+// Everything that can move or flash on its own, all at once: rage, a rocket, the Blood Bag, a full charge,
+// a full meter, a stunned player, a slide and excited commentary.
+priv fn check_busy_state(phase: Phase) -> State {
+    let s = check_solo_state(.TwoPlayer)
+    s.phase = phase
+    s.golden = phase is .Kickoff | .GoldenGoal | .Result
+    s.rage = [200, 0]
+    s.blood = [0, BLOOD_MAX]
+    s.ball = Ball { x: 300.0, y: 170.0, vx: 6.0, rocket: 40 }
+    s.bag_active = true
+    s.bag_x = 330.0
+    s.bag_y = 220.0
+    s.players[1].charging = true
+    s.players[1].charge = 1.0
+    s.players[2].tackle_ticks = 6
+    s.players[2].tackle_dx = 1.0
+    s.players[4].x = 220.0
+    s.players[4].y = 200.0
+    s.players[4].stun = 20
+    s.commentary = .Some(.GoldenGoal)
+    s.commentary_timer = 100
+    s.step_in_phase = 60
+    s
+}
+
+// Whether the picture changes over a second in which nothing in the match does.
+priv fn check_restless(s: State) -> bool {
+    let first = check_frame()
+    let later = check_frame()
+    let still = s
+    still.tick = 0
+    render_frame(still, mut first.view_of_mut())
+    for t in 1u32..60 {
+        still.tick = t
+        render_frame(still, mut later.view_of_mut())
+        for i in 0..FRAME_WORDS {
+            if first.view_of()[i] != later.view_of()[i] { return true }
+        }
+    }
+    false
+}
+
+test "reduced motion holds every screen still" {
+    for phase in [Phase.Title, .Kickoff, .Play, .Goal, .HalfTime, .Result, .Paused, .GoldenGoal] {
+        let s = check_busy_state(phase)
+        assert check_restless(s)
+        s.reduced_motion = true
+        assert !check_restless(s)
+        // A calm ball beats near goal and at rest too.
+        s.rage = [0, 0]
+        s.ball = Ball { x: 440.0, y: 170.0 }
+        assert !check_restless(s)
+    }
+}
+
+test "reduced motion drops the screen shake and the white hit flash" {
+    let calm = check_solo_state(.TwoPlayer)
+    calm.tick = 1
+    let hit = calm
+    hit.shake = 30
+    hit.players[1].flash = HIT_FLASH_TICKS
+    assert check_pitch_diff(calm, hit, 0, FRAME_H) > 1000
+    calm.reduced_motion = true
+    hit.reduced_motion = true
+    assert check_pitch_diff(calm, hit, 0, FRAME_H) == 0
+}
+
+test "reduced motion keeps a rocket's trail from flickering" {
+    // Each tick the dots move one place down the trail, so neighbours that differ would flicker.
+    for reduced in [false, true] {
+        let s = check_solo_state(.TwoPlayer)
+        s.reduced_motion = reduced
+        s.ball = Ball { x: 300.0, y: 220.0, vx: 6.0, rocket: 40 }
+        for k in 0u32..TRAIL_COUNT { s.trail[k] = Trail { x: 100.0 + k.to_f32() * 16.0, y: 220.0 } }
+        s.trail_count = TRAIL_COUNT
+        let frame = check_frame()
+        render_frame(s, mut frame.view_of_mut())
+        let row = 220 * FRAME_W + 100
+        assert (frame.view_of()[row + 11 * 16] == frame.view_of()[row + 10 * 16]) == reduced
+    }
+}
+
+test "reduced motion turns the goal burst into a slow glow" {
+    let open = check_solo_state(.TwoPlayer)
+    open.reduced_motion = true
+    open.ball = Ball { x: 482.0, y: 150.0 }
+    let goal = open
+    goal.phase = .Goal
+    goal.goal_team = .Some(VAMPIRE)
+    let resting = check_glow(open, 436, 168)
+    let last = resting
+    let peak = resting
+    for t in 0..=GOAL_TICKS {
+        goal.step_in_phase = t
+        let glow = check_glow(goal, 436, 168)
+        assert std.num.max(glow, last) - std.num.min(glow, last) < 700
+        last = glow
+        peak = std.num.max(peak, glow)
+    }
+    assert last == resting && peak > resting + 2500
+    // Neither the caption nor any bats move: the first and last moments look the same.
+    let start = goal
+    start.step_in_phase = 0
+    assert check_pitch_diff(start, goal, 0, FRAME_H) == 0
+}
+
+test "reduced motion changes only the picture" {
+    let a = fbh_create()
+    let b = fbh_create()
+    let fa = check_frame()
+    let fb = check_frame()
+    let sa = check_audio()
+    let sb = check_audio()
+    assert fbh_set_reduced_motion(a, 0) == 0 && fbh_get_flags(a) == 0
+    assert fbh_set_reduced_motion(b, 7) == 1 && fbh_get_flags(b) == 32
+    assert fbh_state_hash(a) == fbh_state_hash(b)
+    assert fbh_start_match(a, 0, 1) == 1 && fbh_start_match(b, 0, 1) == 1
+    let differs = false
+    for k in 0u32..400 {
+        let mask: u32 = if k % 40 < 25 { BTN_RIGHT | BTN_SHOOT } else { BTN_RIGHT | BTN_TACKLE }
+        let _ = fbh_set_buttons(a, mask)
+        let _ = fbh_set_buttons(b, mask)
+        let n = fbh_step(a, mut fa.view_of_mut(), mut sa.view_of_mut())
+        assert fbh_step(b, mut fb.view_of_mut(), mut sb.view_of_mut()) == n
+        assert fbh_state_hash(a) == fbh_state_hash(b)
+        for i in 0..n * 2 { assert sa.view_of()[i] == sb.view_of()[i] }
+        if fnv_words(0, fa.view_of()) != fnv_words(0, fb.view_of()) { differs = true }
+    }
+    assert differs && fbh_get_flags(b) == fbh_get_flags(a) | 32
+    assert fbh_reset(b, 5) == 1 && fbh_get_flags(b) == 0
+    assert fbh_destroy(a) == 1 && fbh_destroy(b) == 1
 }
