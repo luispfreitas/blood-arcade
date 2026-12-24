@@ -170,7 +170,6 @@ b { color: var(--sun); }
   border-radius: 12px;
   background: #1d1022;
   color: var(--ink);
-  font: 700 11px/1 inherit;
 }
 #touch-pause i { width: 5px; height: 16px; background: currentColor; }
 #touch-sound svg { display: block; width: 24px; height: 24px; }

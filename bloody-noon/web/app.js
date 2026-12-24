@@ -622,6 +622,8 @@ function wire() {
   }, { capture: true });
   // Elsewhere only after the click, or the button would move away from under the finger.
   addEventListener('click', (event) => { if (event.detail > 0) takeUp(finger); });
+  // A finger only allows sound when it lifts.
+  for (const type of ['pointerup', 'touchend']) addEventListener(type, () => speakers.unlock(), { capture: true });
   addEventListener('blur', leave);
   addEventListener('focus', comeBack);
   addEventListener('pagehide', leave);

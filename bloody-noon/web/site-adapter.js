@@ -29,12 +29,17 @@
       'background:#100814;box-shadow:0 0 0 1px rgba(255,214,64,.18),0 30px 80px -34px rgba(255,170,40,.5)}' +
     '@media ' + TOUCH + '{.bn-holder iframe{width:100%;height:100%;aspect-ratio:auto;border-radius:0;box-shadow:none}}';
 
-  /* An 8x8 pixel sun over a cloak, in the style of the host's other icons. */
+  /* An 8x8 pixel sun with fangs, in the style of the host's other icons. */
   var ICON =
     '<svg viewBox="0 0 8 8" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true">' +
-      '<rect x="3" y="0" width="2" height="1"/><rect x="0" y="1" width="1" height="1"/><rect x="7" y="1" width="1" height="1"/>' +
-      '<rect x="2" y="2" width="4" height="2"/><rect x="0" y="4" width="8" height="1"/><rect x="1" y="5" width="6" height="1"/>' +
-      '<rect x="1" y="6" width="1" height="2"/><rect x="3" y="6" width="2" height="1"/><rect x="6" y="6" width="1" height="2"/>' +
+      '<rect x="3" y="0" width="2" height="1"/>' +
+      '<rect x="1" y="1" width="1" height="1"/><rect x="6" y="1" width="1" height="1"/>' +
+      '<rect x="2" y="2" width="4" height="1"/>' +
+      '<rect x="0" y="3" width="1" height="1"/><rect x="2" y="3" width="4" height="1"/><rect x="7" y="3" width="1" height="1"/>' +
+      '<rect x="0" y="4" width="1" height="1"/><rect x="2" y="4" width="4" height="1"/><rect x="7" y="4" width="1" height="1"/>' +
+      '<rect x="2" y="5" width="1" height="1"/><rect x="5" y="5" width="1" height="1"/>' +
+      '<rect x="1" y="6" width="1" height="1"/><rect x="6" y="6" width="1" height="1"/>' +
+      '<rect x="3" y="7" width="2" height="1"/>' +
     '</svg>';
 
   // Set for a classic script. Without it the files are looked for next to the page.
