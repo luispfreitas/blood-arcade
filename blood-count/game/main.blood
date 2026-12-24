@@ -59,54 +59,210 @@ pub fn bc_root(x: u64) -> u64 { x }
 @export("bc_create")
 pub fn bc_create(seed: u32) -> u64 { std.hot.box_new(new_state(seed)) }
 
+/// Starts a match with a courtier at once, for the scripts.
 @export("bc_start")
 pub fn bc_start(handle: u64, foe: u32) -> u32 {
     std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
-        start_match(mut s, foe)
+        start_match(mut s, foe % COURTIERS)
         1
     })
 }
 
+/// One tick: what is pressed and where the pointer is (-1 when there is none) goes in, a picture and the sound of a
+/// sixtieth of a second come out. Returns how many frames of sound it made.
 @export("bc_step")
-pub fn bc_step(handle: u64, buttons: u32, px: i32, py: i32, touching: u32, mut frame: [u32]) -> u32 {
+pub fn bc_step(handle: u64, buttons: u32, px: i32, py: i32, touching: u32, mut frame: [u32], mut sound: [i16]) -> u32 {
     if frame.len() != PIXELS { return 0 }
     std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
         let pixels: [u32] = frame
-        s.tick += 1
-        s.pressed = buttons & ~s.held
-        s.held = buttons
-        s.tapped = touching != 0 && !s.touching
-        s.let_go = touching == 0 && s.touching
-        s.touching = touching != 0
+        let samples: [i16] = sound
+        feel_hands(mut s, buttons, px, py, touching != 0)
+        tick(mut s)
+        draw(s, mut pixels)
+        sound_tick(mut s, mut samples)
+    })
+}
+
+priv fn feel_hands(mut s: State, buttons: u32, px: i32, py: i32, touching: bool) {
+    s.pressed = buttons & ~s.held
+    // A direction that is held goes on by itself after a while.
+    let way = buttons & (UP | DOWN | LEFT | RIGHT)
+    s.leaning = if way != 0 && s.pressed & way == 0 { s.leaning + 1 } else { 0 }
+    if s.leaning >= LEAN && s.leaning % 6 == 0 { s.pressed |= way }
+    s.held = buttons
+    s.tapped = touching && !s.touching
+    s.let_go = !touching && s.touching
+    s.touching = touching
+    s.has_moved = px != s.px || py != s.py
+    // A finger that is lifted leaves nothing behind, but where it was is where it let go.
+    if !(s.let_go && px < 0) {
         s.px = px
         s.py = py
-        if s.screen is .Match { match_tick(mut s) }
-        face_tick(mut s)
-        draw(s, mut pixels)
-        1
-    })
+    }
 }
 
-@export("bc_tall")
-pub fn bc_tall(handle: u64, tall: u32) -> u32 {
+priv fn tick(mut s: State) {
+    s.tick += 1
+    s.shown += 1
+    if s.pressed & MUTE != 0 { press(mut s, Button { act: .Sound }) }
+    if s.paused {
+        if s.pressed & (PAUSE | BACK) != 0 {
+            press(mut s, Button { act: .Resume })
+        } else {
+            let _ = menu_tick(mut s, true)
+        }
+        return
+    }
+    face_tick(mut s)
+    match s.screen {
+        .Match => {
+            if s.pressed & UNDO != 0 {
+                press(mut s, Button { act: .Undo })
+            } else if s.pressed & BACK != 0 && s.picked is .Some(_) {
+                put_down(mut s)
+            } else if s.pressed & (PAUSE | BACK) != 0 {
+                press(mut s, Button { act: .Pause })
+            } else if !menu_tick(mut s, false) {
+                match_tick(mut s)
+            }
+        },
+        _ => {
+            judge_tick(mut s)
+            if s.pressed & BACK != 0 {
+                if s.screen is .Court { press(mut s, Button { act: .Title }) }
+                if s.screen is .Result { press(mut s, Button { act: .Court }) }
+                if s.screen is .Review { press(mut s, Button { act: .Leave }) }
+            } else {
+                let _ = menu_tick(mut s, true)
+            }
+        },
+    }
+}
+
+/// What the page wants to know after a tick, one bit each: the record or the sound setting has changed, the sound is
+/// off, a match is being played, it is paused, and this is the title. Asking clears the first.
+@export("bc_news")
+pub fn bc_news(handle: u64) -> u32 {
     std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
-        s.tall = tall != 0
+        let told: [bool; 5] = [s.saved, s.muted, s.screen is .Match, s.paused, s.screen is .Title]
+        let news: u32 = 0
+        for i in 0u32..5 { if told[i] { news |= 1 << i } }
+        s.saved = false
+        news
+    })
+}
+
+/// Settings from the page. 0: standing up. 1: reduced motion. 2: sound off. 3: what the player holds, 0 keys, 1 a
+/// gamepad, 2 a finger. 4: pause a match, because the player has left.
+@export("bc_set")
+pub fn bc_set(handle: u64, what: u32, value: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        match what {
+            0 => s.tall = value != 0,
+            1 => s.calm = value != 0,
+            2 => s.muted = value != 0,
+            3 => s.hands = if value == 1 { .Pad } else if value == 2 { .Touch } else { .Keys },
+            4 => if s.screen is .Match && !s.paused {
+                s.paused = true
+                s.choice = 0
+            },
+            _ => {},
+        }
         1
     })
 }
 
-/// Both sides' squares, for the scripts: 0 is ours, 1 is theirs.
+/// The record as numbers for the page to keep: a version, who is beaten, the largest wins, the defeats, the rules.
+priv const RECORD_SIZE: u64 = 12
+
+@export("bc_save")
+pub fn bc_save(handle: u64, mut out: [u32]) -> u32 {
+    if out.len() < RECORD_SIZE { return 0 }
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        let words: [u32] = out
+        let r = s.record
+        words[0] = 1
+        words[1] = r.beaten
+        words[10] = 0
+        for i in 0..COURTIERS {
+            words[2 + i] = r.best[i].to_u32()
+            words[10] |= r.losses[i] << (i * 2)
+        }
+        words[11] = if r.knows_rules { 1 } else { 0 }
+        12
+    })
+}
+
+/// Takes such a record back. Numbers that make no sense are left out.
+@export("bc_load")
+pub fn bc_load(handle: u64, words: [u32]) -> u32 {
+    if words.len() < RECORD_SIZE || words[0] != 1 { return 0 }
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        let r = Record { knows_rules: words[11] != 0 }
+        for i in 0..COURTIERS {
+            r.losses[i] = words[10] >> (i * 2) & 3
+            let best = words[2 + i]
+            // Nobody gets past a courtier without beating the one before.
+            if words[1] >> i & 1 != 0 && best >= 1 && best <= SQUARES && (i == 0 || r.beaten >> (i - 1) & 1 != 0) {
+                r.beaten |= 1 << i
+                r.best[i] = best.to_i32()
+            }
+        }
+        s.record = r
+        1
+    })
+}
+
+// ---------------------------------------------------------------------------
+// For the scripts and the tests
+// ---------------------------------------------------------------------------
+
+/// 0: the screen, 1: whose beat it is, 2: the courtier, 3: the lesson's step, 4: the margin, 5: mistakes found, 6: is
+/// the judge at work, 7: moves made, 8: moves that can be taken back, 9: ticks, 10: positions seen in this thought.
+@export("bc_get")
+pub fn bc_get(handle: u64, what: u32) -> i32 {
+    std.hot.with_box<State, i32>(handle, |s: State| -> i32 {
+        match what {
+            0 => match s.screen { .Title => 0, .Court => 1, .Match => 2, .Result => 3, .Review => 4 },
+            1 => match s.beat { .Yours => 0, .Flight => 1, .Wave => 2, .Mulling => 3, .Pointing => 4, .Last => 5 },
+            2 => s.foe.to_i32(),
+            3 => s.lesson.to_i32(),
+            4 => s.margin,
+            5 => slips_found(s).to_i32(),
+            6 => if s.judging { 1 } else { 0 },
+            7 => s.m.made.to_i32(),
+            8 => s.mercy.to_i32(),
+            9 => s.tick.to_i32(),
+            10 => s.mind.seen.to_i32(),
+            _ => 0,
+        }
+    })
+}
+
+/// The middle of button `i` on the screen: x in the low half, y in the high one. 0 when there is none.
+@export("bc_button")
+pub fn bc_button(handle: u64, i: u32) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        let m = menu(s)
+        if i >= m.count { return 0 }
+        let b = m.buttons[i]
+        (b.x + b.w / 2).to_u32() | (b.y + b.h / 2).to_u32() << 16
+    })
+}
+
+/// The middle of a square of the floor, the same way.
+@export("bc_square")
+pub fn bc_square(handle: u64, i: u32) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        let (x, y) = middle(place(s), i % SQUARES)
+        x.to_u32() | y.to_u32() << 16
+    })
+}
+
+/// Both sides' squares: 0 is ours, 1 is theirs.
 @export("bc_side")
 pub fn bc_side(handle: u64, side: u32) -> u64 {
     std.hot.with_box<State, u64>(handle, |s: State| -> u64 { s.m.side[side & 1] })
-}
-
-/// 1 when it is the player's turn to press something, and more than that when the match is over.
-@export("bc_beat")
-pub fn bc_beat(handle: u64) -> u32 {
-    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
-        if s.screen is .Result { 2 } else if s.beat is .Yours { 1 } else { 0 }
-    })
 }
 
 /// The move a mind would make in the player's place: from in the low byte, to in the next.

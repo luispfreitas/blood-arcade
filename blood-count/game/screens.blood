@@ -1,0 +1,304 @@
+/// The title, the court, the pause, the result and the review, and how a button looks.
+namespace blood_count
+
+priv fn draw_buttons(s: State, p: Pen, mut frame: [u32]) {
+    let m = menu(s)
+    // In a match the keys are on the floor, so no button is lit for them.
+    let keys_here = s.paused || !(s.screen is .Match)
+    let under = button_at(s, m)
+    for i in 0..m.count {
+        let b = m.buttons[i]
+        let is_lit = under == .Some(i) || (keys_here && s.choice == i && under is .None)
+        if b.act is .Who {
+            draw_card(s, p, mut frame, b, is_lit)
+            continue
+        }
+        let can = works(s, b.act)
+        let fill = if !can { rgb(40, 26, 46) } else if is_lit { BLOOD } else { BLOOD_DARK }
+        p.plate(mut frame, b.x, b.y + 2, b.w, b.h, 3, INK)
+        p.panel(mut frame, b.x, b.y, b.w, b.h, fill, if is_lit && can { GOLD } else { darker(GOLD, 120) })
+        let y = b.y + b.h / 2 - 3
+        let ink = if can { BONE } else { rgb(110, 92, 116) }
+        if b.act is .Undo {
+            let w = width("Take back", 1) + 6 + number_width(s.mercy.to_i32(), 1)
+            let end = write(mut frame, p, b.x + (b.w - w) / 2, y, "Take back", 1, ink)
+            let _ = write_number(mut frame, p, end + 5, y, s.mercy.to_i32(), 1, if can { GOLD } else { ink })
+        } else {
+            write_mid(mut frame, p, b.x + b.w / 2, y, label(s, b.act), 1, ink)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The title
+// ---------------------------------------------------------------------------
+
+priv fn draw_title(s: State, p: Pen, mut frame: [u32]) {
+    let w = s.wide()
+    let h = s.high()
+    // A moon behind the lord of the house.
+    let (cx, cy, k): (i32, i32, f32) = if s.tall { (144, 236, 1.55f32) } else { (372, 176, 1.92f32) }
+    let sky = rgb(38, 12, 40)
+    p.box(mut frame, 0, 0, w, h, sky)
+    p.glow(mut frame, cx, cy - 40, 220, rgb(150, 20, 50), 200)
+    let r = 74.0 * k
+    let q = p.at(cx.to_f32(), (cy - 34).to_f32(), 1.0)
+    q.oval(mut frame, 0.0, 0.0, r, r, rgb(226, 190, 150))
+    q.oval(mut frame, r * 0.4, -r * 0.45, r * 0.13, r * 0.13, rgb(204, 162, 130))
+    q.oval(mut frame, -r * 0.62, -r * 0.1, r * 0.17, r * 0.17, rgb(204, 162, 130))
+    q.oval(mut frame, -r * 0.25, -r * 0.72, r * 0.08, r * 0.08, rgb(204, 162, 130))
+    // Bats cross the moon now and then.
+    if !s.calm {
+        for i in 0u32..3 {
+            let t = (s.tick + i * 170) % 700
+            let x = t.to_f32() * 0.9 - 60.0 + (w - 300).to_f32()
+            let y = (cy - 100).to_f32() + sway(t.to_f32(), 0.04, 18.0) + i.to_f32() * 26.0
+            let flap = if t / 8 % 2 == 0 { -4.0f32 } else { 3.0 }
+            let b = p.at(x, y, 1.0)
+            b.shape(mut frame, [0.0, -1.0, 6.0, flap, 13.0, flap + 1.0, 8.0, 3.0, 4.0, 2.0, 0.0, 5.0, -4.0, 2.0, -8.0, 3.0, -13.0, flap + 1.0, -6.0, flap], NIGHT)
+        }
+    }
+    let look = Look { smile: 0.5 + sway(s.tick.to_f32() / 60.0, 0.4, 0.4), ..face_now(s) }
+    draw_face(mut frame, p.at(cx.to_f32() - 64.0 * k, cy.to_f32() - 62.0 * k, k), COURTIERS - 1, look)
+    // The floor of the hall, where the menu stands.
+    if s.tall {
+        p.box(mut frame, 0, 326, w, h - 326, NIGHT)
+        p.box(mut frame, 0, 326, w, 1, darker(GOLD, 60))
+        logo(s, p.at(22.0, 16.0, 1.0), mut frame)
+        write_mid(mut frame, p, w / 2, 334, "Eight vampires. One floor. Outnumber them.", 1, BONE)
+    } else {
+        logo(s, p.at(20.0, 16.0, 0.92), mut frame)
+        let _ = write(mut frame, p, 22, 118, "Eight vampires. One floor.", 1, BONE)
+        let _ = write(mut frame, p, 22, 129, "Outnumber them.", 1, BONE)
+    }
+    let total: i32 = 0
+    for b in s.record.best { total += b }
+    if total > 0 {
+        let y = if s.tall { 500 } else { 276 }
+        let x = if s.tall { 14 } else { 206 }
+        let end = write(mut frame, p, x, y, "Blood count", 1, if s.tall { DUST } else { BONE })
+        let _ = write_number(mut frame, p, end + 4, y, total, 1, GOLD)
+    }
+    let hint = match s.hands {
+        .Keys => "Arrows, Enter, Esc, M",
+        .Pad => "D-pad, A, B, Start",
+        .Touch => "",
+    }
+    if s.tall { write_right(mut frame, p, w - 14, 500, hint, 1, DUST) } else { let _ = write(mut frame, p, 34, 277, hint, 1, DUST) }
+}
+
+/// The name of the game, in letters cut for it. The Os are eyes.
+priv fn logo(s: State, p: Pen, mut frame: [u32]) {
+    for pass in 0u32..2 {
+        let q = if pass == 0 { p.at(3.0, 4.0, 1.0) } else { p }
+        let red = if pass == 0 { INK } else { BLOOD }
+        let pale = if pass == 0 { INK } else { BONE }
+        // BLOOD
+        big_b(mut frame, q, red, pass)
+        q.box_at(mut frame, 48.0, 0.0, 11.0, 42.0, red)
+        q.shape(mut frame, [48.0, 32.0, 72.0, 30.0, 74.0, 42.0, 48.0, 42.0], red)
+        for i in 0u32..2 { q.oval(mut frame, 97.0 + i.to_f32() * 44.0, 21.0, 21.0, 22.0, red) }
+        q.oval(mut frame, 180.0, 21.0, 22.0, 21.0, red)
+        q.box_at(mut frame, 167.0, 0.0, 11.0, 42.0, red)
+        // COUNT
+        let c = q.at(26.0, 48.0, 1.0)
+        c.oval(mut frame, 21.0, 21.0, 21.0, 22.0, pale)
+        c.oval(mut frame, 66.0, 21.0, 21.0, 22.0, pale)
+        c.box_at(mut frame, 91.0, 0.0, 11.0, 26.0, pale)
+        c.box_at(mut frame, 113.0, 0.0, 11.0, 26.0, pale)
+        c.oval(mut frame, 107.5, 25.0, 16.5, 18.0, pale)
+        c.box_at(mut frame, 129.0, 0.0, 10.0, 42.0, pale)
+        c.shape(mut frame, [129.0, 0.0, 140.0, 0.0, 163.0, 42.0, 152.0, 42.0], pale)
+        c.box_at(mut frame, 153.0, 0.0, 10.0, 42.0, pale)
+        c.box_at(mut frame, 167.0, 0.0, 34.0, 10.0, pale)
+        c.box_at(mut frame, 178.5, 0.0, 11.0, 42.0, pale)
+        if pass == 0 { continue }
+        let hole = rgb(38, 12, 40)
+        // The hollow of the D, the C and the U.
+        q.only(red).shape(mut frame, [178.0, 10.0, 184.0, 10.0, 191.0, 15.0, 191.0, 27.0, 184.0, 32.0, 178.0, 32.0], hole)
+        c.only(pale).oval(mut frame, 22.0, 21.0, 10.5, 12.5, hole)
+        c.only(pale).shape(mut frame, [22.0, 15.0, 44.0, 12.0, 44.0, 30.0, 22.0, 27.0], hole)
+        c.only(pale).box_at(mut frame, 102.0, -2.0, 11.0, 28.0, hole)
+        c.only(pale).oval(mut frame, 107.5, 25.0, 5.5, 7.0, hole)
+        // Blood runs from the first word over the second.
+        for (x, y, long, slow) in [(9.0f32, 40.0f32, 17.0f32, 0.7f32), (66.0, 40.0, 12.0, 0.9), (150.0, 38.0, 22.0, 0.5), (186.0, 38.0, 14.0, 0.8)] {
+            let run = if s.calm { long } else { long * (0.8 + sway(s.tick.to_f32() / 60.0 + x, slow, 0.2)) }
+            q.box_at(mut frame, x - 2.5, y, 5.0, run, red)
+            q.oval(mut frame, x, y + run, 3.4, 4.4, red)
+        }
+        for i in 0u32..3 {
+            let o = if i < 2 { q.at(97.0 + i.to_f32() * 44.0, 21.0, 1.0) } else { c.at(66.0, 21.0, 1.0) }
+            let open = if s.blink > 0 { (s.blink.to_i32() - 5).abs().to_f32() / 5.0 } else { 1.0 }
+            if i == 2 {
+                o.oval(mut frame, 0.0, 0.0, 10.0, 12.0, hole)
+                continue
+            }
+            o.oval(mut frame, 0.0, 0.0, 12.0, 13.0, INK)
+            if open > 0.15 {
+                o.oval(mut frame, 0.0, 0.0, 10.5, 11.5 * open, BONE)
+                let pupil = o.only(BONE)
+                pupil.oval(mut frame, s.gaze_x * 4.0, s.gaze_y * 4.0, 5.4, 6.0, rgb(150, 20, 50))
+                o.only(rgb(150, 20, 50)).oval(mut frame, s.gaze_x * 4.0, s.gaze_y * 4.0, 2.4, 5.6, INK)
+            }
+        }
+    }
+}
+
+priv fn big_b(mut frame: [u32], q: Pen, c: u32, pass: u32) {
+    q.box_at(mut frame, 0.0, 0.0, 11.0, 42.0, c)
+    q.box_at(mut frame, 0.0, 0.0, 26.0, 42.0, c)
+    q.oval(mut frame, 26.0, 11.0, 14.0, 11.0, c)
+    q.oval(mut frame, 27.0, 30.0, 16.0, 12.5, c)
+    if pass == 0 { return }
+    let hole = rgb(38, 12, 40)
+    q.shape(mut frame, [11.0, 8.0, 24.0, 8.0, 28.0, 11.5, 24.0, 15.0, 11.0, 15.0], hole)
+    q.shape(mut frame, [11.0, 24.0, 26.0, 24.0, 31.0, 29.0, 26.0, 34.0, 11.0, 34.0], hole)
+}
+
+// ---------------------------------------------------------------------------
+// The court
+// ---------------------------------------------------------------------------
+
+/// A courtier in the court: a small portrait, dark until it receives the player.
+priv fn draw_card(s: State, p: Pen, mut frame: [u32], b: Button, is_lit: bool) {
+    let c = COURT[b.who]
+    let is_open = can_meet(s, b.who)
+    let is_chosen = s.looks == b.who
+    let rim = if is_chosen { GOLD } else if is_lit { BONE } else { darker(GOLD, 130) }
+    p.panel(mut frame, b.x, b.y, b.w, 68, c.wall, rim)
+    let inside = p.inside(b.x + 1, b.y + 1, b.w - 2, 66)
+    let look = Look { gaze_x: s.gaze_x, gaze_y: s.gaze_y, smile: if has_beaten(s, b.who) { -0.6 } else { 0.4 } }
+    draw_face(mut frame, inside.at(b.x.to_f32() + 1.0, b.y.to_f32() + 2.0, 0.49), b.who, look)
+    if !is_open { p.tint(mut frame, b.x + 1, b.y + 1, b.w - 2, 66, rgb(16, 8, 22), 214) }
+    if has_beaten(s, b.who) {
+        p.plate(mut frame, b.x + b.w - 25, b.y + 54, 23, 12, 2, BLOOD)
+        let n = s.record.best[b.who]
+        let x = b.x + b.w - 14 - (number_width(n, 1) + 5) / 2
+        let end = write(mut frame, p, x, b.y + 57, "+", 1, BONE)
+        let _ = write_number(mut frame, p, end, b.y + 57, n, 1, BONE)
+    }
+    if is_chosen { frame_square(mut frame, p, b.x + 32, b.y + 34, 64, GOLD) }
+    write_mid(mut frame, p, b.x + b.w / 2, b.y + 71, if is_open { short_name(b.who) } else { "?" }, 1, if is_chosen { GOLD } else { DUST })
+}
+
+/// A name that fits under a small portrait.
+priv fn short_name(who: u32) -> str { ["Grubb", "Morsel", "Sabre", "Vane", "Huntsman", "Old Count", "Countess", "Count"][who].clone() }
+
+priv fn draw_court(s: State, p: Pen, mut frame: [u32]) {
+    let _ = write(mut frame, p, 8, 8, "The court", 1, GOLD)
+    write_right(mut frame, p, s.wide() - 8, 8, if s.tall { "From the door to the top" } else { "From the front door to the top of the stairs" }, 1, DUST)
+    let who = s.looks
+    let c = COURT[who]
+    let (x, y, w, h): (i32, i32, i32, i32) = if s.tall { (6, 212, 276, 128) } else { (286, 24, 218, 214) }
+    p.panel(mut frame, x, y, w, h, rgb(32, 16, 40), darker(GOLD, 130))
+    let _ = write(mut frame, p, x + 10, y + 9, c.name, 2, c.color)
+    let _ = write(mut frame, p, x + 10, y + 28, c.title, 1, DUST)
+    // The room's floor, small.
+    let mx = x + w - 66
+    let my = if s.tall { y + 36 } else { y + 42 }
+    for i in 0..SQUARES {
+        if c.room & bit(i) == 0 { continue }
+        let tile = if START_OURS & bit(i) != 0 { BLOOD } else if START_THEIRS & bit(i) != 0 { c.color } else { rgb(98, 70, 108) }
+        p.box(mut frame, mx + (i % SIDE).to_i32() * 8, my + (i / SIDE).to_i32() * 8, 7, 7, tile)
+    }
+    let row = y + 46
+    let _ = write_lines(mut frame, p, x + 10, row, w - 86, 10, c.salon, 100, 1, BONE)
+    let row = y + 74
+    if has_beaten(s, who) {
+        let end = write(mut frame, p, x + 10, row, "Best win ", 1, DUST)
+        let end = write(mut frame, p, end, row, "+", 1, GOLD)
+        let _ = write_number(mut frame, p, end, row, s.record.best[who], 1, GOLD)
+    } else {
+        let _ = write(mut frame, p, x + 10, row, "Not beaten yet", 1, DUST)
+    }
+    let end = write(mut frame, p, x + 10, row + 13, "Take backs ", 1, DUST)
+    let _ = write_number(mut frame, p, end, row + 13, c.mercy.to_i32(), 1, BONE)
+    // What is known about its habit.
+    let (nx, ny, nw, nh): (i32, i32, i32, i32) = if s.tall { (6, 346, 276, 86) } else { (296, 134, 198, 100) }
+    if s.tall { p.panel(mut frame, nx, ny, nw, nh, rgb(32, 16, 40), darker(GOLD, 130)) } else { p.box(mut frame, nx, ny - 6, nw, 1, darker(GOLD, 130)) }
+    let tx = if s.tall { nx + 10 } else { nx }
+    let ty = if s.tall { ny + 9 } else { ny + 4 }
+    let told = std.num.min(s.record.losses[who], 3)
+    let _ = write(mut frame, p, tx, ty, if told > 0 || has_beaten(s, who) { "They whisper" } else { "Weak spot" }, 1, c.color)
+    let line = if !can_meet(s, who) {
+        "This one receives you once you have beaten the one before."
+    } else if has_beaten(s, who) {
+        c.whispers[2].clone()
+    } else if told > 0 {
+        c.whispers[told - 1].clone()
+    } else {
+        "Nobody has told you yet. Watch closely, or lose and listen."
+    }
+    let _ = write_lines(mut frame, p, tx, ty + 14, if s.tall { nw - 20 } else { nw }, 11, line, 1000, 1, BONE)
+    if !s.tall {
+        p.panel(mut frame, 8, 200, 268, 80, rgb(32, 16, 40), darker(GOLD, 130))
+        let _ = write(mut frame, p, 18, 210, "Says", 1, c.color)
+        let _ = write_lines(mut frame, p, 18, 224, 248, 11, if can_meet(s, who) { c.hello.clone() } else { "..." }, 1000, 1, BONE)
+        let end = write(mut frame, p, 18, 264, "Beaten ", 1, DUST)
+        let end = write_number(mut frame, p, end, 264, count(s.record.beaten.to_u64()), 1, GOLD)
+        let _ = write(mut frame, p, end, 264, " of 8", 1, DUST)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pause, result and review
+// ---------------------------------------------------------------------------
+
+priv fn draw_pause(s: State, p: Pen, mut frame: [u32]) {
+    p.tint(mut frame, 0, 0, s.wide(), s.high(), NIGHT, 170)
+    let (x, y) = middle(place(s), 24)
+    p.panel(mut frame, x - 80, y - 72, 160, 156, rgb(44, 20, 52), GOLD)
+    write_mid(mut frame, p, x, y - 60, "Paused", 2, BONE)
+}
+
+/// Where the words beside the buttons go: under the count lying down, beside the face standing up.
+priv fn note_place(s: State) -> (i32, i32, i32) { if s.tall { (118, 84, 164) } else { (8, 232, 230) } }
+
+priv fn draw_result(s: State, p: Pen, mut frame: [u32]) {
+    let (x, y, w) = note_place(s)
+    let is_won = s.margin > 0
+    let head = if is_won { "You win by " } else if s.margin < 0 { "You lose by " } else { "Nobody wins. " }
+    let end = write(mut frame, p, x, y, head, 1, if is_won { GOLD } else { BLOOD })
+    if s.margin != 0 {
+        let end = write_number(mut frame, p, end, y, s.margin.abs(), 1, if is_won { GOLD } else { BLOOD })
+        if is_won && s.is_best && !s.is_first { let _ = write(mut frame, p, end + 5, y, "Your best yet", 1, BONE) }
+    }
+    let line = if s.practice {
+        "That was practice, so nobody wrote it down."
+    } else if is_won && s.is_first && s.foe + 1 == COURTIERS {
+        "The castle is yours. The court will want its revenge."
+    } else if is_won && s.is_first {
+        "The next door is open."
+    } else if is_won {
+        "They will count more carefully next time."
+    } else {
+        COURT[s.foe].whispers[std.num.clamp(s.record.losses[s.foe], 1, 3) - 1].clone()
+    }
+    let is_whisper = !is_won && !s.practice
+    let _ = write_lines(mut frame, p, x, y + 13, w, 10, line, 1000, 1, if is_whisper { BONE } else { DUST })
+}
+
+priv fn draw_review(s: State, p: Pen, mut frame: [u32]) {
+    let (x, y, w) = note_place(s)
+    if s.judging {
+        let _ = write(mut frame, p, x, y, "Going through your moves", 1, DUST)
+        p.box(mut frame, x, y + 14, w - 20, 4, rgb(60, 38, 70))
+        p.box(mut frame, x, y + 14, (w - 20) * s.judged.to_i32() / s.page.to_i32(), 4, GOLD)
+        return
+    }
+    let n = slips_found(s)
+    if n == 0 {
+        let _ = write_lines(mut frame, p, x, y, w, 10, "No move of yours cost two thralls or more.", 1000, 1, DUST)
+        return
+    }
+    let slip = s.slips[s.slip]
+    let end = write(mut frame, p, x, y, "Mistake ", 1, GOLD)
+    let end = write_number(mut frame, p, end, y, s.slip.to_i32() + 1, 1, GOLD)
+    let end = write(mut frame, p, end, y, " of ", 1, GOLD)
+    let _ = write_number(mut frame, p, end, y, n.to_i32(), 1, GOLD)
+    let end = write(mut frame, p, x, y + 13, "Your move ", 1, DUST)
+    let end = write_number(mut frame, p, end, y + 13, slip.page.to_i32() + 1, 1, BONE)
+    let end = write(mut frame, p, end, y + 13, " cost about ", 1, DUST)
+    let _ = write_number(mut frame, p, end, y + 13, (slip.cost + THRALL / 2) / THRALL, 1, BONE)
+    let _ = write_lines(mut frame, p, x, y + 26, w, 10, if s.tall { "Four moves ahead, best answers." } else { "Judged four moves ahead, with the best answers." }, 1000, 1, darker(DUST, 60))
+}

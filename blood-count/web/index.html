@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Blood Count</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Outnumber eight vampires, one floor at a time, up to the Count himself. A board duel written in the Blood language.">
+  <meta name="theme-color" content="#120818">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%23e01e38' d='M1 0h1v1h4V0h1v2h1v4H7v1H1V6H0V2h1z'/%3E%3Cpath fill='%23fff6e6' d='M2 3h1v1H2zM5 3h1v1H5zM2 5h1v1H2zM5 5h1v1H5z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main id="stage">
+    <h1 class="unseen">Blood Count</h1>
+    <canvas id="game" width="512" height="288" tabindex="0" role="img"
+      aria-label="Blood Count, a board duel against eight vampires. Arrow keys move, Enter chooses, Escape goes back, P pauses, U takes a move back, M turns the sound on and off."></canvas>
+    <p id="message" role="status">Lighting the candles...</p>
+  </main>
+  <noscript><p class="plain">Blood Count needs JavaScript and WebAssembly.</p></noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

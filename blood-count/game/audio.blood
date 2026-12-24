@@ -1,0 +1,444 @@
+/// All sound, made here from sines and noise: 32768 Hz, two channels, 16 bits. A small band plays a waltz for each
+/// courtier, the thralls make their noises, and the courtiers speak in vowels taken from the words on the screen.
+namespace blood_count
+
+priv const RATE: u32 = 32768
+
+priv const SIN_TAB: [i32; 256] = [
+    0, 785, 1570, 2354, 3137, 3917, 4695, 5471, 6243, 7011, 7775, 8535, 9289, 10038, 10780, 11517,
+    12246, 12968, 13682, 14388, 15085, 15773, 16451, 17120, 17778, 18426, 19062, 19687, 20301, 20902, 21490, 22065,
+    22627, 23176, 23710, 24231, 24736, 25227, 25703, 26163, 26607, 27035, 27447, 27843, 28221, 28583, 28928, 29255,
+    29564, 29856, 30129, 30385, 30622, 30841, 31041, 31222, 31385, 31529, 31654, 31759, 31846, 31913, 31961, 31990,
+    32000, 31990, 31961, 31913, 31846, 31759, 31654, 31529, 31385, 31222, 31041, 30841, 30622, 30385, 30129, 29856,
+    29564, 29255, 28928, 28583, 28221, 27843, 27447, 27035, 26607, 26163, 25703, 25227, 24736, 24231, 23710, 23176,
+    22627, 22065, 21490, 20902, 20301, 19687, 19062, 18426, 17778, 17120, 16451, 15773, 15085, 14388, 13682, 12968,
+    12246, 11517, 10780, 10038, 9289, 8535, 7775, 7011, 6243, 5471, 4695, 3917, 3137, 2354, 1570, 785,
+    0, -785, -1570, -2354, -3137, -3917, -4695, -5471, -6243, -7011, -7775, -8535, -9289, -10038, -10780, -11517,
+    -12246, -12968, -13682, -14388, -15085, -15773, -16451, -17120, -17778, -18426, -19062, -19687, -20301, -20902, -21490, -22065,
+    -22627, -23176, -23710, -24231, -24736, -25227, -25703, -26163, -26607, -27035, -27447, -27843, -28221, -28583, -28928, -29255,
+    -29564, -29856, -30129, -30385, -30622, -30841, -31041, -31222, -31385, -31529, -31654, -31759, -31846, -31913, -31961, -31990,
+    -32000, -31990, -31961, -31913, -31846, -31759, -31654, -31529, -31385, -31222, -31041, -30841, -30622, -30385, -30129, -29856,
+    -29564, -29255, -28928, -28583, -28221, -27843, -27447, -27035, -26607, -26163, -25703, -25227, -24736, -24231, -23710, -23176,
+    -22627, -22065, -21490, -20902, -20301, -19687, -19062, -18426, -17778, -17120, -16451, -15773, -15085, -14388, -13682, -12968,
+    -12246, -11517, -10780, -10038, -9289, -8535, -7775, -7011, -6243, -5471, -4695, -3917, -3137, -2354, -1570, -785,
+]
+
+// Phase steps of the notes C8 to B8 (MIDI 108 to 119); every lower octave halves them.
+priv const TOP_OCTAVE: [u32; 12] = [
+    548668578, 581294109, 615859655, 652480576, 691279090, 732384684,
+    775934544, 822074013, 870957077, 922746880, 977616265, 1035748353,
+]
+
+/// An envelope at its loudest.
+priv const FULL: i32 = 4096
+
+@derive(Copy, Eq)
+pub enum Sort { Pluck, Bell, Organ, Thump, Noise }
+
+/// One sound of the band. It is free when it has run its length.
+@derive(Copy)
+pub struct Note {
+    sort: Sort = .Pluck
+    t: u32 = 0
+    len: u32 = 0
+    /// Samples to wait before it starts.
+    wait: u32 = 0
+    amp: i32 = 0
+    /// Phase steps at the start and at the end. For noise, how open its filter is out of 256.
+    from: u32 = 0
+    to: u32 = 0
+    /// -8 is left, 8 is right.
+    pan: i32 = 0
+    phase: u32 = 0
+    seed: u32 = 1
+    low: i32 = 0
+    lower: i32 = 0
+}
+
+/// The courtier's voice: a buzz of short rings, one for each beat of the vocal cords, at two pitches that make a vowel.
+@derive(Copy)
+pub struct Throat {
+    /// Samples since the syllable began, and how long it is. 0 is silence.
+    t: u32 = 0
+    len: u32 = 0
+    cords: u32 = 0
+    step: u32 = 0
+    /// How much the pitch falls by the end of the syllable.
+    fall: u32 = 0
+    ring: i32 = 0
+    a: u32 = 0
+    b: u32 = 0
+    step_a: u32 = 0
+    step_b: u32 = 0
+    seed: u32 = 77
+}
+
+pub struct Band {
+    notes: [Note; 20] = [Note {}; 20]
+    throat: Throat = Throat {}
+    /// 32768 does not divide by 60: this carries the rest from tick to tick.
+    rest: u32 = 0
+    /// The waltz: which tune, where in it, and samples until its next step.
+    tune: u32 = 0
+    beat: u32 = 0
+    until: u32 = 6000
+}
+
+/// Phase step per sample for a frequency in Hz.
+priv fn hz(frequency: u32) -> u32 { frequency << 17 }
+
+/// Phase step per sample for a MIDI note.
+priv fn pitch(midi: u32) -> u32 { TOP_OCTAVE[midi % 12] >> (9 - midi / 12) }
+
+/// The sine at a phase, between two entries of the table.
+@inline
+priv fn sine(phase: u32) -> i32 {
+    let i = phase >> 24
+    let a = SIN_TAB[i]
+    a + (((SIN_TAB[(i + 1) & 255] - a) * ((phase >> 16) & 255).to_i32()) >> 8)
+}
+
+@inline
+priv fn scale(value: i32, level: i32) -> i32 { (value * level) >> 12 }
+
+/// Plays a note in a free place, or over the one that is closest to its end.
+pub fn Band.play(mut b: Band, note: Note) {
+    let place: u32 = 0
+    let most: u32 = 0
+    for i in 0u32..20 {
+        let n = b.notes[i]
+        let gone = if n.t >= n.len { 100000 } else { n.t * 1000 / n.len }
+        if gone >= most {
+            most = gone
+            place = i
+        }
+    }
+    b.notes[place] = Note { seed: 0x9e3779b9 ^ note.len.wrapping_mul(7919) ^ note.from, ..note }
+}
+
+/// The next sample of a note, before its volume on each side.
+priv fn note_next(mut n: Note) -> i32 {
+    if n.t >= n.len { return 0 }
+    if n.wait > 0 {
+        n.wait -= 1
+        return 0
+    }
+    let left = (((n.len - n.t) << 12) / n.len).to_i32()
+    let square = scale(left, left)
+    let p = n.phase
+    let (sample, level) = match n.sort {
+        // A harpsichord: bright at first, then mellow.
+        .Pluck => {
+            let over = sine(p.wrapping_mul(2)) * 3 + sine(p.wrapping_mul(3)) * 2 + sine(p.wrapping_mul(4)) * 2
+            n.phase = p.wrapping_add(n.from)
+            ((sine(p) + scale(over >> 3, square) * 2) >> 1, scale(square, rise(n, 50)))
+        },
+        // A music box.
+        .Bell => {
+            let over = scale(sine(p.wrapping_mul(4)), square) + sine(p.wrapping_mul(2)) / 3
+            n.phase = p.wrapping_add(n.from)
+            ((sine(p) * 2 + over) >> 2, scale(square, rise(n, 30)))
+        },
+        .Organ => {
+            let over = sine(p.wrapping_mul(2)) * 4 + sine(p.wrapping_mul(3)) * 3 + sine(p.wrapping_mul(4)) * 2
+            n.phase = p.wrapping_add(n.from)
+            let off = if n.t + 900 > n.len { ((n.len - n.t) * 4096 / 900).to_i32() } else { FULL }
+            ((sine(p) * 7 + over) >> 4, std.num.min(rise(n, 900), off))
+        },
+        // A sine that slides from one pitch to another: drops, thuds and hops.
+        .Thump => {
+            let k = scale(square, left)
+            let from = (n.from >> 12).to_i32()
+            let to = (n.to >> 12).to_i32()
+            n.phase = p.wrapping_add((to * FULL + (from - to) * k).to_u32())
+            let knock = scale(sine(p.wrapping_mul(3)), scale(square, square))
+            ((sine(p) * 3 + knock) >> 2, scale(square, rise(n, 60)))
+        },
+        .Noise => {
+            n.seed = rng_step(n.seed)
+            let open = n.from.to_i32()
+            n.low += ((((n.seed >> 16).to_i32() - 32768) - n.low) * open) >> 8
+            n.lower += ((n.low - n.lower) * open) >> 8
+            (n.lower, scale(square, rise(n, n.len / 6)))
+        },
+    }
+    n.t += 1
+    (sample * ((n.amp * level) >> 12)) >> 15
+}
+
+/// Climbs from 0 to FULL over the first `over` samples.
+@inline
+priv fn rise(n: Note, over: u32) -> i32 { if n.t < over { ((n.t << 12) / over).to_i32() } else { FULL } }
+
+// ---------------------------------------------------------------------------
+// The courtier's voice
+// ---------------------------------------------------------------------------
+
+/// The two pitches that make a vowel, in Hz: a, e, i, o, u.
+priv const VOWELS: [(u32, u32); 5] = [(730, 1190), (520, 1840), (300, 2290), (560, 900), (330, 760)]
+
+priv fn vowel_of(ch: u8) -> Option<u32> {
+    match ch {
+        'a' | 'A' => .Some(0),
+        'e' | 'E' => .Some(1),
+        'i' | 'I' | 'y' | 'Y' => .Some(2),
+        'o' | 'O' => .Some(3),
+        'u' | 'U' | 'w' | 'W' => .Some(4),
+        _ => .None,
+    }
+}
+
+/// Starts the next syllable from the letters that are being written.
+priv fn say_next(mut s: State) {
+    let line = line_now(s)
+    let at = spoken(s)
+    if at >= line.len() || s.said < 2 { return }
+    let v = voice_now(s)
+    // The next vowel, unless the sentence stops first.
+    let i = at
+    let found: Option<u32> = .None
+    while i < line.len() && i < at + 6 {
+        let ch = line.byte(i)
+        if ch == '.' || ch == ',' || ch == '?' || ch == '!' {
+            if i <= at + 1 { return }
+            break
+        }
+        found = vowel_of(ch)
+        if found is .Some(_) { break }
+        i += 1
+    }
+    let which = found ?? 1
+    let (fa, fb) = VOWELS[which]
+    // Small people have small throats.
+    let size = 210 + v.pitch / 4
+    let swing = rnd(mut s, v.swing * 2 + 1)
+    let hertz = v.pitch + swing - std.num.min(v.swing, v.pitch / 2)
+    // A line goes down towards its end, and a question goes up.
+    let gone = (at * 256 / line.len()).to_u32()
+    let is_question = line.byte(line.len() - 1) == '?'
+    let tune = if is_question { hertz + hertz * gone / 1024 } else { hertz - hertz * gone / 1400 }
+    let t = s.band.throat
+    s.band.throat = Throat {
+        len: v.pace,
+        step: hz(tune),
+        fall: hz(tune) / 8,
+        step_a: hz(fa * size / 256),
+        step_b: hz(fb * size / 256),
+        seed: t.seed,
+        cords: 0xffffffff,
+        ring: 0,
+    }
+}
+
+priv fn throat_next(mut t: Throat, v: Voice) -> i32 {
+    if t.len == 0 { return 0 }
+    let gone = ((t.t << 12) / t.len).to_i32()
+    let before = t.cords
+    t.cords = t.cords.wrapping_add(t.step - scale((t.fall >> 12).to_i32(), gone).to_u32() * 4096)
+    if t.cords < before {
+        // The cords clap: both rings start again, never quite the same in a rough voice.
+        t.seed = rng_step(t.seed)
+        t.a = 0
+        t.b = 0
+        t.ring = FULL - ((t.seed >> 21) * v.rough / 256).to_i32()
+    }
+    t.a = t.a.wrapping_add(t.step_a)
+    t.b = t.b.wrapping_add(t.step_b)
+    t.ring -= t.ring >> 7
+    t.seed = rng_step(t.seed)
+    let breath = ((t.seed >> 18).to_i32() - 8192) * v.rough.to_i32() / 256
+    let sound = (sine(t.a) * 3 + sine(t.b) * 2) / 4 + breath
+    // In quickly, held, and out before the next one.
+    let level = if gone < 400 { gone * 10 } else if gone > 2600 { (4096 - gone) * 2700 / 1000 } else { 4000 }
+    t.t += 1
+    if t.t >= t.len { t.len = 0 }
+    scale(scale(sound, t.ring), std.num.max(level, 0)) / 6
+}
+
+// ---------------------------------------------------------------------------
+// Noises
+// ---------------------------------------------------------------------------
+
+/// Which side a square is on.
+priv fn side_of(i: u32) -> i32 { ((i % SIDE).to_i32() - 3) * 2 }
+
+@derive(Copy)
+pub enum Sound { Touch, Press, Back, No, Pick, Drop, Split(u32), Jump(u32), Land(u32), Turn(u32, u32, bool), Take, Win, Lose, Notice, Page }
+
+/// The notes that turning thralls climb, ours up and theirs down.
+priv const CLIMB: [u32; 8] = [69, 72, 74, 76, 79, 81, 84, 88]
+priv const SINK: [u32; 8] = [57, 56, 53, 52, 50, 48, 47, 45]
+priv const TRIUMPH: [u32; 8] = [69, 73, 76, 81, 76, 81, 85, 88]
+priv const RUIN: [u32; 8] = [69, 68, 65, 64, 60, 59, 56, 45]
+
+priv fn hear(mut s: State, sound: Sound) {
+    match sound {
+        .Touch => s.band.play(Note { sort: .Bell, len: 1600, amp: 1300, from: pitch(88) }),
+        .Press => {
+            s.band.play(Note { len: 5200, amp: 3000, from: pitch(69), pan: -2 })
+            s.band.play(Note { len: 5200, amp: 3000, from: pitch(76), pan: 2 })
+        },
+        .Back => s.band.play(Note { len: 4200, amp: 3000, from: pitch(57) }),
+        .No => s.band.play(Note { sort: .Thump, len: 2600, amp: 5200, from: hz(150), to: hz(110) }),
+        .Pick => s.band.play(Note { sort: .Thump, len: 1900, amp: 5400, from: hz(420), to: hz(620) }),
+        .Drop => s.band.play(Note { sort: .Thump, len: 1700, amp: 4200, from: hz(520), to: hz(330) }),
+        .Split(i) => {
+            s.band.play(Note { sort: .Thump, len: 3400, amp: 7000, from: hz(170), to: hz(430), pan: side_of(i) })
+            s.band.play(Note { sort: .Noise, len: 1500, amp: 5200, from: 70, pan: side_of(i) })
+        },
+        .Jump(i) => {
+            s.band.play(Note { sort: .Noise, len: 6400, amp: 9500, from: 60, pan: side_of(i) })
+            s.band.play(Note { sort: .Thump, len: 5200, amp: 3600, from: hz(260), to: hz(520), pan: side_of(i) })
+        },
+        .Land(i) => {
+            s.band.play(Note { sort: .Thump, len: 3600, amp: 8200, from: hz(210), to: hz(70), pan: side_of(i) })
+            s.band.play(Note { sort: .Noise, len: 900, amp: 9000, from: 90, pan: side_of(i) })
+        },
+        .Turn(i, n, ours) => {
+            let k = std.num.min(n, 7)
+            s.band.play(Note { len: 7600, amp: 5000, from: pitch(if ours { CLIMB[k] } else { SINK[k] }), pan: side_of(i) })
+            s.band.play(Note { sort: .Noise, len: 1300, amp: 7000, from: 55, pan: side_of(i) })
+        },
+        .Take => {
+            for i in 0u32..3 { s.band.play(Note { len: 5000, amp: 3400, from: pitch(76 - i * 4), wait: i * 2400 }) }
+        },
+        .Win => {
+            for i in 0u32..8 { s.band.play(Note { sort: .Bell, len: 14000, amp: 6800, from: pitch(TRIUMPH[i]), wait: i * 3300, pan: i.to_i32() - 4 }) }
+            s.band.play(Note { sort: .Organ, len: 40000, amp: 2400, from: pitch(57) })
+            s.band.play(Note { sort: .Organ, len: 40000, amp: 1800, from: pitch(64) })
+        },
+        .Lose => {
+            for i in 0u32..8 { s.band.play(Note { len: 15000, amp: 5600, from: pitch(RUIN[i]), wait: i * 3900 }) }
+            s.band.play(Note { sort: .Organ, len: 40000, amp: 2400, from: pitch(45) })
+            s.band.play(Note { sort: .Organ, len: 40000, amp: 1700, from: pitch(51) })
+        },
+        .Notice => {
+            s.band.play(Note { sort: .Bell, len: 9000, amp: 4400, from: pitch(76) })
+            s.band.play(Note { sort: .Bell, len: 9000, amp: 4400, from: pitch(71), wait: 3600 })
+        },
+        .Page => s.band.play(Note { sort: .Noise, len: 4200, amp: 6500, from: 110 }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The waltz
+// ---------------------------------------------------------------------------
+
+/// Two tunes of sixteen bars, six steps to a bar, in A minor. 0 is a rest. The second is for the Count and the title.
+priv const TUNES: [[u8; 96]; 2] = [
+    [
+        76, 0, 75, 76, 0, 81, 76, 0, 72, 0, 69, 0, 74, 0, 73, 74, 0, 77, 76, 0, 0, 0, 72, 0,
+        71, 0, 70, 71, 0, 74, 72, 0, 71, 0, 68, 0, 69, 0, 71, 72, 0, 76, 81, 0, 0, 0, 0, 0,
+        77, 0, 76, 77, 0, 81, 79, 0, 77, 0, 74, 0, 76, 0, 75, 76, 0, 81, 76, 0, 72, 0, 69, 0,
+        65, 0, 69, 72, 0, 77, 71, 0, 68, 0, 64, 0, 69, 0, 72, 0, 71, 0, 69, 0, 0, 0, 0, 0,
+    ],
+    [
+        69, 0, 72, 0, 76, 0, 74, 0, 0, 0, 71, 0, 77, 0, 76, 77, 0, 72, 76, 0, 74, 0, 71, 0,
+        72, 0, 71, 72, 0, 76, 79, 0, 0, 0, 74, 0, 77, 0, 76, 0, 74, 0, 76, 0, 75, 0, 76, 0,
+        81, 0, 80, 81, 0, 76, 79, 0, 78, 79, 0, 74, 77, 0, 76, 77, 0, 72, 76, 0, 71, 0, 68, 0,
+        74, 0, 77, 0, 81, 0, 76, 0, 72, 0, 69, 0, 71, 0, 72, 0, 68, 0, 69, 0, 0, 0, 0, 0,
+    ],
+]
+
+/// The chords under them, one a bar, as places in CHORDS: Am, Dm, E, F, G.
+priv const UNDER: [[u8; 16]; 2] = [
+    [0, 0, 1, 0, 2, 2, 0, 0, 1, 1, 0, 0, 3, 2, 0, 0],
+    [0, 4, 3, 2, 0, 4, 1, 2, 0, 4, 3, 2, 1, 0, 2, 0],
+]
+/// The bass, then the two notes of the off beats.
+priv const CHORDS: [(u32, u32, u32); 5] = [(45, 60, 64), (50, 57, 65), (40, 56, 62), (41, 57, 60), (43, 59, 62)]
+
+/// How each courtier has it played. `step` is the length of a step in samples, and `shift` is in semitones.
+@derive(Copy)
+priv struct Waltz { tune: u32 = 0, step: u32, shift: u32 = 12, sort: Sort = .Pluck, major: bool = false }
+
+/// One for each courtier, then the title's.
+priv const WALTZES: [Waltz; 9] = [
+    Waltz { step: 9800, shift: 7 },
+    Waltz { step: 7600, shift: 15, major: true },
+    Waltz { step: 6200 },
+    Waltz { step: 9000, shift: 14, sort: .Bell },
+    Waltz { step: 8400, shift: 9 },
+    Waltz { step: 13500, shift: 5, sort: .Bell },
+    Waltz { tune: 1, step: 8200, shift: 13 },
+    Waltz { tune: 1, step: 9400, sort: .Organ },
+    Waltz { tune: 1, step: 9800 },
+]
+
+/// Moves a note of A minor to where the waltz is played.
+priv fn placed(w: Waltz, midi: u32) -> u32 {
+    let k = midi % 12
+    midi + w.shift - 12 + (if w.major && (k == 0 || k == 5 || k == 7) { 1 } else { 0 })
+}
+
+/// Plays the next step of the waltz.
+priv fn waltz_step(mut b: Band, w: Waltz, volume: i32) {
+    let bar = b.beat / 6 % 16
+    let at = b.beat % 6
+    let (bass, low, high) = CHORDS[UNDER[w.tune][bar]]
+    let long = w.step * 3
+    if at == 0 { b.play(Note { len: long, amp: volume * 3, from: pitch(placed(w, bass)), pan: -2 }) }
+    if at == 2 || at == 4 {
+        b.play(Note { len: long / 2, amp: volume, from: pitch(placed(w, low)), pan: 3 })
+        b.play(Note { len: long / 2, amp: volume, from: pitch(placed(w, high)), pan: 4 })
+    }
+    let tone = TUNES[w.tune][b.beat % 96].to_u32()
+    if tone != 0 {
+        let len = if w.sort is .Organ { w.step * 2 } else { long }
+        b.play(Note { sort: w.sort, len, amp: volume * 2, from: pitch(placed(w, tone)), pan: 1 })
+    }
+    b.beat = (b.beat + 1) % 96
+}
+
+// ---------------------------------------------------------------------------
+// The mixer
+// ---------------------------------------------------------------------------
+
+/// Bends loud peaks over instead of cutting them off.
+priv fn master(mix: i32) -> i16 {
+    let x = std.num.clamp(mix, -32767, 32767)
+    let cube = (((x * x) >> 15) * x) >> 15
+    std.num.min((x * 3 - cube) / 2, 32767).to_i16()
+}
+
+/// Makes the sound of one tick, 546 or 547 frames, and returns how many frames it put in `out`. It goes on in silence
+/// when the sound is off, so that nothing else depends on the setting.
+priv fn sound_tick(mut s: State, mut out: [i16]) -> u32 {
+    s.band.rest += RATE % 60
+    let frames = RATE / 60
+    if s.band.rest >= 60 {
+        s.band.rest -= 60
+        frames += 1
+    }
+    if out.len() < (frames * 2).to_u64() { return 0 }
+    let which: u32 = if s.screen is .Match | .Result | .Review { s.foe } else { COURTIERS }
+    if which != s.band.tune {
+        s.band.tune = which
+        s.band.beat = 0
+        s.band.until = RATE / 3
+    }
+    let w = WALTZES[which]
+    let v = voice_now(s)
+    // The band steps back while someone plays.
+    let volume = if s.paused { 0 } else if s.band.throat.len > 0 { 560 } else if s.screen is .Match { 760 } else { 1300 }
+    if s.band.throat.len == 0 && !s.paused && s.screen is .Match | .Result | .Review { say_next(mut s) }
+    for i in 0..frames {
+        if s.band.until == 0 {
+            waltz_step(mut s.band, w, volume)
+            s.band.until = w.step
+        }
+        s.band.until -= 1
+        let spoken_now = throat_next(mut s.band.throat, v)
+        let left = spoken_now
+        let right = spoken_now * 7 / 8
+        for n in mut s.band.notes {
+            if n.t >= n.len { continue }
+            let x = note_next(mut n)
+            left += (x * (16 - n.pan)) >> 4
+            right += (x * (16 + n.pan)) >> 4
+        }
+        out[i * 2] = if s.muted { 0 } else { master(left) }
+        out[i * 2 + 1] = if s.muted { 0 } else { master(right) }
+    }
+    frames
+}

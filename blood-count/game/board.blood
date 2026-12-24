@@ -47,9 +47,6 @@ pub fn Move.is_jump(m: Move) -> bool { bit(m.to) & near(bit(m.from)) == 0 }
 @derive(Copy, Eq)
 pub struct Sides { own: u64 = 0, foe: u64 = 0 }
 
-/// The squares a side can still split to and jump to.
-priv fn splits(own: u64, empty: u64) -> u64 { near(own) & empty }
-
 priv fn can_move(own: u64, empty: u64) -> bool { near(near(own) | own) & empty != 0 || near(own) & empty != 0 }
 
 /// What the floor looks like after a move, still seen by the side that made it.

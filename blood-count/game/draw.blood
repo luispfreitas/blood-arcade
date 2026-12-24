@@ -16,6 +16,8 @@ pub struct Pen {
     k: f32 = 1.0
     /// When it is not 0, only pixels of this colour are drawn over: shadows stay on what they fall on.
     on: u32 = 0
+    /// The digit that a # in a text stands for.
+    digit: u32 = 3
 }
 
 /// A colour from its red, green and blue, as the canvas wants it.
@@ -89,6 +91,12 @@ pub fn Pen.panel(p: Pen, mut frame: [u32], x: i32, y: i32, w: i32, h: i32, fill:
 /// A box in the pen's own units.
 pub fn Pen.box_at(p: Pen, mut frame: [u32], x: f32, y: f32, w: f32, h: f32, c: u32) {
     p.shape(mut frame, [x, y, x + w, y, x + w, y + h, x, y + h], c)
+}
+
+/// The same with its corners off.
+pub fn Pen.plate_at(p: Pen, mut frame: [u32], x: f32, y: f32, w: f32, h: f32, c: u32) {
+    let r = h * 0.3
+    p.shape(mut frame, [x + r, y, x + w - r, y, x + w, y + r, x + w, y + h - r, x + w - r, y + h, x + r, y + h, x, y + h - r, x, y + r], c)
 }
 
 pub fn Pen.oval(p: Pen, mut frame: [u32], cx: f32, cy: f32, rx: f32, ry: f32, c: u32) {
@@ -201,6 +209,8 @@ pub fn Pen.tint(p: Pen, mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32
 
 priv fn letter(ch: u8) -> u64 { if ch < 32 || ch > 126 { 0 } else { (ch - 32).to_u64() } }
 
+priv const HASH: u64 = 3
+
 /// How wide a text is, without the gap after it.
 priv fn width(s: str, size: i32) -> i32 { width_of(s, 0, s.len(), size) }
 
@@ -215,6 +225,7 @@ priv fn write_part(mut frame: [u32], p: Pen, x: i32, y: i32, s: str, from: u64, 
     let at = x
     for i in from..to {
         let k = letter(s.byte(i))
+        if k == HASH { k = (16 + p.digit).to_u64() }
         let dots = LETTERS[k]
         let n: i32 = 0
         while dots != 0 {

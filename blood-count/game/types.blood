@@ -5,8 +5,6 @@ namespace blood_count
 priv const LONG: i32 = 512
 priv const SHORT: i32 = 288
 priv const PIXELS: u64 = 147456
-/// The most sound a tick can make: 547 frames of two channels.
-priv const SAMPLES: u64 = 2048
 
 // Buttons, one bit each. They act when they go down.
 priv const UP: u32 = 1
@@ -28,7 +26,12 @@ priv const WAVE: u32 = 6
 priv const MULL_MIN: u32 = 50
 /// It points at its move this long before making it.
 priv const POINT: u32 = 22
-priv const LAST_LOOK: u32 = 80
+priv const LAST_LOOK: u32 = 110
+/// How long the notice about a lost turn shows, and how long a courtier waits before it says something about waiting.
+priv const NOTICE: u32 = 110
+priv const IDLE: u32 = 840
+/// How long a direction is held before it repeats.
+priv const LEAN: u32 = 24
 
 /// The mover, or nobody.
 priv const NOBODY: u8 = 0
@@ -39,7 +42,7 @@ priv const THEIRS: u8 = 2
 priv const PAGES: u32 = 96
 
 @derive(Copy, Eq)
-pub enum Screen { Title, Match, Result }
+pub enum Screen { Title, Court, Match, Result, Review }
 
 @derive(Copy, Eq)
 pub enum Beat { Yours, Flight, Wave, Mulling, Pointing, Last }
@@ -47,6 +50,32 @@ pub enum Beat { Yours, Flight, Wave, Mulling, Pointing, Last }
 /// Who is playing with what, so that the words on the screen name the right buttons.
 @derive(Copy, Eq)
 pub enum Hands { Keys, Pad, Touch }
+
+/// What a button does.
+@derive(Copy, Eq)
+pub enum Act { None, Play, Court, Lesson, Sound, Resume, Leave, Undo, Pause, Next, Again, Mistakes, Who, Challenge, Title, More, FromHere, Skip }
+
+/// A button on the screen. `who` is the courtier it stands for, when it stands for one.
+@derive(Copy)
+pub struct Button { act: Act = .None, x: i32 = 0, y: i32 = 0, w: i32 = 0, h: i32 = 0, who: u32 = 0 }
+
+@derive(Copy)
+pub struct Menu { count: u32 = 0, buttons: [Button; 12] = [Button {}; 12] }
+
+/// What the player has done so far. This is what the page keeps between visits.
+@derive(Copy)
+pub struct Record {
+    /// One bit for each courtier beaten, and the largest win against each.
+    beaten: u32 = 0
+    best: [i32; 8] = [0; 8]
+    /// Defeats against each, up to three: that is how many whispers there are.
+    losses: [u32; 8] = [0; 8]
+    knows_rules: bool = false
+}
+
+/// A move of the player that a better one would have beaten, and by how much.
+@derive(Copy)
+pub struct Slip { page: u32 = 0, better: Move = Move {}, cost: i32 = 0 }
 
 /// One of the player's moves, with the floor as it was before.
 @derive(Copy)
@@ -71,18 +100,39 @@ pub struct State {
     touching: bool = false
     tapped: bool = false
     let_go: bool = false
+    has_moved: bool = false
+    /// Ticks that the same direction has been held.
+    leaning: u32 = 0
+    /// The press was on the thrall that was already picked.
+    again: bool = false
 
     screen: Screen = .Title
     paused: bool = false
+    /// The button that the keys or the pointer are on.
     choice: u32 = 0
+    /// Ticks since this screen came up.
+    shown: u32 = 0
+    record: Record = Record {}
+    /// The record or the sound setting has changed, and the page has not heard yet.
+    saved: bool = false
+    /// The courtier that the court's screen is about.
+    looks: u32 = 0
 
     foe: u32 = 0
+    /// Which step of the lesson this is, from 1; 0 outside it.
+    lesson: u32 = 0
+    /// The last move of the lesson was the wrong kind.
+    erred: bool = false
+    /// Played on from a mistake: it does not count.
+    practice: bool = false
     m: Match
     beat: Beat = .Yours
     /// Ticks since the beat began.
     since: u32 = 0
     step: Move = Move {}
     mind: Think = Think {}
+    /// How many thralls it thought it would lead by at the end of its last thought.
+    expects: i32 = 0
     /// What stands on each square to the eye. It lags behind `m` while things move.
     skin: [u8; 49] = [0; 49]
     /// Ticks until a thrall has finished turning; it waits while this is more than FLIP.
@@ -96,6 +146,22 @@ pub struct State {
     mercy: u32 = 0
     pages: [Page; 96]
     page: u32 = 0
+    /// Who could not move and lost a turn, and for how long the notice still shows.
+    stuck: u8 = 0
+    notice: u32 = 0
+
+    // The result, the floor as it was then, and what the judge finds in the player's moves.
+    final_floor: Match
+    margin: i32 = 0
+    is_best: bool = false
+    is_first: bool = false
+    judging: bool = false
+    judged: u32 = 0
+    /// The value of the best move on this page, once it is known.
+    best_value: Option<i32> = .None
+    better: Move = Move {}
+    slips: [Slip; 3] = [Slip {}; 3]
+    slip: u32 = 0
 
     // The courtier's face and tongue.
     say: Say = .Hello
@@ -103,6 +169,10 @@ pub struct State {
     said: u32 = 0
     /// Moves since it last spoke up.
     quiet: u32 = 0
+    /// Moves since it last gave its habit away.
+    coy: u32 = 0
+    /// Ticks since the player last did anything.
+    idle: u32 = 0
     smile: f32 = 0.0
     brow: f32 = 0.0
     gaze_x: f32 = 0.0
@@ -111,11 +181,15 @@ pub struct State {
     to_smile: f32 = 0.0
     to_brow: f32 = 0.0
     blink: u32 = 0
+    /// How open its eyes are when it is not blinking.
+    lids: f32 = 1.0
+
+    band: Band = Band {}
 }
 
 priv fn new_state(seed: u32) -> State {
     let m = new_match(ALL)
-    State { seed, rng: stir(seed), m, pages: [Page { m, step: Move {} }; 96] }
+    State { seed, rng: stir(seed), m, final_floor: m, pages: [Page { m, step: Move {} }; 96] }
 }
 
 pub fn State.wide(s: State) -> i32 { if s.tall { SHORT } else { LONG } }

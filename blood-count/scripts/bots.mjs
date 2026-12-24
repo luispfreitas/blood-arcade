@@ -39,15 +39,16 @@ const CELLS = {
     const [moves, jumps, biting, left, answers, turned, seen] = sum;
     return [percent(jumps / moves), percent(biting / moves), (turned / moves).toFixed(1), percent(left / moves), percent(answers / moves), Math.round(seen / moves).toLocaleString('en')][what];
   },
-  // Two players who look equally far, one move further than the courtier; one of them knows how it will answer. Seeing
-  // less far than the courtier would spoil the comparison: its answers would look like mistakes.
-  knowing(core, [who, knows], games) {
+  // Pairs of players who look equally far; the second of each knows how the courtier will answer. The first pair is
+  // casual. The second looks as far as the courtier or further, or its answers would look like mistakes to them.
+  knowing(core, [who, column], games) {
     const foe = core.mindOf(who);
     const room = core.roomOf(who);
-    const depth = Math.max(3, Number((foe >> 8n) & 255n) + (who === 7 ? 0 : 1));
+    const depth = column < 2 ? 2 : Math.max(3, Math.min(4, Number((foe >> 8n) & 255n) + 1));
+    const noise = column < 2 ? 40 : 20;
     let wins = 0;
     for (let seed = 1; seed <= games; seed++) {
-      wins += (knows ? core.duelRead(mind(depth - 1, 20), foe, room, seed) : core.duel(mind(depth, 20), foe, room, seed).margin) > 0;
+      wins += (column % 2 ? core.duelRead(mind(depth - 1, noise), foe, room, seed) : core.duel(mind(depth, noise), foe, room, seed).margin) > 0;
     }
     return percent(wins / games);
   },
@@ -56,7 +57,7 @@ const COLUMNS = {
   ladder: players.map(([name]) => name),
   court: COURT.map((name) => name.split(' ').pop()),
   habits: ['jumps', 'bites', 'per move', 'left side', 'answers', 'positions'],
-  knowing: ['does not know', 'knows'],
+  knowing: ['casual', 'casual, knows', 'strong', 'strong, knows'],
 };
 const percent = (share) => `${Math.round(share * 100)}%`;
 

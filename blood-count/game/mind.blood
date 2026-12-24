@@ -29,7 +29,7 @@ pub enum Habit {
     Leaper
     /// Looks less far with every move, until a loss is loud enough to wake it.
     Drowsy
-    /// Must answer whoever has just turned its thralls.
+    /// Must answer whoever has just turned its thralls, and looks less far when it lost more than one.
     Grudge
     /// Stops thinking and grabs what it can when it trails.
     Proud
@@ -309,6 +309,8 @@ pub fn Think.try_next(mut t: Think) {
 priv const BLIND_SIDE: u64 = 0x00C183060C183
 /// How many moves of its own a drowsy mind makes before it looks one less ahead.
 priv const NOD: u32 = 3
+/// How far a mind looks after losing more than one thrall at once.
+priv const RAGE: u32 = 2
 /// How far a proud mind may trail before it only grabs.
 priv const PRIDE: i32 = 3
 
@@ -317,6 +319,8 @@ pub fn Mind.looks_ahead(m: Mind, scene: Scene) -> u32 {
     let trails = count(scene.sides.foe) - count(scene.sides.own)
     match m.habit {
         .Drowsy => m.depth - std.num.min(scene.awake / NOD, m.depth - 1),
+        // Anger is short-sighted.
+        .Grudge => if count(scene.turned) > 1 { std.num.min(m.depth, RAGE) } else { m.depth },
         .Proud => if trails >= PRIDE { 1 } else { m.depth },
         _ => m.depth,
     }
@@ -460,6 +464,15 @@ pub fn Think.go_on(mut t: Think, most: u32) -> bool {
 }
 
 pub fn Think.best(t: Think) -> Option<Move> { if t.count == 0 { .None } else { .Some(t.ideas[0].step) } }
+
+/// How many thralls a mind that has made up its mind thinks it will lead by, as far as it can see.
+pub fn Think.hopes(t: Think) -> i32 {
+    if t.count == 0 { return 0 }
+    let s = play(t.scene.sides, t.ideas[0].step)
+    let seen: u32 = 0
+    let v = -look(s.foe, s.own, std.num.min(t.last_depth, 4) - 1, -FAR_OFF, FAR_OFF, false, t.scene.room, Mind {}, mut seen)
+    fair(v) / THRALL
+}
 
 /// The whole of a thought at once.
 priv fn decide(mut t: Think, mind: Mind, scene: Scene) -> Option<Move> {

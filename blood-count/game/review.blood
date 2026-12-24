@@ -1,0 +1,147 @@
+/// After a match: a judge plays every move of the player's again, looks for a better one, and keeps the three that cost
+/// most. It works a little in every tick while the result is on the screen.
+namespace blood_count
+
+/// The judge has no habit, and cares about loose thralls as the better courtiers do.
+priv const JUDGE: Mind = Mind { depth: 4, open: 14 }
+/// Positions it looks at in a tick.
+priv const JUDGE_PACE: u32 = 40000
+/// A move has to cost this much to be called a mistake.
+priv const SLIP_COST: i32 = 2 * THRALL
+
+priv fn judge_start(mut s: State) {
+    s.slips = [Slip {}; 3]
+    s.slip = 0
+    s.judged = 0
+    s.judging = s.page > 0
+    if s.judging { judge_page(mut s) }
+}
+
+/// Looks for the best move on the next page.
+priv fn judge_page(mut s: State) {
+    s.best_value = .None
+    let page = s.pages[s.judged]
+    begin(mut s.mind, JUDGE, page.m.scene(1))
+}
+
+/// The value of a floor in thralls, whether the match is over there or not.
+priv fn fair(v: i32) -> i32 { if v > WIN / 2 { v - WIN } else if v < -WIN / 2 { v + WIN } else { v } }
+
+priv fn judge_tick(mut s: State) {
+    if !s.judging || !s.mind.go_on(JUDGE_PACE) { return }
+    let page = s.pages[s.judged]
+    let value = fair(s.mind.ideas[0].value)
+    if s.best_value is .Some(best) {
+        note_slip(mut s, Slip { page: s.judged, better: s.better, cost: best - value })
+    } else {
+        s.better = s.mind.ideas[0].step
+        let is_same = s.better.to == page.step.to && (s.better.from == page.step.from || !s.better.is_jump() && !page.step.is_jump())
+        if !is_same {
+            // Then what the move that was played is worth, looking just as far.
+            s.best_value = .Some(value)
+            begin(mut s.mind, JUDGE, page.m.scene(1))
+            let step = page.step
+            s.mind.keep { m => m.to == step.to && m.is_jump() == step.is_jump() && (m.from == step.from || !m.is_jump()) }
+            s.mind.depth = s.mind.last_depth
+            return
+        }
+    }
+    s.judged += 1
+    if s.judged < s.page {
+        judge_page(mut s)
+    } else {
+        s.judging = false
+        if s.screen is .Review { open_slip(mut s) }
+    }
+}
+
+/// Keeps the three that cost most, the worst first.
+priv fn note_slip(mut s: State, slip: Slip) {
+    if slip.cost < SLIP_COST { return }
+    let new = slip
+    for i in 0u32..3 {
+        if new.cost > s.slips[i].cost {
+            let old = s.slips[i]
+            s.slips[i] = new
+            new = old
+        }
+    }
+}
+
+priv fn slips_found(s: State) -> u32 {
+    if s.judging { return 0 }
+    let n: u32 = 0
+    for x in s.slips { if x.cost > 0 { n += 1 } }
+    n
+}
+
+/// Puts the floor back to before a mistake.
+priv fn open_slip(mut s: State) {
+    s.said = 0
+    s.choice = 0
+    feel(mut s, 0.8, 0.6)
+    if s.slip >= slips_found(s) { return }
+    let page = s.pages[s.slips[s.slip].page]
+    s.m = page.m
+    s.step = page.step
+    set_floor(mut s)
+}
+
+/// Plays on from there with the same courtier. It is for practice, so it leaves no record.
+priv fn play_from(mut s: State) {
+    let m = s.pages[s.slips[s.slip].page].m
+    let foe = s.foe
+    start_match(mut s, foe)
+    s.practice = true
+    s.m = m
+    set_floor(mut s)
+    turn_begins(mut s)
+}
+
+/// The most thralls that whoever moves can turn at once.
+priv fn worst_bite(m: Match) -> i32 {
+    let own = m.side[m.turn]
+    let to_do = (near(own) | far(own)) & m.empty()
+    let most: i32 = 0
+    while to_do != 0 {
+        let to = lowest(to_do)
+        to_do ^= to
+        most = std.num.max(most, count(near(to) & m.side[1 - m.turn]))
+    }
+    most
+}
+
+/// Why a move was a mistake: which of REASONS, and the number in it.
+priv fn reason(s: State) -> (u32, i32) {
+    if s.judging { return (4, 0) }
+    if slips_found(s) == 0 { return (5, 0) }
+    let slip = s.slips[s.slip]
+    let page = s.pages[slip.page]
+    let played = page.m
+    played.make(page.step)
+    let better = page.m
+    better.make(slip.better)
+    let bite = if played.turn == 1 { worst_bite(played) } else { 0 }
+    let other = if better.turn == 1 { worst_bite(better) } else { 0 }
+    let took = count(played.turned)
+    let could = count(better.turned)
+    if bite >= other + 2 {
+        (0, bite)
+    } else if could >= took + 2 {
+        (1, could)
+    } else if page.step.is_jump() && !slip.better.is_jump() {
+        (2, 0)
+    } else {
+        (3, 0)
+    }
+}
+
+/// The courtier explains. # is a number.
+priv const REASONS: [str; 6] = [
+    "Red is what you did. It let me turn # at once. Gold did not.",
+    "Red is what you did. Gold would have turned # of mine.",
+    "You jumped, and left a hole behind you. Gold splits and keeps both.",
+    "Red looked harmless. A few moves later it was not. Gold holds.",
+    "One moment. I am going through your moves.",
+    "I found nothing worth laughing at. How dull.",
+]

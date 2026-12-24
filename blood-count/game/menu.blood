@@ -1,0 +1,279 @@
+/// Buttons: which ones a screen has, how keys and pointers reach them, and what they do.
+namespace blood_count
+
+pub fn Menu.add(mut m: Menu, b: Button) {
+    if m.count >= 12 { return }
+    m.buttons[m.count] = b
+    m.count += 1
+}
+
+/// The buttons on the screen right now. Drawing and pressing both ask here, so they always agree.
+priv fn menu(s: State) -> Menu {
+    let m = Menu {}
+    let at = place(s)
+    if s.paused {
+        let (x, y) = middle(at, 24)
+        let acts: [Act; 3] = [.Resume, .Sound, .Leave]
+        for i in 0u32..3 { m.add(Button { act: acts[i], x: x - 66, y: y - 34 + i.to_i32() * 38, w: 132, h: 32 }) }
+        return m
+    }
+    match s.screen {
+        .Title => {
+            let acts: [Act; 4] = [.Play, .Court, .Lesson, .Sound]
+            let (x, y, h): (i32, i32, i32) = if s.tall { (64, 346, 34) } else { (30, 146, 28) }
+            for i in 0u32..4 { m.add(Button { act: acts[i], x, y: y + i.to_i32() * (h + 5), w: 160, h }) }
+        },
+        .Court => {
+            for i in 0..COURTIERS {
+                let column = (i % 4).to_i32()
+                let row = (i / 4).to_i32()
+                let (x, y) = if s.tall { (6 + column * 70, 30 + row * 88) } else { (8 + column * 68, 24 + row * 86) }
+                m.add(Button { act: .Who, x, y, w: 64, h: 80, who: i })
+            }
+            if s.tall {
+                m.add(Button { act: .Challenge, x: 6, y: 440, w: 176, h: 44 })
+                m.add(Button { act: .Title, x: 188, y: 440, w: 94, h: 44 })
+            } else {
+                m.add(Button { act: .Challenge, x: 286, y: 246, w: 136, h: 34 })
+                m.add(Button { act: .Title, x: 428, y: 246, w: 76, h: 34 })
+            }
+        },
+        .Match => {
+            let first: Act = if s.lesson > 0 { .Skip } else { .Undo }
+            m.add(Button { act: first, x: at.key_x, y: at.key_y, w: at.key_w, h: at.key_h })
+            m.add(Button { act: .Pause, x: at.key_x + at.key_w + at.key_gap, y: at.key_y, w: at.key_w, h: at.key_h })
+        },
+        .Result => {
+            let next: Act = if s.margin > 0 && !s.practice && s.foe + 1 < COURTIERS { .Next } else { .Again }
+            three(mut m, s, [next, .Mistakes, .Court])
+        },
+        .Review => three(mut m, s, [if s.slip + 1 < slips_found(s) { .More } else { .None }, if slips_found(s) > 0 { .FromHere } else { .None }, .Leave]),
+    }
+    m
+}
+
+/// Three buttons beside the face lying down, and under the floor standing up.
+priv fn three(mut m: Menu, s: State, acts: [Act; 3]) {
+    for i in 0u32..3 {
+        if acts[i] is .None { continue }
+        let k = i.to_i32()
+        m.add(if s.tall {
+            Button { act: acts[i], x: 9 + k * 92, y: 432, w: 86, h: 44 }
+        } else {
+            Button { act: acts[i], x: 142, y: 66 + k * 47, w: 96, h: 42 }
+        })
+    }
+}
+
+priv fn label(s: State, act: Act) -> str {
+    match act {
+        .None => "",
+        .Play => if !s.record.knows_rules { "Play" } else if s.record.beaten == 0 { "Play" } else { "Play on" },
+        .Court => "The court",
+        .Lesson => "How to play",
+        .Sound => if s.muted { "Sound: off" } else { "Sound: on" },
+        .Resume => "Go on",
+        .Leave => if s.paused { "Leave" } else { "Back" },
+        .Undo => "Take back",
+        .Pause => "Pause",
+        .Next => "Next",
+        .Again => "Again",
+        .Mistakes => "My mistakes",
+        .Who => "",
+        .Challenge => "Challenge",
+        .Title => "Back",
+        .More => "Next one",
+        .FromHere => "Play from it",
+        .Skip => "Skip",
+    }
+}
+
+/// Whether a button can be pressed. The others are drawn dark.
+priv fn works(s: State, act: Act) -> bool {
+    match act {
+        .Undo => s.mercy > 0 && s.page > 0 && s.beat is .Yours,
+        .Challenge => can_meet(s, s.looks),
+        .Mistakes => s.page > 0,
+        _ => true,
+    }
+}
+
+/// A courtier receives whoever has beaten the one before.
+priv fn can_meet(s: State, who: u32) -> bool { who == 0 || s.record.beaten >> (who - 1) & 1 != 0 }
+
+priv fn has_beaten(s: State, who: u32) -> bool { s.record.beaten >> who & 1 != 0 }
+
+/// The first courtier that the player has not beaten yet.
+priv fn next_up(s: State) -> u32 {
+    for i in 0..COURTIERS { if !has_beaten(s, i) { return i } }
+    COURTIERS - 1
+}
+
+/// The button under the pointer.
+priv fn button_at(s: State, m: Menu) -> Option<u32> {
+    for i in 0..m.count {
+        let b = m.buttons[i]
+        if in_box(s.px, s.py, b.x, b.y, b.w, b.h) { return .Some(i) }
+    }
+    .None
+}
+
+/// The nearest button that way. Straight ahead counts for more than off to the side.
+priv fn neighbour(m: Menu, from: u32, dx: i32, dy: i32) -> u32 {
+    let a = m.buttons[from]
+    let best = from
+    let least: i32 = 100000
+    for i in 0..m.count {
+        let b = m.buttons[i]
+        let x = b.x + b.w / 2 - a.x - a.w / 2
+        let y = b.y + b.h / 2 - a.y - a.h / 2
+        let ahead = x * dx + y * dy
+        if ahead <= 4 { continue }
+        let far_off = ahead + (x * dy).abs() * 2 + (y * dx).abs() * 2
+        if far_off < least {
+            least = far_off
+            best = i
+        }
+    }
+    best
+}
+
+/// The pointer on any button, and the keys too when `keys` says that nothing else needs them. Returns whether a button
+/// took the press.
+priv fn menu_tick(mut s: State, keys: bool) -> bool {
+    let m = menu(s)
+    if m.count == 0 { return false }
+    s.choice = std.num.min(s.choice, m.count - 1)
+    if button_at(s, m) is .Some(i) {
+        if s.has_moved || s.tapped { s.choice = i }
+        if s.tapped {
+            s.choice = i
+            press(mut s, m.buttons[i])
+            return true
+        }
+    }
+    if !keys { return false }
+    let dx: i32 = if s.pressed & LEFT != 0 { -1 } else if s.pressed & RIGHT != 0 { 1 } else { 0 }
+    let dy: i32 = if s.pressed & UP != 0 { -1 } else if s.pressed & DOWN != 0 { 1 } else { 0 }
+    if dx != 0 || dy != 0 {
+        let to = neighbour(m, s.choice, dx, if dx != 0 { 0 } else { dy })
+        if to != s.choice { hear(mut s, .Touch) }
+        s.choice = to
+        let b = m.buttons[to]
+        if b.act is .Who { s.looks = b.who }
+    }
+    if s.pressed & OK != 0 {
+        let b = m.buttons[s.choice]
+        // With the keys, choosing a courtier is challenging them.
+        press(mut s, if b.act is .Who && can_meet(s, b.who) { Button { act: .Challenge, ..b } } else { b })
+        return true
+    }
+    false
+}
+
+priv fn press(mut s: State, b: Button) {
+    if !works(s, b.act) {
+        hear(mut s, .No)
+        return
+    }
+    match b.act {
+        .Who | .Undo | .Sound => {},
+        .Title | .Leave => hear(mut s, .Back),
+        .More | .Mistakes => hear(mut s, .Page),
+        _ => hear(mut s, .Press),
+    }
+    match b.act {
+        .None => {},
+        .Play => {
+            if !s.record.knows_rules {
+                start_lesson(mut s)
+            } else if next_up(s) == COURTIERS - 1 && has_beaten(s, COURTIERS - 1) {
+                to_court(mut s, COURTIERS - 1)
+            } else {
+                let foe = next_up(s)
+                start_match(mut s, foe)
+            }
+        },
+        .Lesson => start_lesson(mut s),
+        .Court => {
+            let who = if s.screen is .Title { next_up(s) } else { s.foe }
+            to_court(mut s, who)
+        },
+        .Sound => {
+            s.muted = !s.muted
+            s.saved = true
+            hear(mut s, .Press)
+        },
+        .Resume => s.paused = false,
+        .Leave => {
+            if s.screen is .Review {
+                s.m = s.final_floor
+                set_floor(mut s)
+                show(mut s, .Result)
+                s.choice = 1
+            } else if s.lesson > 0 {
+                show(mut s, .Title)
+            } else {
+                let who = s.foe
+                to_court(mut s, who)
+            }
+        },
+        .Undo => take_back(mut s),
+        .Pause => {
+            s.paused = true
+            s.choice = 0
+        },
+        .Next => {
+            let foe = s.foe + 1
+            start_match(mut s, foe)
+        },
+        .Again => {
+            let foe = s.foe
+            start_match(mut s, foe)
+        },
+        .Mistakes => {
+            show(mut s, .Review)
+            s.slip = 0
+            open_slip(mut s)
+        },
+        .Who => {
+            s.looks = b.who
+            hear(mut s, .Touch)
+        },
+        .Challenge => {
+            let foe = s.looks
+            start_match(mut s, foe)
+        },
+        .Title => show(mut s, .Title),
+        .More => {
+            s.slip += 1
+            open_slip(mut s)
+        },
+        .FromHere => play_from(mut s),
+        .Skip => {
+            learn(mut s)
+            start_match(mut s, 0)
+        },
+    }
+}
+
+/// Brings a screen up.
+priv fn show(mut s: State, screen: Screen) {
+    s.screen = screen
+    s.paused = false
+    s.shown = 0
+    s.choice = 0
+    s.lesson = 0
+}
+
+priv fn to_court(mut s: State, who: u32) {
+    show(mut s, .Court)
+    s.looks = who
+    s.choice = who
+}
+
+/// The rules have been seen: Play goes straight to a match from now on.
+priv fn learn(mut s: State) {
+    if !s.record.knows_rules { s.saved = true }
+    s.record.knows_rules = true
+}

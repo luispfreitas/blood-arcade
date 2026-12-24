@@ -215,7 +215,7 @@ priv const OLD_COUNT: Courtier = Courtier {
 priv const COUNTESS: Courtier = Courtier {
     name: "The Countess"
     title: "The Grudge"
-    mind: Mind { habit: .Grudge, depth: 3, pace: 40 }
+    mind: Mind { habit: .Grudge, depth: 4, pace: 400, open: 25 }
     room: BOUDOIR
     salon: "The Boudoir"
     mercy: 1
@@ -225,7 +225,7 @@ priv const COUNTESS: Courtier = Courtier {
     whispers: [
         "She has never forgiven anyone.",
         "Take something from her and she forgets the rest of the room.",
-        "She must strike back where you last bit. Bite somewhere cheap, then play where it matters.",
+        "She must strike back where you last bit, and anger shuts her eyes. Bite somewhere cheap, then play where it matters.",
     ]
     hello: "You may bow. Then you may lose."
     bites: ["I believe those were yours.", "Kneel. All of you.", "Consider us even. Almost."]

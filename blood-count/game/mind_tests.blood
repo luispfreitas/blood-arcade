@@ -227,6 +227,10 @@ test "the Countess answers whoever has just turned hers" {
     let insult = bit(at(6, 3))
     let step = chosen(COURT[6].mind, Scene { turned: insult, ..scene })
     assert near(bit(step.to)) & insult != 0
+    // Two at once shut two of her eyes.
+    let mind = COURT[6].mind
+    assert mind.looks_ahead(Scene { turned: insult, ..scene }) == mind.depth
+    assert mind.looks_ahead(Scene { turned: insult | 1, ..scene }) == RAGE && RAGE < mind.depth
 }
 
 test "the Count stops thinking when he trails by three" {
