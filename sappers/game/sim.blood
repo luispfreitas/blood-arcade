@@ -1,23 +1,27 @@
 /// One tick of the world: miners, hooks, shots, rubble and magma.
 namespace sappers
 
+/// The miners take turns at going first. Where they stand in the same place the cells belong to whoever is first, and
+/// so do the blows: always the same order gave the second one 52 of 100 rounds.
 priv fn world_step(mut s: State, mut cells: [u8], mut back: [u8]) {
     s.world_tick += 1
+    let first = s.world_tick >> 1 & 1
+    let order = [first, 1 - first]
     let presses = [s.buttons & PLAYER_BITS, s.buttons >> 8 & PLAYER_BITS]
-    for who in 0u32..2 { if s.cpu[who] is .Some(_) { presses[who] = think(mut s, cells, who) } }
+    for who in order { if s.cpu[who] is .Some(_) { presses[who] = think(mut s, cells, who) } }
     s.buttons = presses[0] | presses[1] << 8
     move_specks(mut s, mut cells)
-    for who in 0u32..2 { move_miner(mut s, mut cells, who) }
+    for who in order { move_miner(mut s, mut cells, who) }
     // Miners are in the cells only while things fly and fall, so that shots, hooks and rubble meet them like anything else.
-    for who in 0u32..2 { if s.miners[who].is_alive { put_body(mut cells, s.miners[who], AIR, BODY | (who.to_u8() << 3)) } }
-    for who in 0u32..2 { fly_hook(mut s, cells, who) }
+    for who in order { if s.miners[who].is_alive { put_body(mut cells, s.miners[who], AIR, BODY | (who.to_u8() << 3)) } }
+    for who in order { fly_hook(mut s, cells, who) }
     for i in 0..SHOTS { fly_shot(mut s, mut cells, mut back, i) }
     s.pelted = [0; 2]
     s.landed = 0
     move_rubble(mut s, mut cells)
     if s.landed > 20 && s.world_tick % 5 == 0 { sound_rubble(mut s, s.landed) }
-    for who in 0u32..2 { put_body(mut cells, s.miners[who], BODY | (who.to_u8() << 3), AIR) }
-    for who in 0u32..2 { feel_rubble(mut s, mut cells, mut back, who) }
+    for who in order { put_body(mut cells, s.miners[who], BODY | (who.to_u8() << 3), AIR) }
+    for who in order { feel_rubble(mut s, mut cells, mut back, who) }
     raise_magma(mut s, mut cells, mut back)
 }
 

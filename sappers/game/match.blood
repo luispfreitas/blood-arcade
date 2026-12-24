@@ -28,7 +28,7 @@ priv fn tick(mut s: State, mut cells: [u8], mut back: [u8]) {
     }
     if s.phase is .Result {
         play(mut s, mut cells, mut back)
-        if !(s.mode is .Script) && s.phase_tick > 45 { result_menu(mut s, mut cells, mut back, menu) }
+        if !(s.mode is .Script) && s.phase_tick > 45 { result_menu(mut s, mut cells, mut back, menu, fresh & BTN_PAUSE != 0) }
         return
     }
     if fresh & BTN_PAUSE != 0 || menu & BTN_START != 0 {
@@ -73,11 +73,11 @@ priv fn title_menu(mut s: State, mut cells: [u8], mut back: [u8], fresh: u32) {
     }
 }
 
-priv fn result_menu(mut s: State, mut cells: [u8], mut back: [u8], fresh: u32) {
+priv fn result_menu(mut s: State, mut cells: [u8], mut back: [u8], fresh: u32, is_left: bool) {
     pick(mut s, fresh, 2)
-    if !is_go(fresh) { return }
+    if !is_go(fresh) && !is_left { return }
     sound_go(mut s)
-    if s.choice == 0 { start_match(mut s, mut cells, mut back) } else { open_title(mut s, mut cells, mut back) }
+    if s.choice == 0 && !is_left { start_match(mut s, mut cells, mut back) } else { open_title(mut s, mut cells, mut back) }
 }
 
 priv fn pause(mut s: State) {

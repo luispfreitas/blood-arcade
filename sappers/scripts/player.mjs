@@ -2,9 +2,11 @@
 //   hider     digs into the wall away from the rival and comes out only for the magma
 //   masher    presses anything
 //   statue    does nothing
+//   novice    what a first match may look like: walks and digs towards the rival, throws bombs roughly that way, often
+//             the wrong one, hooks now and then, and notices things half a second late
 import { W, BTN, GET, MINER, PHASE, LEVELS } from './core.mjs';
 
-export const SIMPLE = ['hider', 'masher', 'statue'];
+export const SIMPLE = ['hider', 'masher', 'statue', 'novice'];
 
 /** A small random number generator, so that a match can be played again. */
 function dice(seed) {
@@ -22,6 +24,8 @@ function makeSimple(name, who, seed) {
   const away = who === 0 ? BTN.LEFT : BTN.RIGHT;
   let held = 0;
   let left = 0;
+  let throwIn = 60;
+  let last = 0;
   return (core) => {
     const tick = core.get(GET.TICKS);
     if (name === 'statue') return 0;
@@ -32,12 +36,34 @@ function makeSimple(name, who, seed) {
       if (isHot) return (tick % 120 < 60 ? away : 0) | BTN.UP | swing | (tick % 24 < 12 ? BTN.HOP : 0);
       return tick < 200 ? away | swing : 0;
     }
+    if (name === 'novice') return novice(core);
     if (left-- <= 0) {
       held = [0, BTN.UP, BTN.DOWN][roll(3)] | [BTN.LEFT, BTN.RIGHT, 0][roll(3)] | (roll(2) ? BTN.HOP : 0) | (roll(2) ? BTN.FIRE : 0);
       left = 3 + roll(28);
     }
     return held;
   };
+
+  function novice(core) {
+    const at = (side, what) => core.miner(side, what) / 16;
+    const dx = at(1 - who, MINER.X) - at(who, MINER.X);
+    const dy = at(1 - who, MINER.Y) - at(who, MINER.Y);
+    if (left-- <= 0) {
+      left = 24 + roll(24);
+      const isHot = core.get(GET.MAGMA) - at(who, MINER.Y) < 50;
+      const isStuck = Math.abs(at(who, MINER.X) - last) < 6;
+      last = at(who, MINER.X);
+      const side = (dx > 0) === (roll(100) < 85) ? BTN.RIGHT : BTN.LEFT;
+      held = Math.abs(dx) < 50 && Math.abs(dy) < 40 ? 0 : side;
+      if (isStuck) held |= [BTN.HOP, BTN.FIRE, BTN.HOP | BTN.UP][roll(3)];
+      if (isHot || (dy < -30 && roll(2))) held |= BTN.HOP | BTN.UP;
+    }
+    if (throwIn-- <= 0) {
+      if (throwIn > -4) return (dx > 0 ? BTN.RIGHT : BTN.LEFT) | [0, 0, BTN.UP, dy > 20 ? BTN.DOWN : BTN.UP][roll(4)] | (throwIn === -1 ? BTN.FIRE : 0);
+      throwIn = 60 + roll(70);
+    }
+    return left % 40 === 0 ? held & ~BTN.HOP : held;
+  }
 }
 
 /** Plays one match. `names` are levels or simple players; `onTick(core)` is called after every tick. */

@@ -8,16 +8,19 @@ namespace sappers
 pub struct Skill { look: u32, pace: u32, slip: u32, dodge: u32, idle: u32, bounces: Option<u32> }
 
 priv const SKILLS: [Skill; 4] = [
-    Skill { look: 26, pace: 70, slip: 40, dodge: 8, idle: 34, bounces: .None },
-    Skill { look: 15, pace: 44, slip: 22, dodge: 45, idle: 12, bounces: .Some(0) },
-    Skill { look: 7, pace: 20, slip: 7, dodge: 80, idle: 3, bounces: .Some(2) },
+    Skill { look: 36, pace: 96, slip: 50, dodge: 0, idle: 45, bounces: .None },
+    Skill { look: 17, pace: 50, slip: 26, dodge: 35, idle: 16, bounces: .Some(0) },
+    Skill { look: 6, pace: 16, slip: 5, dodge: 85, idle: 2, bounces: .Some(3) },
     Skill { look: 2, pace: 5, slip: 0, dodge: 100, idle: 0, bounces: .Some(5) },
 ]
 
-/// The eight ways to aim, as (x, y).
+/// The eight ways to aim, as (x, y), for the miner on the left. The one on the right looks at them in a mirror, so
+/// that of two ways that are as good both take the one that is the same for them.
 priv const AIMS: [(i32, i32); 8] = [(1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1), (0, 1), (1, 1)]
 
 priv const TOO_FAR: u32 = 60000
+
+priv fn hand_of(who: u32) -> i32 { if who == 0 { 1 } else { -1 } }
 
 priv fn think(mut s: State, cells: [u8], who: u32) -> u32 {
     let .Some(level) = s.cpu[who] else { return 0 }
@@ -32,9 +35,9 @@ priv fn think(mut s: State, cells: [u8], who: u32) -> u32 {
         k.vx = rival.vx
         k.vy = rival.vy
     }
-    if s.round_tick % 12 == 0 { find_way(mut s, cells, mut k, me) }
+    if s.round_tick % 12 == 0 { find_way(mut s, cells, mut k, me, hand_of(who)) }
     let b: u32 = 0
-    if k.dodge == 0 { look_out(mut s, cells, mut k, me, skill) }
+    if k.dodge == 0 { look_out(mut s, cells, mut k, me, skill, hand_of(who)) }
     if k.dodge > 0 {
         k.dodge -= 1
         b = k.dodge_buttons
@@ -44,7 +47,7 @@ priv fn think(mut s: State, cells: [u8], who: u32) -> u32 {
         b = go(mut s, cells, mut k, me)
         if s.round_tick % 40 == 0 && rnd(mut s, 100) < skill.idle { k.idle = 20 + rnd(mut s, 30) }
     }
-    if s.phase is .Play { b = attack(mut s, cells, mut k, me, skill, b) }
+    if s.phase is .Play { b = attack(mut s, cells, mut k, me, skill, b, hand_of(who)) }
     s.minds[who] = k
     b
 }
@@ -60,9 +63,9 @@ priv fn plot_of(x: f32, y: f32) -> u32 {
 }
 
 /// Towards the rival, or up when the magma is near. Sets the point a few plots ahead on the easiest way.
-priv fn find_way(mut s: State, cells: [u8], mut k: Mind, me: Miner) {
+priv fn find_way(mut s: State, cells: [u8], mut k: Mind, me: Miner, hand: i32) {
     k.is_climbing = me.y > s.magma - (if k.is_climbing { 95.0 } else { 70.0 })
-    survey(mut s, cells)
+    survey(mut s, cells, hand)
     let start = plot_of(me.x, me.y - 7.0)
     let goal = plot_of(k.x, k.y - 7.0)
     let safe_row = std.num.max(((s.magma - 120.0) / 8.0).to_i32(), 4)
@@ -73,13 +76,15 @@ priv fn find_way(mut s: State, cells: [u8], mut k: Mind, me: Miner) {
     for round in 0u32..8 {
         let is_changing = false
         for n in 0..PLOTS {
-            let p = if round % 2 == 0 { n } else { PLOTS - 1 - n }
+            // There and back. In the mirror for the miner on the right, or that one would find its way in one sweep less.
+            let m = if round % 2 == 0 { n } else { PLOTS - 1 - n }
+            let p = if hand > 0 { m } else { m / 64 * 64 + 63 - m % 64 }
             if s.toil[p] >= TOO_FAR { continue }
             let best = s.far[p]
             let x = (p % 64).to_i32()
             let y = (p / 64).to_i32()
             for (dx, dy) in AIMS {
-                let nx = x + dx
+                let nx = x + dx * hand
                 let ny = y + dy
                 if nx < 0 || ny < 0 || nx >= PLOTS_W || ny >= PLOTS_H { continue }
                 let q = (ny * PLOTS_W + nx).to_u32()
@@ -105,7 +110,7 @@ priv fn find_way(mut s: State, cells: [u8], mut k: Mind, me: Miner) {
         let x = (at_plot % 64).to_i32()
         let y = (at_plot / 64).to_i32()
         for (dx, dy) in AIMS {
-            let nx = x + dx
+            let nx = x + dx * hand
             let ny = y + dy
             if nx < 0 || ny < 0 || nx >= PLOTS_W || ny >= PLOTS_H { continue }
             let q = (ny * PLOTS_W + nx).to_u32()
@@ -122,16 +127,16 @@ priv fn find_way(mut s: State, cells: [u8], mut k: Mind, me: Miner) {
 }
 
 /// How hard each plot is to get into: 2 for air, up to 14 for earth, more for stone, never for rock and magma.
-priv fn survey(mut s: State, cells: [u8]) {
+priv fn survey(mut s: State, cells: [u8], hand: i32) {
     let hot = s.magma.to_i32() - 14
     for p in 0..PLOTS {
-        let x0 = (p % 64 * 8).to_i32()
+        let x0 = (p % 64 * 8).to_i32() + (if hand > 0 { 0 } else { 7 })
         let y0 = (p / 64 * 8).to_i32()
         let earth: u32 = 0
         let stone: u32 = 0
         let rock: u32 = 0
         for n in 0i32..16 {
-            match cells[at(x0 + n % 4 * 2, y0 + n / 4 * 2)] & KIND {
+            match cells[at(x0 + n % 4 * 2 * hand, y0 + n / 4 * 2)] & KIND {
                 DIRT | WOOD | RUBBLE => { earth += 1 },
                 STONE => { stone += 1 },
                 ROCK => { rock += 1 },
@@ -308,7 +313,7 @@ priv fn is_over_magma(cells: [u8], me: Miner, magma: i32) -> bool {
 // ---------------------------------------------------------------------------
 
 /// Steps aside from shots that will land here and from what is falling from above.
-priv fn look_out(mut s: State, cells: [u8], mut k: Mind, me: Miner, skill: Skill) {
+priv fn look_out(mut s: State, cells: [u8], mut k: Mind, me: Miner, skill: Skill, hand: i32) {
     if s.round_tick % 6 != 0 { return }
     for p in s.shots {
         if p.kind is .Spent || length(p.x - me.x, p.y - me.y) > 150.0 { continue }
@@ -325,9 +330,9 @@ priv fn look_out(mut s: State, cells: [u8], mut k: Mind, me: Miner, skill: Skill
     for d in 3i32..40 {
         if kind_at(cells, x, y - d * 2) != RUBBLE || cells[at(x, y - d * 2)] >> 5 == 0 { continue }
         if rnd(mut s, 100) >= skill.dodge { return }
-        let is_left_free = !is_firm(kind_at(cells, x - 12, y + 6))
+        let back: i32 = if is_firm(kind_at(cells, x - 12 * hand, y + 6)) { hand } else { -hand }
         k.dodge = 16
-        k.dodge_buttons = if is_left_free { BTN_LEFT } else { BTN_RIGHT }
+        k.dodge_buttons = if back < 0 { BTN_LEFT } else { BTN_RIGHT }
         return
     }
 }
@@ -340,7 +345,7 @@ priv fn look_out(mut s: State, cells: [u8], mut k: Mind, me: Miner, skill: Skill
 @derive(Copy)
 pub struct End { x: f32 = 0.0, y: f32 = 0.0, ticks: u32 = 0, miss: f32 = 999.0 }
 
-priv fn attack(mut s: State, cells: [u8], mut k: Mind, me: Miner, skill: Skill, going: u32) -> u32 {
+priv fn attack(mut s: State, cells: [u8], mut k: Mind, me: Miner, skill: Skill, going: u32, hand: i32) -> u32 {
     if k.shot_left > 0 {
         k.shot_left -= 1
         // The press may have started the pickaxe instead, if something got in the way.
@@ -363,7 +368,7 @@ priv fn attack(mut s: State, cells: [u8], mut k: Mind, me: Miner, skill: Skill, 
     let is_drill = false
     let rival = Miner { x: k.x, y: k.y, vx: k.vx, vy: k.vy, ..me }
     for a in 0u32..8 {
-        let (aim_x, aim_y) = AIMS[a]
+        let (aim_x, aim_y) = aim_at(a, hand)
         if is_against(cells, Miner { aim_x, aim_y, ..me }) { continue }
         let (dx, dy) = bomb_way(aim_x, aim_y)
         let bomb = Shot { kind: .Bomb, x: me.x, y: me.y - 7.0, vx: dx * BOMB_SPEED + me.vx * 0.4, vy: dy * BOMB_SPEED + me.vy * 0.3 }
@@ -387,19 +392,24 @@ priv fn attack(mut s: State, cells: [u8], mut k: Mind, me: Miner, skill: Skill, 
     let a = if rnd(mut s, 100) < skill.slip { (found + (if rnd(mut s, 2) == 0 { 1 } else { 7 })) % 8 } else { found }
     if a != found && !is_drill {
         // A slip, but not one that everybody would see coming.
-        let (aim_x, aim_y) = AIMS[a]
+        let (aim_x, aim_y) = aim_at(a, hand)
         let (dx, dy) = bomb_way(aim_x, aim_y)
         let bomb = Shot { kind: .Bomb, x: me.x, y: me.y - 7.0, vx: dx * BOMB_SPEED + me.vx * 0.4, vy: dy * BOMB_SPEED + me.vy * 0.3 }
         let end = bomb_end(cells, bomb, me, 0.0, s.magma)
         if is_against(cells, Miner { aim_x, aim_y, ..me }) || length(end.x - me.x, end.y - me.y + 7.0) < 44.0 { return going }
     }
-    k.aim = aim_buttons(a)
+    k.aim = aim_buttons(a, hand)
     k.shot_left = if is_drill { DRILL_HOLD + 3 } else { 3 }
     going & ~BTN_FIRE
 }
 
-priv fn aim_buttons(a: u32) -> u32 {
+priv fn aim_at(a: u32, hand: i32) -> (i32, i32) {
     let (x, y) = AIMS[a]
+    (x * hand, y)
+}
+
+priv fn aim_buttons(a: u32, hand: i32) -> u32 {
+    let (x, y) = aim_at(a, hand)
     (if x > 0 { BTN_RIGHT } else if x < 0 { BTN_LEFT } else { 0 }) | (if y > 0 { BTN_DOWN } else if y < 0 { BTN_UP } else { 0 })
 }
 

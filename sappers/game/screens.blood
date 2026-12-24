@@ -52,14 +52,19 @@ priv fn move_name(s: State, who: u32) -> str {
     }
 }
 
-/// Draws a text round a middle, with ~ $ @ replaced by the names of a player's move, jump and fire buttons.
-priv fn say(s: State, mut frame: [u32], who: u32, cx: i32, y: i32, text: str, color: u32, scale: i32) {
-    let wide = 0i32
+/// How wide `say` draws a text.
+priv fn say_w(s: State, who: u32, text: str, scale: i32) -> i32 {
+    let wide = -scale
     for i in 0..text.len() {
         let ch = text.byte(i)
         wide += if button_name(s, who, ch) is .Some(name) { text_w(name, scale) + scale } else { advance(ch) * scale }
     }
-    let x = cx - (wide - scale) / 2
+    wide
+}
+
+/// Draws a text round a middle, with ~ $ @ replaced by the names of a player's move, jump and fire buttons.
+priv fn say(s: State, mut frame: [u32], who: u32, cx: i32, y: i32, text: str, color: u32, scale: i32) {
+    let x = cx - say_w(s, who, text, scale) / 2
     for i in 0..text.len() {
         let ch = text.byte(i)
         if button_name(s, who, ch) is .Some(name) {
