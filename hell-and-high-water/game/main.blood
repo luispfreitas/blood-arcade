@@ -4,23 +4,105 @@ namespace hell_and_high_water
 @export("hw_create")
 pub fn hw_create() -> u64 { std.hot.box_new(State { land: land_new() }) }
 
-/// Starts the night that belongs to a valley.
-@export("hw_start")
-pub fn hw_start(handle: u64, valley: u32) -> u32 {
+/// Back to a fresh title. The points of every valley are forgotten.
+@export("hw_reset")
+pub fn hw_reset(handle: u64, valley: u32) -> u32 {
     std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
-        start_night(mut s, valley)
+        s = State { land: land_new(), valley: std.num.clamp(valley, 1, VALLEYS) }
         1
     })
 }
 
-/// One tick without picture or sound, for the scripts.
+/// One tick of the game with the buttons that are held, and its sound: left and right samples in turn. Returns how
+/// many pairs there are. The game goes on by a full tick whatever the size of the buffer.
+@export("hw_step")
+pub fn hw_step(handle: u64, buttons: u32, mut audio: [i16]) -> u32 {
+    let frames = std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        game_tick(mut s, buttons & BUTTONS)
+        sound_tick(mut s)
+    })
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        let samples: [i16] = audio
+        let fit = std.num.min(frames, samples.len().to_u32() / 2)
+        for i in 0..fit * 2 { samples[i] = s.samples[i] }
+        fit
+    })
+}
+
+/// Starts the night that belongs to a valley.
+@export("hw_start")
+pub fn hw_start(handle: u64, valley: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        fly(mut s, std.num.clamp(valley, 1, VALLEYS))
+        1
+    })
+}
+
+/// One tick of a night without menus, picture or sound, for the scripts.
 @export("hw_tick")
 pub fn hw_tick(handle: u64, buttons: u32) -> u32 {
     std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        s.age += 1
         night_tick(mut s, buttons & BUTTONS)
         s.phase.id()
     })
 }
+
+/// Pauses a night, for a player who has left. Does nothing anywhere else.
+@export("hw_pause")
+pub fn hw_pause(handle: u64) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        pause(mut s)
+        s.phase.id()
+    })
+}
+
+@export("hw_set_muted")
+pub fn hw_set_muted(handle: u64, muted: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        s.is_muted = muted != 0
+        1
+    })
+}
+
+@export("hw_set_reduced_motion")
+pub fn hw_set_reduced_motion(handle: u64, reduced: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        s.is_calm = reduced != 0
+        1
+    })
+}
+
+/// What the player has in hand: 0 keys, 1 touch, 2 a gamepad.
+@export("hw_set_control")
+pub fn hw_set_control(handle: u64, control: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        let .Some(it) = Control.from_id(control) else { return 0 }
+        s.control = it
+        1
+    })
+}
+
+/// Gives back the best points of a valley, as the page has kept them.
+@export("hw_set_best")
+pub fn hw_set_best(handle: u64, valley: u32, points: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        if valley == 0 || valley > VALLEYS || points > MOST_POINTS { return 0 }
+        s.bests[valley] = std.num.max(s.bests[valley], points)
+        // Somebody who has flown before starts on the first row, not on the lesson.
+        if s.phase is .Title && s.shown == 0 && points > 0 { s.row = TITLE_FLY }
+        1
+    })
+}
+
+@export("hw_best")
+pub fn hw_best(handle: u64, valley: u32) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 { if valley <= VALLEYS { s.bests[valley] } else { 0 } })
+}
+
+/// A number that changes with anything in the game: the same presses have to give the same one.
+@export("hw_state_hash")
+pub fn hw_state_hash(handle: u64) -> u64 { std.hot.with_box<State, u64>(handle, |s: State| -> u64 { state_hash(s) }) }
 
 /// Draws the picture. A buffer of the wrong size gets nothing.
 @export("hw_draw")
@@ -32,7 +114,7 @@ pub fn hw_draw(handle: u64, mut frame: [u32]) -> u32 {
     })
     std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
         let pixels: [u32] = frame
-        draw_world(s, mut pixels)
+        draw_all(s, mut pixels)
         1
     })
 }
@@ -60,9 +142,55 @@ pub fn hw_get(handle: u64, what: u32) -> i32 {
             11 => { let n: i32 = 0; for h in s.houses { if h.scarred { n += 1 } }; n },
             12 => s.safe.to_i32(),
             13 => s.heli.pull_up.to_i32(),
+            14 => s.valley.to_i32(),
+            15 => if s.is_muted { 1 } else { 0 },
+            16 => s.row.to_i32(),
+            17 => lesson_id(s.lesson),
+            18 => if s.is_calm { 1 } else { 0 },
+            19 => s.score.points.to_i32(),
+            20 => s.cam.to_i32(),
             _ => 0,
         }
     })
+}
+
+priv fn lesson_id(l: Lesson) -> i32 {
+    match l {
+        .Off => 0,
+        .Fill => 1,
+        .Find => 2,
+        .Pour => 3,
+        .Soak => 4,
+        .Roof => 5,
+        .Done => 6,
+    }
+}
+
+@overflow(wrap)
+priv fn hash_in(h: u64, v: u32) -> u64 { (h ^ v.to_u64()) * 1099511628211 }
+
+@overflow(wrap)
+priv fn hash_bytes(h: u64, bytes: [u8]) -> u64 {
+    let it = h
+    for b in bytes { it = (it ^ b.to_u64()) * 1099511628211 }
+    it
+}
+
+priv fn state_hash(s: State) -> u64 {
+    let h = 14695981039346656037u64
+    for v in [
+        s.phase.id(), s.valley, s.rng, s.tick, s.clock, s.row, s.shown, s.fires, s.trees_burned, s.safe, s.lost_people,
+        s.heli.x.to_bits(), s.heli.y.to_bits(), s.heli.bx.to_bits(), s.heli.by.to_bits(), s.heli.water, s.heli.heat.to_bits(),
+        s.wind.to_bits(), s.strike_left, s.cam.to_bits(), s.noise, s.music_step,
+    ] { h = hash_in(h, v) }
+    for d in s.drops { if d.live { h = hash_in(hash_in(h, d.x.to_bits()), d.y.to_bits()) } }
+    for house in s.houses { h = hash_in(hash_in(hash_in(h, house.left), house.burning), house.inside * 16 + house.roof) }
+    h = hash_bytes(h, s.land.kind)
+    h = hash_bytes(h, s.land.fuel)
+    h = hash_bytes(h, s.land.left)
+    h = hash_bytes(h, s.land.hot)
+    h = hash_bytes(h, s.land.flame)
+    hash_bytes(h, s.land.skin)
 }
 
 /// Copies one layer of the valley, for the scripts: 0 kind, 1 fuel, 2 hot, 3 flame, 4 skin.

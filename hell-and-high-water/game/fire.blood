@@ -36,6 +36,10 @@ priv fn ignite(mut s: State, x: u32) {
 @derive(Copy)
 priv struct Burned { rng: u32, fires: u32 = 0, trees: u32 = 0 }
 
+/// What a tick of water has to tell.
+@derive(Copy)
+priv struct Flowed { rng: u32, doused: u32 = 0 }
+
 priv fn fire_tick(mut s: State) {
     for h in mut s.houses { h.burning = 0 }
     for k in 0u32..96 {
@@ -53,10 +57,12 @@ priv fn fire_tick(mut s: State) {
     s.trees_burned += b.trees
     swap_blocks(mut s.land.fire_awake, mut s.land.fire_next)
     let (soak_l, soak_r) = (s.lake_l, s.lake_r)
-    s.rng = flow(
+    let f = flow(
         mut s.land.kind, mut s.land.life, mut s.land.clock, s.land.fuel, mut s.land.hot, mut s.land.flame, mut s.land.wet,
         s.land.flow_awake, mut s.land.flow_next, mut s.land.fire_awake, soak_l, soak_r, s.lake_y, s.tick, s.rng, s.wind,
     )
+    s.rng = f.rng
+    s.doused = f.doused
     swap_blocks(mut s.land.flow_awake, mut s.land.flow_next)
 }
 
@@ -65,7 +71,7 @@ priv fn fire_tick(mut s: State) {
 priv fn burn(
     mut kind: [u8], mut life: [u8], mut fuel: [u8], mut left: [u8], mut hot: [u8], mut flame: [u8], mut wet: [u16],
     mut skin: [u8], awake: [u8], mut next: [u8], mut flow_awake: [u8], house_at: [u8], mut houses: [House; 9],
-    mut glow: [u32; 96], mut glow_top: [u32; 96],    now: u16, seed: u32, wind: f32,
+    mut glow: [u32; 96], mut glow_top: [u32; 96], now: u16, seed: u32, wind: f32,
 ) -> Burned {
     let b = Burned { rng: seed }
     let rng = seed
@@ -166,8 +172,9 @@ priv fn burn(
 priv fn flow(
     mut kind: [u8], mut life: [u8], mut clock: [u8], fuel: [u8], mut hot: [u8], mut flame: [u8], mut wet: [u16],
     awake: [u8], mut next: [u8], mut fire_awake: [u8], lake_l: u32, lake_r: u32, lake_y: u32, tick: u32, seed: u32, wind: f32,
-) -> u32 {
+) -> Flowed {
     let rng = seed
+    let doused: u32 = 0
     let stamp = (tick & 255).to_u8()
     let dry_at = ((tick >> 4) + WET_STEPS).to_u16()
     let now = (tick >> 4).to_u16()
@@ -207,6 +214,7 @@ priv fn flow(
                             if hot[j] == 0 { continue }
                             hot[j] = 0
                             flame[j] = 0
+                            doused += 1
                             if j == to && (r >> (4 + steps)) % STEAM_ONE_IN == 0 { steps = 9 }
                         }
                     }
@@ -275,5 +283,5 @@ priv fn flow(
             if has_moved { wake(mut next, bx * BLOCK_W, y) }
         }
     }
-    rng
+    Flowed { rng, doused }
 }

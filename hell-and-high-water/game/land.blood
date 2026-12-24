@@ -61,7 +61,7 @@ priv fn land_new() -> Land {
     }
 }
 
-priv fn wipe(mut a: [u8]) { for i in 0..a.len() { a[i] = 0 } }
+priv fn wipe(mut a: [u8]) { for e in mut a { e = 0 } }
 
 /// Where the hamlets stand: the middle of each, and how many houses it has.
 @derive(Copy)

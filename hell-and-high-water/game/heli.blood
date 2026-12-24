@@ -46,7 +46,12 @@ priv fn heli_tick(mut s: State, keys: u32) {
     let wants_water = keys & BTN_DROP != 0 || s.heli.pull_up > 0
     s.heli.pouring = wants_water && s.heli.water > 0
     s.heli.scooping = false
+    let before = s.heli.water
     if s.heli.pouring { pour(mut s) } else { scoop(mut s) }
+    if s.heli.water != before {
+        if s.heli.water == BUCKET { s.news |= NEWS_FULL }
+        if s.heli.water == 0 { s.news |= NEWS_EMPTY }
+    }
     grab(mut s)
 }
 
@@ -99,6 +104,7 @@ priv fn warm_up(mut s: State) {
     if s.heli.heat >= 1.0 && s.heli.pull_up == 0 {
         s.heli.heat = 0.4
         s.heli.pull_up = PULL_UP_TICKS
+        s.news |= NEWS_TOO_HOT
     }
 }
 
@@ -181,6 +187,8 @@ priv fn grab(mut s: State) {
             s.heli.grab = 0
             h.roof -= 1
             s.safe += 1
+            s.news |= NEWS_SAVED
+            s.news_x = h.x
         }
         return
     }

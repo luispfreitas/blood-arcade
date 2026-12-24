@@ -7,7 +7,7 @@ export const H = 288;
 export const VIEW_W = 512;
 export const GET = {
   PHASE: 0, CLOCK: 1, POINTS: 2, FOREST: 3, HOUSES: 4, PEOPLE: 5, X: 6, Y: 7, WATER: 8, FIRES: 9, WIND: 10, SCARRED: 11,
-  CARRIED: 12, PULL_UP: 13,
+  CARRIED: 12, PULL_UP: 13, VALLEY: 14, MUTED: 15, ROW: 16, LESSON: 17, CALM: 18, SCORE: 19, CAM: 20,
 };
 export const PHASE = { TITLE: 0, FLYING: 1, RAIN: 2, RESULT: 3, PAUSED: 4 };
 export const BTN = { UP: 1, DOWN: 2, LEFT: 4, RIGHT: 8, DROP: 16, START: 32, PAUSE: 64, MUTE: 128 };
@@ -20,12 +20,24 @@ export function load() {
   const handle = exports.hw_create();
   const cells = exports.blood_alloc(W * H, 16) >>> 0;
   const pixels = exports.blood_alloc(VIEW_W * H * 4, 16) >>> 0;
+  const sound = exports.blood_alloc(2 * 547 * 2, 16) >>> 0;
   return {
     exports,
     handle,
     memory: exports.memory,
     start: (valley) => exports.hw_start(handle, valley),
     tick: (buttons) => exports.hw_tick(handle, buttons),
+    /** One tick of the game with menus and sound. Returns the samples, which the next call overwrites. */
+    step(buttons) {
+      const pairs = exports.hw_step(handle, buttons, sound, 547 * 2);
+      return new Int16Array(exports.memory.buffer, sound, pairs * 2);
+    },
+    /** Presses buttons for a moment and lets go. */
+    press(buttons) {
+      this.step(buttons);
+      this.step(0);
+    },
+    hash: () => BigInt.asUintN(64, exports.hw_state_hash(handle)),
     pilot: (kind) => exports.hw_pilot(handle, kind),
     get: (what) => exports.hw_get(handle, what),
     /** Draws and returns the picture, which the next call overwrites. */

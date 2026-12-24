@@ -1,0 +1,389 @@
+/// The rules, one at a time, in a valley of their own.
+namespace hell_and_high_water
+
+// ---------------------------------------------------------------------------
+// Test helpers
+// ---------------------------------------------------------------------------
+
+/// A valley in which nothing burns and no wind blows.
+priv fn quiet_valley(valley: u32) -> State {
+    let s = State { land: land_new() }
+    prepare(mut s, valley)
+    go(mut s, .Flying)
+    s.wind_left = 1000000
+    s.strike_left = 1000000
+    s
+}
+
+/// The simulation alone, without lightning to disturb a test.
+priv fn run(mut s: State, keys: u32, ticks: u32) {
+    for _ in 0..ticks {
+        s.strike_left = 1000000
+        night_tick(mut s, keys)
+    }
+}
+
+/// The whole game, buttons and menus included.
+priv fn play(mut s: State, buttons: u32, ticks: u32) { for _ in 0..ticks { game_tick(mut s, buttons) } }
+
+priv fn press(mut s: State, button: u32) {
+    play(mut s, button, 1)
+    play(mut s, 0, 1)
+}
+
+priv fn count_kind(s: State, kind: u8) -> u32 {
+    let n: u32 = 0
+    for k in s.land.kind { if k == kind { n += 1 } }
+    n
+}
+
+/// The first tree trunk from `x` on.
+priv fn tree_from(s: State, x: u32) -> u32 {
+    let it = x
+    while s.land.fuel[at(it, s.land.ground[it].to_u32() - 9)] != WOOD { it += 1 }
+    it
+}
+
+/// Burning cells between two columns.
+priv fn fires_in(s: State, from: u32, to: u32) -> u32 {
+    let n: u32 = 0
+    for y in 0..H { for x in from..to { if s.land.hot[at(x, y)] != 0 { n += 1 } } }
+    n
+}
+
+/// Hangs the bucket at a spot, with the helicopter above it.
+priv fn hang(mut s: State, x: f32, y: f32) {
+    s.heli.x = x
+    s.heli.y = y - ROPE - 6.0
+    s.heli.vx = 0.0
+    s.heli.vy = 0.0
+    s.heli.bx = x
+    s.heli.by = y
+}
+
+// ---------------------------------------------------------------------------
+// The valley
+// ---------------------------------------------------------------------------
+
+test "every valley has a lake, nine whole houses with two people each, and a forest" {
+    for valley in 1u32..=VALLEYS {
+        if valley % 9 != 1 { continue }
+        let s = quiet_valley(valley)
+        assert s.lake_r > s.lake_l + 140 && count_kind(s, WATER) > 4000
+        assert houses_standing(s) == 9 && people_safe(s) == 18
+        for h in s.houses { assert h.whole > 500 && h.left == h.whole }
+        assert s.trees > 15000 && forest_left(s) == 1000
+        assert points(s) == MOST_POINTS
+    }
+}
+
+test "a valley is always the same, and the next one is another" {
+    let (a, b, c) = (quiet_valley(4), quiet_valley(4), quiet_valley(5))
+    assert state_hash(a) == state_hash(b)
+    assert state_hash(a) != state_hash(c)
+}
+
+test "nothing burns by itself" {
+    let s = quiet_valley(2)
+    run(mut s, 0, 400)
+    assert s.fires == 0 && s.trees_burned == 0
+}
+
+// ---------------------------------------------------------------------------
+// Fire
+// ---------------------------------------------------------------------------
+
+test "fire spreads and eats the forest, faster with the wind behind it" {
+    let burned: [u32; 2] = [0, 0]
+    for k in 0u32..2 {
+        let s = quiet_valley(1)
+        s.wind = if k == 1 { 0.9 } else { 0.0 }
+        s.wind_to = s.wind
+        let x = tree_from(s, 60)
+        ignite(mut s, x)
+        run(mut s, 0, 900)
+        burned[k] = s.trees_burned
+    }
+    assert burned[0] > 100
+    assert burned[1] > burned[0] * 5 / 4
+}
+
+test "the fire goes where the wind blows" {
+    let s = quiet_valley(1)
+    s.wind = 0.8
+    s.wind_to = 0.8
+    let x = tree_from(s, 250)
+    ignite(mut s, x)
+    run(mut s, 0, 700)
+    assert fires_in(s, x + 20, x + 200) > fires_in(s, x - 200, x - 20) * 2
+}
+
+test "rain puts everything out" {
+    let s = quiet_valley(3)
+    let x = tree_from(s, 200)
+    ignite(mut s, x)
+    run(mut s, 0, 600)
+    assert s.fires > 100
+    s.clock = 1
+    run(mut s, 0, 1)
+    assert s.phase == .Rain
+    run(mut s, 0, RAIN_TICKS)
+    assert s.phase == .Result && s.fires < 40
+}
+
+// ---------------------------------------------------------------------------
+// Water
+// ---------------------------------------------------------------------------
+
+test "the bucket takes the very water it dips into, and the springs bring it back" {
+    let s = quiet_valley(1)
+    let before = count_kind(s, WATER)
+    hang(mut s, ((s.lake_l + s.lake_r) / 2).to_f32(), s.lake_y.to_f32() + 4.0)
+    run(mut s, 0, 40)
+    let taken = s.heli.water
+    assert taken > 100 && taken <= BUCKET
+    // The springs add up to one cell a tick meanwhile.
+    let gone = before - count_kind(s, WATER)
+    assert gone <= taken && gone + 40 >= taken
+    run(mut s, BTN_UP, 900)
+    assert count_kind(s, WATER) + 3 >= before
+}
+
+test "water puts a fire out, and what it soaks does not burn" {
+    let s = quiet_valley(1)
+    let x = tree_from(s, 200)
+    ignite(mut s, x)
+    run(mut s, 0, 120)
+    assert s.fires > 100
+    let hot = s.fires
+    s.heli.water = BUCKET
+    hang(mut s, (x + 2).to_f32(), s.land.ground[x].to_f32() - 90.0)
+    let doused: u32 = 0
+    for _ in 0u32..120 {
+        run(mut s, BTN_DROP, 1)
+        doused += s.doused
+    }
+    assert s.heli.water == 0
+    assert doused > hot / 2 && s.fires < hot / 2
+    let soaked: u32 = 0
+    for w in s.land.wet { if w > (s.tick >> 4).to_u16() { soaked += 1 } }
+    assert soaked > 200
+}
+
+test "water runs downhill past the trunks" {
+    let s = quiet_valley(1)
+    s.heli.water = BUCKET
+    // Halfway up the slope on the left of the lake.
+    let x = s.lake_l - 40
+    hang(mut s, x.to_f32(), s.land.ground[x].to_f32() - 70.0)
+    run(mut s, BTN_DROP, 160)
+    let near: u32 = 0
+    for y in 0..H { for c in x + 14..s.lake_l + 1 { if s.land.kind[at(c, y)] == WATER { near += 1 } } }
+    assert near > 10
+}
+
+test "water keeps the way of the helicopter while it falls" {
+    let s = quiet_valley(1)
+    s.heli.water = BUCKET
+    hang(mut s, 300.0, 70.0)
+    run(mut s, BTN_RIGHT, 60)
+    run(mut s, BTN_DROP | BTN_RIGHT, 1)
+    let from = s.heli.bx
+    let far: f32 = 0.0
+    for _ in 0u32..30 {
+        run(mut s, BTN_RIGHT, 1)
+        for d in s.drops { if d.live { far = std.num.max(far, d.x) } }
+    }
+    assert far > from + 25.0
+}
+
+// ---------------------------------------------------------------------------
+// The helicopter
+// ---------------------------------------------------------------------------
+
+test "it stays in the valley and above the ground, whatever is pressed" {
+    let s = quiet_valley(6)
+    for keys in [BTN_LEFT | BTN_UP, BTN_LEFT | BTN_DOWN, BTN_RIGHT | BTN_DOWN, BTN_RIGHT | BTN_UP] {
+        run(mut s, keys, 700)
+        assert s.heli.x >= 24.0 && s.heli.x <= 1512.0 && s.heli.y >= 34.0
+        assert s.heli.y <= ground_under(s, s.heli.x) - 9.9
+    }
+}
+
+test "a full bucket makes it slower" {
+    let way: [f32; 2] = [0.0, 0.0]
+    for k in 0u32..2 {
+        let s = quiet_valley(1)
+        s.heli.water = k * BUCKET
+        run(mut s, BTN_LEFT, 120)
+        way[k] = 768.0 - s.heli.x
+    }
+    assert way[1] < way[0]
+}
+
+test "in the flames it gets too hot, pulls up and loses its water" {
+    let s = quiet_valley(1)
+    let x = tree_from(s, 200)
+    ignite(mut s, x)
+    run(mut s, 0, 200)
+    s.heli.water = BUCKET
+    let was_hot = false
+    for _ in 0u32..400 {
+        if s.heli.pull_up == 0 { hang(mut s, (x + 2).to_f32(), s.land.ground[x].to_f32() - 8.0) }
+        s.heli.y = if s.heli.pull_up == 0 { s.land.ground[x].to_f32() - 34.0 } else { s.heli.y }
+        run(mut s, 0, 1)
+        if s.heli.pull_up > 0 { was_hot = true }
+    }
+    assert was_hot && s.heli.water < BUCKET
+}
+
+// ---------------------------------------------------------------------------
+// Houses and people
+// ---------------------------------------------------------------------------
+
+test "people climb onto a burning roof, take the bucket and are safe" {
+    let s = quiet_valley(1)
+    let x = s.houses[4].x
+    ignite(mut s, x + 9)
+    let ticks: u32 = 0
+    while s.houses[4].roof == 0 && ticks < 900 {
+        run(mut s, 0, 1)
+        ticks += 1
+    }
+    assert s.houses[4].roof == 2
+    for _ in 0u32..120 {
+        hang(mut s, (x + 15).to_f32(), (s.houses[4].y - 34).to_f32())
+        run(mut s, 0, 1)
+    }
+    assert s.safe == 2 && s.houses[4].roof == 0
+}
+
+test "a house that burns down takes its people and its points with it" {
+    let s = quiet_valley(1)
+    hang(mut s, 60.0, 60.0)
+    let x = s.houses[8].x
+    let before = points(s)
+    for dx in [2u32, 12, 22] { ignite(mut s, x + dx) }
+    let ticks: u32 = 0
+    while !s.houses[8].lost && ticks < 4000 {
+        run(mut s, 0, 1)
+        ticks += 1
+    }
+    assert s.houses[8].lost && people_safe(s) <= 16
+    assert points(s) + HOUSE_POINTS + 2 * PERSON_POINTS <= before
+}
+
+// ---------------------------------------------------------------------------
+// The night, and the game round it
+// ---------------------------------------------------------------------------
+
+test "lightning never strikes a house, and stops before the rain" {
+    let s = quiet_valley(7)
+    let strikes: u32 = 0
+    for _ in 0u32..40 {
+        s.strike_left = 1
+        s.news = 0
+        strike_tick(mut s)
+        if s.news & NEWS_STRIKE != 0 {
+            strikes += 1
+            for h in s.houses { assert s.strike_x + 40 < h.x || s.strike_x > h.x + HOUSE_W + 40 }
+        }
+    }
+    assert strikes > 5
+    s.clock = STRIKE_LAST - 1
+    s.strike_left = 1
+    s.news = 0
+    strike_tick(mut s)
+    assert s.news == 0
+}
+
+test "the title flies by itself, and FLY starts the valley that is chosen" {
+    let s = State { land: land_new() }
+    play(mut s, 0, 70)
+    assert s.phase == .Title && s.fires > 0
+    press(mut s, BTN_UP)
+    assert s.row == TITLE_VALLEY
+    press(mut s, BTN_LEFT)
+    assert s.valley == VALLEYS
+    press(mut s, BTN_RIGHT)
+    press(mut s, BTN_RIGHT)
+    assert s.valley == 2
+    press(mut s, BTN_DROP)
+    assert s.phase == .Flying && s.valley == 2 && s.lesson == .Off && s.clock == NIGHT_TICKS - 1
+}
+
+test "a pause stops the night, and the button that ends it does not drop water" {
+    let s = quiet_valley(1)
+    s.heli.water = BUCKET
+    press(mut s, BTN_PAUSE)
+    assert s.phase == .Paused
+    let clock = s.clock
+    play(mut s, 0, 50)
+    assert s.clock == clock
+    play(mut s, BTN_DROP, 20)
+    assert s.phase == .Flying && s.clock < clock && s.heli.water == BUCKET
+    play(mut s, 0, 1)
+    play(mut s, BTN_DROP, 5)
+    assert s.heli.water < BUCKET
+}
+
+test "the result counts what is left, and keeps the best of the valley" {
+    let s = quiet_valley(1)
+    s.valley = 12
+    s.clock = 1
+    play(mut s, 0, RAIN_TICKS + 2)
+    assert s.phase == .Result && s.score.houses == 9 && s.score.points == s.bests[12] && s.is_best
+    let best = s.score.points
+    play(mut s, 0, TALLY_DONE + 1)
+    press(mut s, BTN_DROP)
+    assert s.phase == .Flying && s.valley == 12
+    s.trees_burned = s.trees / 2
+    s.clock = 1
+    play(mut s, 0, RAIN_TICKS + 2)
+    assert s.score.points < best && s.bests[12] == best && !s.is_best
+}
+
+test "the lesson goes from the lake to the fire to the roof, and back to the valley that was chosen" {
+    let s = State { land: land_new(), valley: 9 }
+    play(mut s, 0, 2)
+    assert s.row == TITLE_LEARN
+    press(mut s, BTN_DROP)
+    assert s.lesson == .Fill && s.clock == NIGHT_TICKS
+    s.heli.water = BUCKET
+    play(mut s, 0, 1)
+    assert s.lesson == .Find && s.fires + fires_in(s, s.lesson_x, s.lesson_x + 5) > 0
+    s.heli.x = s.lesson_x.to_f32()
+    play(mut s, 0, 1)
+    assert s.lesson == .Pour
+    play(mut s, 0, 30)
+    for hot in mut s.land.hot { hot = 0 }
+    s.poured = 30
+    play(mut s, 0, 2)
+    assert s.lesson == .Soak
+    play(mut s, 0, 340)
+    assert s.lesson == .Roof
+    play(mut s, 0, 200)
+    for hot in mut s.land.hot { hot = 0 }
+    play(mut s, 0, 2)
+    assert s.lesson == .Done
+    play(mut s, 0, 62)
+    press(mut s, BTN_DROP)
+    assert s.phase == .Title && s.valley == 9 && s.lesson == .Off
+}
+
+test "the sound is there, never too loud, and does not touch the night" {
+    let (a, b) = (quiet_valley(1), quiet_valley(1))
+    let loudest: i32 = 0
+    let frames: u32 = 0
+    for k in 0u32..240 {
+        let keys = if k % 60 < 30 { BTN_RIGHT } else { BTN_LEFT }
+        game_tick(mut a, keys)
+        game_tick(mut b, keys)
+        frames += sound_tick(mut a)
+        for v in a.samples { loudest = std.num.max(loudest, v.to_i32().abs()) }
+    }
+    // Four seconds of it.
+    assert frames == AUDIO_RATE * 4
+    assert loudest > 500 && loudest < 32767
+    assert a.rng == b.rng && a.heli.x == b.heli.x
+}

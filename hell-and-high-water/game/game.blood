@@ -1,0 +1,312 @@
+/// Round the night: the title, the pause, the result, the lesson, and what the game says while you fly.
+namespace hell_and_high_water
+
+/// The valley of the lesson.
+priv const LESSON_VALLEY: u32 = 5
+/// The title starts its valley in fast motion, so that something burns when the player looks.
+priv const DEMO_WARM: u32 = 60
+priv const DEMO_SPEED: u32 = 7
+/// The result counts its three lines one after the other, and only then listens to the menu.
+priv const TALLY_TICKS: u32 = 45
+priv const TALLY_DONE: u32 = 200
+
+// Rows of the menus.
+priv const TITLE_FLY: u32 = 0
+priv const TITLE_VALLEY: u32 = 1
+priv const TITLE_LEARN: u32 = 2
+priv const TITLE_SOUND: u32 = 3
+priv const PAUSE_RESUME: u32 = 0
+priv const PAUSE_RESTART: u32 = 1
+priv const PAUSE_SOUND: u32 = 2
+priv const RESULT_AGAIN: u32 = 0
+priv const RESULT_NEXT: u32 = 1
+
+priv fn State.is_pressed(s: State, buttons: u32) -> bool { s.pressed & buttons != 0 }
+
+/// What is held while a menu closes was meant for the menu. It counts in the air once it has been let go.
+priv fn take_off(mut s: State) { s.deaf = s.held }
+
+priv fn go(mut s: State, phase: Phase) {
+    s.phase = phase
+    s.shown = 0
+    s.row = 0
+}
+
+/// One tick of the whole game, without picture or sound.
+priv fn game_tick(mut s: State, buttons: u32) {
+    s.pressed = buttons & (buttons ^ s.held)
+    s.held = buttons
+    s.age += 1
+    s.shown += 1
+    s.news = 0
+    if s.message_left > 0 {
+        s.message_left -= 1
+        if s.message_left == 0 { s.message = .None }
+    }
+    if s.is_pressed(BTN_MUTE) { s.is_muted = !s.is_muted }
+    match s.phase {
+        .Title => title_tick(mut s),
+        .Flying => fly_tick(mut s, buttons),
+        .Rain => fly_tick(mut s, buttons),
+        .Paused => paused_tick(mut s),
+        .Result => result_tick(mut s),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Menus
+// ---------------------------------------------------------------------------
+
+/// Moves the choice up and down, and says whether it was chosen.
+priv fn menu(mut s: State, rows: u32) -> bool {
+    if s.is_pressed(BTN_UP) {
+        s.row = (s.row + rows - 1) % rows
+        sound_ui(mut s, .Move)
+    } else if s.is_pressed(BTN_DOWN) {
+        s.row = (s.row + 1) % rows
+        sound_ui(mut s, .Move)
+    }
+    if !s.is_pressed(BTN_DROP | BTN_START) { return false }
+    sound_ui(mut s, .Choose)
+    true
+}
+
+priv fn to_title(mut s: State, row: u32) {
+    if s.lesson != .Off { s.valley = s.valley_kept }
+    s.lesson = .Off
+    s.message = .None
+    demo(mut s)
+    s.row = row
+}
+
+/// The valley that is chosen, with a computer pilot at work in it.
+priv fn demo(mut s: State) {
+    let row = s.row
+    start_night(mut s, s.valley)
+    let (left, right) = (s.lake_l - 70, s.lake_r + 80)
+    ignite(mut s, left)
+    ignite(mut s, right)
+    go(mut s, .Title)
+    s.row = row
+}
+
+priv fn title_tick(mut s: State) {
+    if s.land.ground[0] == 0 || s.clock == 0 { demo(mut s) }
+    let times = if s.shown < DEMO_WARM { DEMO_SPEED } else if s.is_calm { 0 } else { 1 }
+    if times > 0 { smoke_tick(mut s) }
+    for _ in 0..times {
+        let keys = pilot_keys(mut s, 4)
+        night_tick(mut s, keys)
+    }
+    s.news = 0
+    let way = s.row == TITLE_VALLEY && s.is_pressed(BTN_LEFT | BTN_RIGHT)
+    if way {
+        s.valley = (s.valley + (if s.is_pressed(BTN_RIGHT) { 0 } else { VALLEYS - 2 })) % VALLEYS + 1
+        sound_ui(mut s, .Move)
+        demo(mut s)
+        return
+    }
+    if s.row == TITLE_SOUND && s.is_pressed(BTN_LEFT | BTN_RIGHT) { s.is_muted = !s.is_muted }
+    if !menu(mut s, 4) { return }
+    match s.row {
+        TITLE_LEARN => start_lesson(mut s),
+        TITLE_SOUND => { s.is_muted = !s.is_muted },
+        _ => fly(mut s, s.valley),
+    }
+}
+
+/// Starts a night that counts.
+priv fn fly(mut s: State, valley: u32) {
+    start_night(mut s, valley)
+    go(mut s, .Flying)
+    s.lesson = .Off
+    take_off(mut s)
+    say(mut s, .Fetch, 300)
+}
+
+priv fn pause(mut s: State) {
+    if !(s.phase is .Flying | .Rain) { return }
+    s.before = s.phase
+    s.before_shown = s.shown
+    go(mut s, .Paused)
+}
+
+priv fn resume(mut s: State) {
+    s.phase = s.before
+    s.shown = s.before_shown
+    take_off(mut s)
+}
+
+priv fn paused_tick(mut s: State) {
+    if s.is_pressed(BTN_PAUSE) {
+        resume(mut s)
+        return
+    }
+    if s.row == PAUSE_SOUND && s.is_pressed(BTN_LEFT | BTN_RIGHT) { s.is_muted = !s.is_muted }
+    if !menu(mut s, 4) { return }
+    match s.row {
+        PAUSE_RESUME => resume(mut s),
+        PAUSE_RESTART => { if s.lesson is .Off { fly(mut s, s.valley) } else { start_lesson(mut s) } },
+        PAUSE_SOUND => { s.is_muted = !s.is_muted },
+        _ => to_title(mut s, TITLE_FLY),
+    }
+}
+
+priv fn result_tick(mut s: State) {
+    // The rain goes on over the valley while the view wanders along it.
+    let shown = s.shown
+    night_tick(mut s, 0)
+    smoke_tick(mut s)
+    s.news = 0
+    if !s.is_calm {
+        let way = ((shown.to_f32() * 0.0035).sin() + 1.0) * 0.5 * (W - VIEW_W).to_f32()
+        s.cam += std.num.clamp((way - s.cam) * 0.02, -1.6, 1.6)
+    }
+    if s.shown < TALLY_TICKS { return }
+    if s.shown < TALLY_DONE {
+        if s.is_pressed(BTN_DROP | BTN_START) { s.shown = TALLY_DONE }
+        return
+    }
+    if s.is_pressed(BTN_PAUSE) {
+        sound_ui(mut s, .Back)
+        to_title(mut s, TITLE_FLY)
+        return
+    }
+    if !menu(mut s, 3) { return }
+    match s.row {
+        RESULT_AGAIN => fly(mut s, s.valley),
+        RESULT_NEXT => fly(mut s, s.valley % VALLEYS + 1),
+        _ => to_title(mut s, TITLE_FLY),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// In the air
+// ---------------------------------------------------------------------------
+
+priv fn fly_tick(mut s: State, buttons: u32) {
+    if s.is_pressed(BTN_PAUSE | BTN_START) {
+        sound_ui(mut s, .Back)
+        pause(mut s)
+        return
+    }
+    s.deaf &= buttons
+    night_tick(mut s, buttons ^ s.deaf)
+    smoke_tick(mut s)
+    if s.lesson != .Off { lesson_tick(mut s) } else { tell(mut s) }
+    sound_news(mut s, s.news)
+    if s.phase is .Result { count(mut s) }
+}
+
+/// The night is over: what is left now is what counts.
+priv fn count(mut s: State) {
+    s.score = Score { forest: forest_left(s), houses: houses_standing(s), people: people_safe(s), points: points(s) }
+    s.is_best = s.score.points > s.bests[s.valley]
+    if s.is_best { s.bests[s.valley] = s.score.points }
+    s.message = .None
+    go(mut s, .Result)
+}
+
+priv fn say(mut s: State, message: Message, ticks: u32) {
+    s.message = message
+    s.message_left = ticks
+}
+
+/// The most important news of this tick, as a message.
+priv fn tell(mut s: State) {
+    let n = s.news
+    if n & NEWS_RAIN != 0 { say(mut s, .Rain, 240) }
+    else if n & NEWS_HOUSE_LOST != 0 { say(mut s, .HouseLost, 150) }
+    else if n & NEWS_SAVED != 0 { say(mut s, .Saved, 100) }
+    else if n & NEWS_HOUSE_BURNS != 0 { say(mut s, .HouseBurns, 150) }
+    else if n & NEWS_TOO_HOT != 0 { say(mut s, .TooHot, 90) }
+    else if n & NEWS_STRIKE != 0 { say(mut s, .Strike, 120) }
+    else if n & NEWS_HOUSE_OUT != 0 { say(mut s, .HouseOut, 100) }
+    else if s.clock == 3600 && s.phase is .Flying { say(mut s, .LastMinute, 150) }
+    else if n & NEWS_WIND != 0 && s.message is .None { say(mut s, if s.wind_to < 0.0 { .WindLeft } else { .WindRight }, 110) }
+    if n & NEWS_FULL != 0 && s.message is .Fetch { say(mut s, .None, 0) }
+}
+
+// ---------------------------------------------------------------------------
+// The lesson
+// ---------------------------------------------------------------------------
+
+priv fn start_lesson(mut s: State) {
+    if s.lesson is .Off { s.valley_kept = s.valley }
+    prepare(mut s, LESSON_VALLEY)
+    go(mut s, .Flying)
+    s.lesson = .Fill
+    take_off(mut s)
+    s.lesson_ticks = 0
+    s.poured = 0
+    s.message = .None
+    // Next to no wind, and it holds. What burns is blown back to the lake.
+    s.wind = -0.12
+    s.wind_to = -0.12
+    s.wind_left = 4000000
+}
+
+priv fn next_lesson(mut s: State, lesson: Lesson) {
+    s.lesson = lesson
+    s.lesson_ticks = 0
+    if lesson != .Find { arpeggio(mut s, [74, 81, 0, 0], 2300, 2600, 0) }
+}
+
+priv fn lesson_tick(mut s: State) {
+    s.clock = NIGHT_TICKS
+    s.lesson_ticks += 1
+    if s.heli.pouring { s.poured += 1 }
+    match s.lesson {
+        .Fill => if s.heli.water * 10 >= BUCKET * 9 {
+            // Beyond the first houses on the right.
+            s.lesson_x = s.lake_r + 300
+            while s.land.fuel[at(s.lesson_x, s.land.ground[s.lesson_x].to_u32() - 9)] != WOOD { s.lesson_x += 1 }
+            let x = s.lesson_x
+            ignite(mut s, x)
+            next_lesson(mut s, .Find)
+        },
+        .Find => if (s.heli.x - s.lesson_x.to_f32()).abs() < 120.0 { next_lesson(mut s, .Pour) },
+        .Pour => if s.poured > 20 && (s.fires < 4 || s.poured * POUR_RATE > BUCKET * 4) { next_lesson(mut s, .Soak) },
+        .Soak => if s.lesson_ticks > 330 {
+            next_lesson(mut s, .Roof)
+            burn_a_house(mut s)
+        },
+        .Roof => roof_lesson(mut s),
+        .Done => if s.lesson_ticks > 360 || (s.lesson_ticks > 60 && s.is_pressed(BTN_DROP)) { to_title(mut s, TITLE_FLY) },
+        .Off => {},
+    }
+}
+
+/// The next house that has not burned, from the lake to the left.
+priv fn burn_a_house(mut s: State) {
+    let best: u32 = 0
+    let least: u32 = W
+    for k in 0..HOUSE_COUNT {
+        let h = s.houses[k]
+        if h.scarred { continue }
+        let far = if h.x < s.lake_l { s.lake_l - h.x } else { h.x - s.lake_r + 400 }
+        if far < least {
+            least = far
+            best = k
+        }
+    }
+    if least == W {
+        next_lesson(mut s, .Done)
+        return
+    }
+    s.lesson_house = best
+    s.lesson_x = s.houses[best].x + HOUSE_W / 2
+    let x = s.houses[best].x + 9
+    ignite(mut s, x)
+}
+
+priv fn roof_lesson(mut s: State) {
+    let h = s.houses[s.lesson_house]
+    if h.lost {
+        burn_a_house(mut s)
+        return
+    }
+    if s.safe > 0 && h.roof == 0 { next_lesson(mut s, .Done) }
+    // Whoever puts the house out has saved them too.
+    if h.scarred && h.burning == 0 && s.lesson_ticks > 60 { next_lesson(mut s, .Done) }
+}

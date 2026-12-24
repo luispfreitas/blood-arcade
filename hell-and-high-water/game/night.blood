@@ -1,7 +1,8 @@
 /// One night in the valley: the wind, the lightning, the houses, the rain and the count.
 namespace hell_and_high_water
 
-priv fn start_night(mut s: State, valley: u32) {
+/// Grows a valley and puts the helicopter over its lake. Nothing burns yet.
+priv fn prepare(mut s: State, valley: u32) {
     s.valley = valley
     s.rng = rng_step(valley.wrapping_mul(2654435761) ^ 0x5bd1e995)
     s.tick = 0
@@ -9,44 +10,51 @@ priv fn start_night(mut s: State, valley: u32) {
     s.phase = .Flying
     grow(mut s)
     let middle = ((s.lake_l + s.lake_r) / 2).to_f32()
-    s.heli = Heli { x: middle, y: 120.0, bx: middle, by: 140.0 }
+    s.heli = Heli { x: middle, y: START_Y, bx: middle, by: START_Y + ROPE + 6.0 }
     for d in mut s.drops { d.live = false }
     s.safe = 0
     s.lost_people = 0
     s.trees_burned = 0
     s.pilot = Pilot { rng: valley | 1 }
+    s.strikes = 0
+    s.since_strike = 9999
+    s.cam = middle - 256.0
+    s.fires = 0
+    s.news = 0
+}
+
+priv fn start_night(mut s: State, valley: u32) {
+    prepare(mut s, valley)
     // The first fire starts near one end, and the wind takes it into the valley.
     let is_left = rnd(mut s, 2) == 0
     let from_edge = 40 + rnd(mut s, 70)
     s.wind = (if is_left { 1.0 } else { -1.0 }) * (0.35 + rnd_f(mut s) * 0.25)
     s.wind_to = s.wind
     s.wind_left = WIND_HOLDS + rnd(mut s, WIND_LUCK)
-    s.strikes = 0
-    s.since_strike = 9999
-    s.cam = middle - 256.0
     s.strike_left = STRIKE_FIRST + rnd(mut s, STRIKE_LUCK)
     ignite(mut s, if is_left { from_edge } else { W - from_edge })
 }
 
 priv fn night_tick(mut s: State, keys: u32) {
     s.tick += 1
-    s.age += 1
     wind_tick(mut s)
-    if s.phase is .Flying { strike_tick(mut s) }
+    if s.phase is .Flying && s.lesson is .Off { strike_tick(mut s) }
     heli_tick(mut s, keys)
     drops_tick(mut s)
     fire_tick(mut s)
-    for h in mut s.houses { house_tick(mut h, mut s.lost_people) }
+    for h in mut s.houses { house_tick(mut h, mut s.lost_people, mut s.news, mut s.news_x) }
     fill_lake(mut s)
-    smoke_tick(mut s.land.smoke, s.land.flame, s.land.fire_awake, s.wind, s.tick)
-    follow(mut s)
+    if !(s.phase is .Result) { follow(mut s) }
     if s.since_strike < 9999 { s.since_strike += 1 }
     if s.clock > 0 { s.clock -= 1 }
-    if s.phase is .Rain { rain(mut s) }
+    if s.phase is .Rain { rain(mut s, 44) }
+    if s.phase is .Result && s.shown < 1200 { rain(mut s, 12) }
     if s.clock == 0 {
         if s.phase is .Flying {
             s.phase = .Rain
             s.clock = RAIN_TICKS
+            s.shown = 0
+            s.news |= NEWS_RAIN
         } else if s.phase is .Rain {
             s.phase = .Result
         }
@@ -54,7 +62,7 @@ priv fn night_tick(mut s: State, keys: u32) {
 }
 
 /// How much of the night is over, in percent.
-priv fn gone(s: State) -> u32 { if s.phase is .Flying { 100 - s.clock * 100 / NIGHT_TICKS } else { 100 } }
+priv fn gone(s: State) -> u32 { if s.phase is .Rain | .Result { 100 } else { 100 - s.clock * 100 / NIGHT_TICKS } }
 
 priv fn wind_tick(mut s: State) {
     s.wind += (s.wind_to - s.wind) * 0.006
@@ -67,12 +75,13 @@ priv fn wind_tick(mut s: State) {
     let turns = rnd(mut s, 100) < WIND_TURNS
     let is_left = (s.wind_to < 0.0) != turns
     s.wind_to = if is_left { -strength } else { strength }
+    if turns { s.news |= NEWS_WIND }
 }
 
 /// Lightning strikes a tree somewhere in the forest that has not burned.
 priv fn strike_tick(mut s: State) {
     if s.clock < STRIKE_LAST { return }
-    if s.fires < QUIET_FIRES { s.strike_left = std.num.min(s.strike_left, QUIET_TICKS) }
+    if s.fires < QUIET_FIRES && s.tick > QUIET_FROM { s.strike_left = std.num.min(s.strike_left, QUIET_TICKS) }
     if s.strike_left > 0 { s.strike_left -= 1 }
     if s.strike_left > 0 { return }
     s.strikes += 1
@@ -83,6 +92,8 @@ priv fn strike_tick(mut s: State) {
         if s.land.fuel[at(x, top - 9)] != WOOD || s.glow[x / 16] > 0 || near_house(s, x, 50) { continue }
         s.strike_x = x
         s.since_strike = 0
+        s.news |= NEWS_STRIKE
+        s.news_x = x
         ignite(mut s, x)
         return
     }
@@ -93,8 +104,16 @@ priv fn near_house(s: State, x: u32, far: u32) -> bool {
     false
 }
 
-priv fn house_tick(mut h: House, mut lost_people: u32) {
+priv fn house_tick(mut h: House, mut lost_people: u32, mut news: u32, mut news_x: u32) {
     if h.lost { return }
+    // Sparks come and go: a house counts as burning from a handful of cells on, and as saved when nothing burns.
+    let was_burning = h.alarm
+    if h.burning > ALARM_FIRE { h.alarm = true }
+    if h.burning == 0 { h.alarm = false }
+    if h.alarm != was_burning {
+        news |= if h.alarm { NEWS_HOUSE_BURNS } else { NEWS_HOUSE_OUT }
+        news_x = h.x
+    }
     if h.burning > 0 { h.scarred = true }
     if h.burning > ROOF_FIRE && h.inside > 0 {
         h.roof = h.inside
@@ -106,6 +125,9 @@ priv fn house_tick(mut h: House, mut lost_people: u32) {
     }
     if h.left * 100 < h.whole * HOUSE_STANDS {
         h.lost = true
+        h.alarm = false
+        news |= NEWS_HOUSE_LOST
+        news_x = h.x
         lost_people += h.inside + h.roof
         h.inside = 0
         h.roof = 0
@@ -122,8 +144,8 @@ priv fn fill_lake(mut s: State) {
     wake(mut s.land.flow_awake, x, y)
 }
 
-priv fn rain(mut s: State) {
-    for _ in 0u32..44 {
+priv fn rain(mut s: State, drops: u32) {
+    for _ in 0..drops {
         let x = 8 + rnd(mut s, W - 16)
         let y = 4 + rnd(mut s, 6)
         if s.land.kind[at(x, y)] == AIR { s.land.kind[at(x, y)] = WATER }

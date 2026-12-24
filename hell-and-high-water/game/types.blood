@@ -88,6 +88,8 @@ priv const DIP: i32 = 6
 // Helicopter
 // ---------------------------------------------------------------------------
 
+/// Where a night starts: too high for people on a roof to reach the bucket, or the wind alone would save some.
+priv const START_Y: f32 = 72.0
 priv const PUSH_X: f32 = 0.085
 priv const PUSH_Y: f32 = 0.07
 priv const DRAG_X: f32 = 0.972
@@ -114,6 +116,8 @@ priv const HOUSE_W: u32 = 30
 priv const HOUSE_STANDS: u32 = 55
 /// People climb onto the roof when this many cells of their house burn, and come down when it is out.
 priv const ROOF_FIRE: u32 = 24
+/// The alarm goes off when this many do.
+priv const ALARM_FIRE: u32 = 6
 /// The bucket has to be this close to somebody on a roof, for this long.
 priv const GRAB_REACH: f32 = 20.0
 priv const GRAB_TICKS: u32 = 24
@@ -132,14 +136,16 @@ priv const WIND_STORM: f32 = 0.4
 /// One time in this many percent it turns round instead of only changing its strength.
 priv const WIND_TURNS: u32 = 45
 /// Lightning starts new fires: the first at about this tick, and then every so often, until shortly before the rain.
-priv const STRIKE_FIRST: u32 = 2200
-priv const STRIKE_EVERY: u32 = 1900
+priv const STRIKE_FIRST: u32 = 1500
+priv const STRIKE_EVERY: u32 = 1700
 priv const STRIKE_LUCK: u32 = 900
 /// How much shorter the wait has become by the end, in percent.
 priv const STRIKE_STORM: u32 = 40
 priv const STRIKE_LAST: u32 = 1500
 /// The storm does not let anybody rest: with fewer burning cells than this, the next one comes within these ticks.
 priv const QUIET_FIRES: u32 = 30
+/// But the first fire of a night is a small one, and there is time to learn what to do about it.
+priv const QUIET_FROM: u32 = 1200
 priv const QUIET_TICKS: u32 = 480
 
 // ---------------------------------------------------------------------------
@@ -150,6 +156,7 @@ priv const QUIET_TICKS: u32 = 480
 priv const FOREST_POINTS: u32 = 10000
 priv const HOUSE_POINTS: u32 = 1000
 priv const PERSON_POINTS: u32 = 500
+priv const MOST_POINTS: u32 = 28000
 
 // ---------------------------------------------------------------------------
 // Buttons, and what happened in a tick
@@ -167,6 +174,53 @@ priv const BUTTONS: u32 = 255
 
 priv const DROPS: u32 = 720
 
+/// What a tick has to tell. The sound and the messages on the screen are made from it.
+priv const NEWS_STRIKE: u32 = 1
+priv const NEWS_WIND: u32 = 2
+priv const NEWS_HOUSE_BURNS: u32 = 4
+priv const NEWS_HOUSE_OUT: u32 = 8
+priv const NEWS_HOUSE_LOST: u32 = 16
+priv const NEWS_SAVED: u32 = 32
+priv const NEWS_TOO_HOT: u32 = 64
+priv const NEWS_FULL: u32 = 128
+priv const NEWS_EMPTY: u32 = 256
+priv const NEWS_RAIN: u32 = 512
+
+// ---------------------------------------------------------------------------
+// Sound
+// ---------------------------------------------------------------------------
+
+priv const AUDIO_RATE: u32 = 32768
+/// A 60th of a second is 546 or 547 of these.
+priv const AUDIO_MAX_FRAMES: u32 = 547
+priv const VOICE_COUNT: u32 = 24
+
+@derive(Copy, Eq)
+pub enum Voice.Kind { Sweep, Noise, Thump, Pluck, Organ }
+
+/// One sound that plays and ends.
+@derive(Copy)
+pub struct Voice {
+    kind: Option<Voice.Kind> = .None
+    t: u32 = 0
+    len: u32 = 0
+    amp: i32 = 0
+    f0: u32 = 0
+    f1: u32 = 0
+    phase: u32 = 0
+    seed: u32 = 0
+    pan: i32 = 0
+    /// Samples until it starts.
+    wait: u32 = 0
+    // Filter memory for noise.
+    low: i32 = 0
+    lower: i32 = 0
+}
+
+/// Noise that goes on, for the fire, the water and the rain: how loud it is, and what its filters remember.
+@derive(Copy)
+pub struct Hum { level: i32 = 0, to: i32 = 0, low: i32 = 0, lower: i32 = 0, floor: i32 = 0 }
+
 @derive(Copy, Eq)
 pub enum Phase { Title, Flying, Rain, Result, Paused }
 
@@ -179,6 +233,36 @@ pub fn Phase.id(p: Phase) -> u32 {
         .Paused => 4,
     }
 }
+
+/// What the player has in hand, so that the texts can name its buttons.
+@derive(Copy, Eq)
+pub enum Control { Keys, Touch, Pad }
+
+pub fn Control.from_id(id: u32) -> Option<Control> {
+    match id {
+        0 => .Some(.Keys),
+        1 => .Some(.Touch),
+        2 => .Some(.Pad),
+        _ => .None,
+    }
+}
+
+/// Learning by doing: one thing at a time, over a valley where nothing can be lost.
+@derive(Copy, Eq)
+pub enum Lesson {
+    /// This is a night, not a lesson.
+    Off
+    Fill
+    Find
+    Pour
+    Soak
+    Roof
+    Done
+}
+
+/// A short text over the valley.
+@derive(Copy, Eq)
+pub enum Message { None, Fetch, Strike, WindLeft, WindRight, HouseBurns, HouseOut, HouseLost, Saved, TooHot, LastMinute, Rain, Empty }
 
 @derive(Copy)
 pub struct Heli {
@@ -221,6 +305,8 @@ pub struct House {
     lost: bool = false
     /// Whether it ever burned.
     scarred: bool = false
+    /// Whether the player has been told that it burns.
+    alarm: bool = false
 }
 
 /// What a computer pilot is up to.
@@ -267,10 +353,21 @@ pub struct Land {
     smoke: Vec<f32>
 }
 
+/// What was left when the rain had put the fire out.
+@derive(Copy)
+pub struct Score {
+    /// Out of 1000.
+    forest: u32 = 0
+    houses: u32 = 0
+    people: u32 = 0
+    points: u32 = 0
+}
+
 pub struct State {
     phase: Phase = .Title
     /// The phase that a pause interrupted.
     before: Phase = .Flying
+    before_shown: u32 = 0
     valley: u32 = 1
     rng: u32 = 1
     tick: u32 = 0
@@ -278,6 +375,8 @@ pub struct State {
     clock: u32 = NIGHT_TICKS
     buttons: u32 = 0
     held: u32 = 0
+    /// Buttons that do nothing in the air until they have been let go.
+    deaf: u32 = 0
     land: Land
     heli: Heli = Heli {}
     drops: [Drop; 720] = [Drop {}; 720]
@@ -309,4 +408,49 @@ pub struct State {
     is_calm: bool = false
     /// Ticks since lightning last struck.
     since_strike: u32 = 9999
+    /// NEWS_* of this tick, and where it happened.
+    news: u32 = 0
+    news_x: u32 = 0
+    /// Burning cells that water put out in this tick.
+    doused: u32 = 0
+
+    /// Ticks that the phase has lasted.
+    shown: u32 = 0
+    /// The row of the menu that is chosen, and the buttons that went down in this tick.
+    row: u32 = 2
+    pressed: u32 = 0
+    control: Control = .Keys
+    lesson: Lesson = .Off
+    lesson_ticks: u32 = 0
+    /// Where to go, the house that burns, the ticks of pouring, and the valley to go back to.
+    lesson_x: u32 = 0
+    lesson_house: u32 = 0
+    poured: u32 = 0
+    valley_kept: u32 = 1
+    message: Message = .None
+    message_left: u32 = 0
+    /// The most points made in every valley, and whether the last night was one of them.
+    bests: [u32; 100] = [0; 100]
+    is_best: bool = false
+    score: Score = Score {}
+
+    is_muted: bool = false
+    voices: [Voice; 24] = [Voice {}; 24]
+    roar: Hum = Hum {}
+    splash: Hum = Hum {}
+    patter: Hum = Hum {}
+    rotor: i32 = 0
+    rotor_phase: u32 = 0
+    rotor_low: i32 = 0
+    /// How loud the rotor is just now, on its way to `rotor`.
+    chop: i32 = 0
+    noise: u32 = 0x1234567
+    audio_frac: u32 = 0
+    music_step: u32 = 0
+    music_wait: u32 = 0
+    /// The sound of this tick, left and right in turn.
+    samples: [i16; 1094] = [0; 1094]
 }
+
+/// Valleys are numbered from 1 to this.
+priv const VALLEYS: u32 = 99
