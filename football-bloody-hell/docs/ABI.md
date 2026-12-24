@@ -81,7 +81,7 @@ it from `prefers-reduced-motion` on load and whenever that setting changes; ther
 - Audio capacity is `min(AUDIO_MAX_FRAMES, audio.len() / 2)`. The core writes that many frames at
   most and returns the count written. With the standard 2048-sample buffer it always writes
   546/547 frames (every phase, including muted/paused — muted writes exact zero samples; paused
-  still occupies frames with its ongoing heartbeat/crowd bed) and never grows memory.
+  still occupies frames with its ongoing heartbeat, silent between beats) and never grows memory.
 - Frame pixels are a `[u32]` slice; audio samples are `[i16]` interleaved stereo (L, R, L, R, ...).
   Mix in `i32`, clamp to `[-32768, 32767]`, then narrow to `i16`.
 
@@ -95,7 +95,7 @@ it from `prefers-reduced-motion` on load and whenever that setting changes; ther
 | 3 | `GOAL` | goal celebration (`GOAL_TICKS`): after the hit stop the scoring outfielders run to the corner below that goal by themselves and everyone else stops, whatever is held; score already incremented; then kickoff, or RESULT if a team reached 5 |
 | 4 | `HALF_TIME` | half-time breather overlay, then second-half kickoff with sides swapped |
 | 5 | `RESULT` | full-time / golden-goal result screen; confirm = rematch, PAUSE = title |
-| 6 | `PAUSED` | paused during KICKOFF/PLAY/GOLDEN_GOAL; simulation, clock, rage, charge, timers frozen; overlay drawn; audio still returns 546/547 frames (heartbeat/crowd bed continues; exact-zero audio is guaranteed only when muted) |
+| 6 | `PAUSED` | paused during KICKOFF/PLAY/GOLDEN_GOAL; simulation, clock, rage, charge, timers frozen; overlay drawn; audio still returns 546/547 frames (the heartbeat continues, silent between beats, and the crowd dies away; all-zero audio is guaranteed only when muted) |
 | 7 | `GOLDEN_GOAL` | Blood Moon sudden death play; next goal wins |
 
 ## Match flow and timers

@@ -768,8 +768,8 @@ priv fn dive_side(s: State, p: Player) -> Option<i32> {
         0.05
     } else if p.flash > 0 {
         0.35
-    } else if s.ball.owner is .None && closing > 5.0 && away > -40.0 && away < closing * 9.0 {
-        0.7
+    } else if s.ball.owner is .None && closing > DIVE_MIN_SHOT && away > -40.0 && away < closing * 9.0 {
+        DIVE_MIN_SPEED
     } else {
         return .None
     }

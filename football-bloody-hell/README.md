@@ -63,6 +63,8 @@ game shows the pad always (ON), never (OFF) or on touch devices and narrow windo
   keeper leaves open: straight at the keeper is usually a save.
 - Presses made a touch early still count: release **shoot** or tap **pass** just before the ball
   arrives for a first-time shot or one-touch pass.
+- **Your keeper dives for you.** Against the computer they stop whatever their gloves can reach, but a shot
+  well into the corner still beats them, so close the shooter down.
 - **Keepers come off their line** to take the ball from anyone dribbling close to goal, so shoot
   or pass before you reach them.
 - **Tackle** lunges for a slide/bite; win the ball and spray a little cartoon blood.
@@ -91,8 +93,9 @@ game shows the pad always (ON), never (OFF) or on touch devices and narrow windo
 - Computer players show a slide coming, so it can be dodged.
 - Audio synthesized entirely in Blood at 32,768 Hz stereo: an eight-bar tune for harpsichord, bass
   and organ in time with the heartbeat, kicks, bites and thuds off the boards panned to where they
-  happen, whistle, crowd murmur and roars, goal and power-up stingers, a victory tune, a
-  darker sting when the CPU scores or wins, UI blips; AudioWorklet playback with a ScriptProcessor fallback.
+  happen, whistle, a crowd that is silent until it has something to roar about, goal and power-up
+  stingers, a victory tune, a darker sting when the CPU scores or wins, UI blips; AudioWorklet playback with a
+  ScriptProcessor fallback.
 - Touch controls beside or below the picture, whichever leaves it larger, and over the pitch only
   where there is no room for either; then they stay off the goals and the meters.
 - Even motion at any display rate: the shell spreads the 60 steps a second evenly over the frames.
@@ -168,16 +171,16 @@ reproduce them; step timing is hardware-dependent and reported, not asserted.
 
 | measurement | result |
 |---|---|
-| wasm artifact | `web/football-bloody-hell.wasm` — **158,370 bytes raw**, **59,896 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 59,462 bytes) |
+| wasm artifact | `web/football-bloody-hell.wasm` — **158,825 bytes raw**, **60,092 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 59,668 bytes) |
 | imports / exports | **0 imports**, 25 wasm exports (20 `fbh_*` + `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`) |
 | Blood state size | 5,020-byte flat fixed-size `State` behind a checked `std.hot` handle |
 | `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.20 ms, **avg 0.244–0.254 ms** across runs, p50 0.225–0.234 ms, p95 0.366–0.378 ms, max 1.8–1.9 ms, a stray pause in Node (≈4,000 fps equivalent; report-only) |
 | Browser step time reported by shell (`window.__fbh.stepTimeMs()`) | ~0.40–0.56 ms in headless Chromium |
 | startup | module compile ~0.28–0.32 ms, instantiate ~0.05 ms, alloc+create+reset ~0.09–0.16 ms in Node; page ready in headless Chromium within ~0.5 s |
 | audio cadence | 546 or 547 stereo frames every tick (32,768 Hz); 35/35 smoke checks including 541 consecutive 60-tick windows all summing to 32,768 frames within a reset epoch; muted ticks are all-zero with unchanged hashes and counts |
-| audio signal (smoke run) | nonzero on every scripted tick; peak ~20,300 of 32,767; loud peaks bend smoothly instead of clipping; mute verified byte-zero |
+| audio signal (smoke run) | nonzero on every scripted tick; peak ~20,800 of 32,767; loud peaks bend smoothly instead of clipping; mute verified byte-zero |
 | `blood check` / `blood lint` | ok / **0 findings** |
-| `blood test` (dev and `--release`) | **120 passed, 0 failed, 0 skipped** |
+| `blood test` (dev and `--release`) | **126 passed, 0 failed, 0 skipped** |
 | `scripts/smoke.mjs` | **35 passed, 0 failed, 0 warnings, 0 skipped** (zero imports, 600 scripted ticks, 900-tick determinism, scripted Practice goal reached, mute/reduced-motion/setter/pause/slice contracts, memory unchanged across 600 steps) |
 | `scripts/browser-test.mjs` | **80 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 112 total requests all same-origin (0 external) |
 | `scripts/audio-test.mjs` | **10 of 10 timing cases pass**: no glitches with ordinary display/device timing, latency about 40–72 ms |
@@ -300,14 +303,14 @@ the existing `public/shared.js` / `public/app.js` conventions.
 
 ## Tests and verification coverage
 
-- **Blood unit/integration tests (`game/game_tests.blood`, 120 tests, dev + release):** ABI
+- **Blood unit/integration tests (`game/game_tests.blood`, 126 tests, dev + release):** ABI
   constants, enum numbers and state size; reset/start-match/rematch determinism and seed
   sensitivity; mute hash-invariance and zero audio; 60-tick audio cadence / no clipping; tuning,
   shared beat, smooth loud peaks and spare voices; sounds pan to the side they happen on, hits and the
   heartbeat keep enough energy for small speakers, the boards thud once per firm bounce, only a CPU goal or
   win sounds dark, any other win gets the victory tune once and after the whistle, the crowd roars
-  through a celebration, and no sound draws on the match's random numbers; player and ball bounds under
-  random play plus
+  through a celebration without growling and is silent when nothing happens, and no sound draws on the
+  match's random numbers; player and ball bounds under random play plus
   wall bounces; scoring only in live play, both teams scoring, no score decrement; no goals outside
   live phases; half-time swap/auto-resume/skip and 30/31-tick boundary; full-time winner, tie →
   Blood Moon golden goal → winner, goal on the final tick, first-to-5 early finish; blood meter
@@ -336,6 +339,7 @@ the existing `public/shared.js` / `public/app.js` conventions.
   corner and the beaten side stops; a human's teammate wins the Heart back alone, cuts carriers off, leaves
   the Heart to a better placed human, covers the way to goal, runs where a pass can reach it, and in a 2P
   match sees the other side's moves no sooner than theirs sees ours; fast shots leave an unbroken trail; both keepers dive both ways;
+  against the CPU the human's keeper stops whatever its dive covers, no more, and most shots but not all;
   reduced motion holds every screen still, drops the shake and flashes, and changes nothing but the picture.
 - **`scripts/smoke.mjs`:** independent Node ABI harness. Verified all required exports, zero
   imports, ABI v1, handle lifecycle, slice-length safety (wrong frame length returns 0 and
@@ -381,19 +385,20 @@ the existing `public/shared.js` / `public/app.js` conventions.
 
 ## Honest limitations
 
-- **Little human play.** One person has played it so far, and found Normal too hard and their teammate too
-  passive. Both have changed since, checked with deterministic bots, scripted inputs, fuzzing and headless
-  browser runs, but not yet by a person. These are
+- **Little human play.** One person has played it so far. After Normal became easier and the teammate more
+  active they won 5-3, lost 4-5 and found that their keeper let nearly everything in. It now stops about 72%
+  of the CPU's shots on target on Normal instead of 47%, measured with deterministic bots, but not yet tried
+  by a person. These are
   P1 win rates in 1P over 400 matches per cell (give or take 5 points; scratch debug harness, not in
   this repo). They show that picking a corner is the better plan, not what a person will win:
 
   | bot | Practice | Normal | Brutal |
   |---|---|---|---|
-  | runs straight at goal, mixed charges | 98% | 84% | 1% |
-  | picks the open corner, mixed charges, never dodges | 100% | 100% | 25% |
-  | picks the open corner, dodges, reacts after 14 ticks | 100% | 100% | 52% |
-  | picks the open corner, dodges, reacts after 16 ticks, some slips | 100% | 99% | 11% |
-  | shoots at a random spot, dodges, reacts after 18 ticks, many slips | 99% | 74% | 1% |
+  | runs straight at goal, mixed charges | 99% | 92% | 17% |
+  | picks the open corner, mixed charges, never dodges | 100% | 100% | 80% |
+  | picks the open corner, dodges, reacts after 14 ticks | 100% | 100% | 93% |
+  | picks the open corner, dodges, reacts after 16 ticks, some slips | 100% | 100% | 54% |
+  | shoots at a random spot, dodges, reacts after 18 ticks, many slips | 100% | 88% | 9% |
 
   A bot alone with the keeper that charges fully on the run and turns to the open corner at the end scores
   99%, 98% and 80% of the time. CPU against CPU gives about 3.6, 4.9 and 6.1 goals a match. Tuning constants live in
@@ -407,11 +412,12 @@ the existing `public/shared.js` / `public/app.js` conventions.
 - **Idle 2P:** in a 2P match, both active outfield players are human; if both sit idle the AI
   teammates/keepers do not take over, so a 0–0 can drift into an untimed golden goal. In 1P the
   active player is human and the rest is AI. Golden goal itself has no time cap by design.
-- **The current sound has not been judged by ear yet.** The first version was played on real
-  speakers and sounded bad, so the player and the synth were rewritten. The new ones are checked by
-  measurement (tuning, glitches, levels, stereo sides, small-speaker range) and in headless Chromium only, and not on mobile
+- **The crowd has not been judged by ear yet.** A player found the rest of the sound fine but its steady
+  murmur irritating: it growled. It is now silent until something happens and has a new, smoother roar, checked by
+  measurement only. The sound as a whole is checked by measurement (tuning, glitches, levels, stereo
+  sides, small-speaker range, growl) and in headless Chromium, and not on mobile
   Safari/Firefox. Audio is retro chiptune-style synthesized tones/noise, not sampled
-  instruments; there is no volume slider beyond mute. Paused play keeps the heartbeat/crowd bed
+  instruments; there is no volume slider beyond mute. Paused play keeps the heartbeat
   (only mute guarantees zero samples), and `fbh_reset` restarts the 60-tick audio cadence.
 - **Browser coverage:** automated only in headless Chromium 159 on Linux. The repo browser test
   covers 1360×900 and emulated touch screens from a 360×203 embed to a 1024×768 tablet; scratch

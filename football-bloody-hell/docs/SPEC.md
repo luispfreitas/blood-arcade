@@ -57,6 +57,8 @@ picture; only without room for that do they go over the pitch, and never over a 
 - Normal is for somebody who is new to the game: a player who aims badly and reacts late should win more often
   than not. Practice is clearly easier and Brutal clearly harder.
 - PASS switches players even while yours is on the ground or sliding.
+- Against the CPU, a human's keeper stops a hard shot anywhere its dive is drawn, so the Heart never goes in
+  through its gloves: about seven in ten of the CPU's shots on target. It must still let some in.
 - A keeper's clearance starts out over the other team's heads: nobody can take it out of the keeper's hands.
 - Aiming for a corner is a better plan than running straight at goal, on every difficulty.
 - The **Haemoglobin / Blood Meter** per team (0..1000) fills from kicks, shots on target,
@@ -109,9 +111,12 @@ picture; only without room for that do they go over the pitch, and never over a 
 ## Audio (all synthesized in Blood, 32768 Hz stereo i16 interleaved)
 
 - JS plays only what Blood writes. Heartbeat percussion/music loop, kick thump, whistle, crowd
-  murmur and swell, splatter, goal stinger, UI blips, Bloody Hell power-up stinger. Heartbeat
+  roars, splatter, goal stinger, UI blips, Bloody Hell power-up stinger. Heartbeat
   accelerates during rage (and can intensify near goal). Mute outputs silence (zeros), audio
   frames still returned. No JS samples/assets. Avoid clipping/DC clicks.
+- The crowd is silent until something happens: kick-off, half time, a save, a goal, BLOODY HELL!, sudden death
+  or the end of a match. It then rises and dies away smoothly. No steady noise plays under the match, because it
+  growls and gets tiring; near a goal only the heartbeat quickens.
 - Sounds that happen on the pitch are panned to that side: right of the centre spot is louder on the right.
 - Hits must come through on phones and laptops: a short knock opens each thump, brighter for harder hits.
   The heartbeat gets much less of it, because it plays all match.

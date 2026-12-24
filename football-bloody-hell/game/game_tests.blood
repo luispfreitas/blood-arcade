@@ -264,9 +264,8 @@ test "a rage scramble leaves voices to spare" {
 priv fn check_ears(mut s: State, frames: u32) -> (f32, f32) {
     let left = 0.0f32
     let right = 0.0f32
-    s.crowd_amp = 0
     for _ in 0..frames {
-        let (l, r) = mix_frame(mut s)
+        let (l, r) = mix_frame(mut s, 0)
         left += l.to_f32() * l.to_f32()
         right += r.to_f32() * r.to_f32()
     }
@@ -319,9 +318,8 @@ priv fn check_small_speaker(mut s: State, frames: u32) -> f32 {
     let lower = 0.0f32
     let all = 0.0f32
     let kept = 0.0f32
-    s.crowd_amp = 0
     for _ in 0..frames {
-        let (sample, _) = mix_frame(mut s)
+        let (sample, _) = mix_frame(mut s, 0)
         let x = sample.to_f32()
         low += (x - low) / 32.0
         lower += (x - low - lower) / 32.0
@@ -530,12 +528,78 @@ test "the crowd roars all through a goal celebration, then settles" {
         peak = std.num.max(peak, s.crowd_amp)
         check_tick(mut s, 0)
     }
-    assert peak > 3000 && s.crowd_amp * 3 > peak * 2
+    assert peak > 2700 && s.crowd_amp * 3 > peak * 2
     for _ in 0..KICKOFF_TICKS {
         let _ = audio_fill(mut s, mut buf.view_of_mut())
         check_tick(mut s, 0)
     }
     assert s.crowd_amp * 2 < peak
+}
+
+// Plays the crowd alone for `ticks`. Returns how loud it is and how much it growls: the part of its loudness
+// that flutters roughly 15 to 150 times a second.
+priv fn check_crowd(mut s: State, ticks: u32) -> (f32, f32) {
+    let buf = check_audio()
+    let loud = 0.0f32
+    let growl = 0.0f32
+    let slow = 0.0f32
+    let fast = 0.0f32
+    let frames: u32 = 0
+    s.voices = [Voice {}; 20]
+    s.music_timer = ticks + 1
+    for _ in 0..ticks {
+        let written = audio_fill(mut s, mut buf.view_of_mut())
+        let view = buf.view_of()
+        for i in 0..written {
+            let x = view[i * 2].to_f32().abs()
+            slow += (x - slow) * 0.0029
+            fast += (x - fast) * 0.029
+            loud += x * x
+            growl += (fast - slow) * (fast - slow)
+        }
+        frames += written
+    }
+    ((loud / frames.to_f32()).sqrt(), (growl / frames.to_f32()).sqrt())
+}
+
+test "nothing growls in the background while nothing happens" {
+    for phase in [Phase.Title, .Kickoff, .Play, .HalfTime, .Result, .Paused, .GoldenGoal] {
+        for x in [MID_X, PITCH_L + 30.0] {
+            for rage in [0u32, RAGE_TICKS] {
+                let s = state_init(39)
+                s.phase = phase
+                s.ball = Ball { x, y: MID_Y }
+                s.rage[VAMPIRE] = rage
+                let (loud, growl) = check_crowd(mut s, 60)
+                assert loud < 60.0 && growl < 8.0
+            }
+        }
+    }
+}
+
+test "the crowd's roar is smooth, starts gently and ends in silence" {
+    let s = state_init(40)
+    s.phase = .Goal
+    let _ = check_crowd(mut s, 10)
+    audio_goal(mut s, VAMPIRE)
+    s.voices = [Voice {}; 20]
+    s.music_timer = 2
+    let buf = check_audio()
+    let frames = audio_fill(mut s, mut buf.view_of_mut())
+    let view = buf.view_of()
+    let first = 0.0f32
+    let last = 0.0f32
+    for i in 0u32..200 {
+        first += view[i].to_f32() * view[i].to_f32()
+        last += view[frames * 2 - 1 - i].to_f32() * view[frames * 2 - 1 - i].to_f32()
+    }
+    assert first * 10.0 < last
+    let (loud, growl) = check_crowd(mut s, GOAL_TICKS)
+    assert loud > 900.0 && growl < loud * 0.21
+    s.phase = .Play
+    let _ = check_crowd(mut s, 360)
+    let (left, _) = check_crowd(mut s, 10)
+    assert left == 0.0
 }
 
 test "sounds never draw on the match's random numbers" {
@@ -1724,17 +1788,15 @@ test "wasm ABI exports obey slice, mute, difficulty and latch contracts" {
         if (fv[fi] >> 24) != 255 { bad_alpha += 1 }
     }
     assert nonblank > 10000 && bad_alpha == 0
-    let av = audio.view_of()
-    let audio_sum: i64 = 0
-    for ai in 0..nf * 2 {
-        audio_sum += av[ai].to_i64()
-        if av[ai].to_i64() < 0 { audio_sum -= av[ai].to_i64() }
-    }
-    assert audio_sum > 0
     // audio capacity: shorter buffer writes fewer frames
     let tiny = Vec.filled<i16>(64, 0)
     let nf2 = fbh_step(h, mut frame.view_of_mut(), mut tiny.view_of_mut())
     assert nf2 == 32
+    // The band and the heartbeat start on the second tick.
+    let tv = tiny.view_of()
+    let audio_sum: i64 = 0
+    for ai in 0..nf2 * 2 { audio_sum += tv[ai].to_i64().abs() }
+    assert audio_sum > 0
     // fbh_start_match from title works and latches held confirm
     assert fbh_set_buttons(h, BTN_START) == BTN_START
     assert fbh_start_match(h, 0, 1) == 1
@@ -3351,6 +3413,101 @@ test "both keepers see a shot on the tick it is struck" {
     }
 }
 
+// A shot at 14 pixels a tick, `off` pixels to the side of `team`'s keeper and `ahead` pixels in front of it, as
+// the keeper moves at (vx, vy); vx counts up the pitch. Returns whether the keeper stops it on this tick.
+priv fn check_dive(mode: Mode, team: u32, flipped: bool, ahead: f32, off: f32, vx: f32, vy: f32) -> bool {
+    let s = check_solo_state(mode)
+    if flipped { s.dir = [-s.dir[0], -s.dir[1]] }
+    let d = s.dir[team]
+    let k = player_index(team, KEEPER)
+    s.players[k].x = own_goal_x(s, team) + d * 20.0
+    s.players[k].y = MID_Y
+    s.players[k].vx = d * vx
+    s.players[k].vy = vy
+    s.ball = Ball { x: s.players[k].x + d * ahead, y: MID_Y + off, vx: -d * 14.0, last_team: .Some(other_team(team)) }
+    ball_step(mut s)
+    let stopped = s.ball.owner == .Some(k)
+    assert s.stat_saves[team] == flag(stopped) && s.score == [0u32, 0]
+    stopped
+}
+
+test "against the CPU your keeper stops whatever its dive covers" {
+    for flipped in [false, true] {
+        for side in [-1.0f32, 1.0] {
+            // Wherever in the tick the Heart goes by, up to the ends of the gloves and no farther.
+            for ahead in [0.5f32, 4.0, 7.0, 10.0, 13.5] {
+                assert check_dive(.OnePlayer, VAMPIRE, flipped, ahead, side * 15.5, 0.0, side * 1.2)
+                assert !check_dive(.OnePlayer, VAMPIRE, flipped, ahead, side * 16.5, 0.0, side * 1.2)
+                assert check_dive(.OnePlayer, VAMPIRE, flipped, ahead, side * 9.0, 0.0, 0.0)
+            }
+            // Not on the side it dives away from, nor standing, nor before the Heart gets there.
+            assert !check_dive(.OnePlayer, VAMPIRE, flipped, 7.0, side * 12.0, 0.0, side * -1.2)
+            assert !check_dive(.OnePlayer, VAMPIRE, flipped, 7.0, side * 12.0, 0.0, side * 0.6)
+            assert !check_dive(.OnePlayer, VAMPIRE, flipped, 15.0, side * 12.0, 0.0, side * 1.2)
+            // A keeper stepping out past the Heart still has it, but one cannot reach back for it.
+            assert check_dive(.OnePlayer, VAMPIRE, flipped, -1.0, side * 12.0, 1.5, side * 1.2)
+            assert !check_dive(.OnePlayer, VAMPIRE, flipped, -1.0, side * 12.0, 0.0, side * 1.2)
+            // The CPU's keeper and both keepers of a 2P match have only their hands.
+            assert !check_dive(.OnePlayer, PLASMA, flipped, 7.0, side * 12.0, 0.0, side * 1.2)
+            for team in 0u32..2 { assert !check_dive(.TwoPlayer, team, flipped, 7.0, side * 12.0, 0.0, side * 1.2) }
+        }
+    }
+}
+
+test "a dive meets a slanted shot where it goes by, not where it is" {
+    for (off, vy, is_save) in [(12.0f32, 14.0f32, false), (19.0, -14.0, true)] {
+        let s = check_solo_state(.OnePlayer)
+        s.players[0].x = own_goal_x(s, VAMPIRE) + s.dir[0] * 20.0
+        s.players[0].y = MID_Y
+        s.players[0].vy = 1.2
+        s.ball = Ball { x: s.players[0].x + s.dir[0] * 7.0, y: MID_Y + off, vx: -s.dir[0] * 14.0, vy, last_team: .Some(PLASMA) }
+        ball_step(mut s)
+        assert (s.ball.owner == .Some(0)) == is_save
+    }
+}
+
+test "a dive needs a hard shot, and a keeper who is up and may touch the Heart" {
+    for case in 0u32..4 {
+        let s = check_solo_state(.OnePlayer)
+        s.players[0].x = own_goal_x(s, VAMPIRE) + s.dir[0] * 20.0
+        s.players[0].y = MID_Y
+        s.players[0].vy = 1.2
+        s.ball = Ball { x: s.players[0].x + s.dir[0] * 3.0, y: MID_Y + 12.0, vx: -s.dir[0] * 14.0, last_team: .Some(PLASMA) }
+        if case == 1 { s.ball.vx = -s.dir[0] * 4.5 }
+        if case == 2 { s.players[0].stun = 5 }
+        if case == 3 {
+            s.ball.lock_player = .Some(0)
+            s.ball.lock_ticks = 5
+        }
+        ball_step(mut s)
+        assert (s.ball.owner == .Some(0)) == (case == 0)
+    }
+}
+
+test "your keeper stops most of the CPU's shots, but not all" {
+    for difficulty in [Difficulty.Practice, .Normal, .Brutal] {
+        let saves: u32 = 0
+        let goals: u32 = 0
+        for seed in 0u32..40 {
+            let s = check_play_state(700 + seed, .OnePlayer, difficulty)
+            check_park_players(mut s, s.dir[VAMPIRE] < 0.0)
+            s.players[0].x = own_goal_x(s, VAMPIRE) + s.dir[0] * 18.0
+            s.players[0].y = MID_Y
+            s.players[4].x = own_goal_x(s, VAMPIRE) + s.dir[0] * 150.0
+            s.players[4].y = PITCH_T + 20.0 + (seed % 20).to_f32() * 9.0
+            s.ball = Ball { x: s.players[4].x, y: s.players[4].y, owner: .Some(4), last_team: .Some(PLASMA) }
+            let t: u32 = 0
+            while t < 200 && s.stat_saves[0] + s.score[1] == 0 {
+                check_tick(mut s, 0)
+                t += 1
+            }
+            saves += s.stat_saves[0]
+            goals += s.score[1]
+        }
+        assert saves + goals >= 36 && saves >= goals * 2 && goals >= 4
+    }
+}
+
 test "the scorers run to the corner and the beaten side pulls up, whatever the motion setting" {
     for team in 0u32..2 {
         let s = check_play_state(630, .TwoPlayer, .Normal)
@@ -3469,15 +3626,20 @@ test "keepers of both teams dive the way they are moving at a hard shot" {
             let frame = check_frame()
             render_frame(s, mut frame.view_of_mut())
             let gloves: u32 = 0
+            let farthest = 0.0f32
             for y in 150u32..192 {
                 for x in 240u32..272 {
                     if frame.view_of()[y * FRAME_W + x] == COL_AMBER {
                         gloves += 1
-                        assert (y.to_f32() - 170.0) * side.to_f32() > 9.0
+                        let out = (y.to_f32() - 170.0) * side.to_f32()
+                        assert out > 9.0
+                        farthest = std.num.max(farthest, out)
                     }
                 }
             }
             assert gloves >= 24
+            // The simulation stops shots as far out as the picture shows the gloves.
+            assert (farthest + 1.0 - DIVE_REACH).abs() < 0.001
             // Nobody dives for a slow roller, a shot at the other goal, or one straight at them.
             s.ball.x = 256.0 + d * 15.0
             s.ball.vx = -d * 3.0

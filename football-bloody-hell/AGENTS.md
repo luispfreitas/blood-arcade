@@ -10,7 +10,7 @@ procedural in Blood.
 
 - `game/` — Blood core: `main.blood` (ABI v1 exports), `sim.blood` (fixed-step 60 Hz
   simulation), `render.blood` (framebuffer), `audio.blood` (32768 Hz stereo synth),
-  `types.blood`, `package.blood`, and `game_tests.blood` (120 Blood tests: `test "..." { ... }`,
+  `types.blood`, `package.blood`, and `game_tests.blood` (126 Blood tests: `test "..." { ... }`,
   run with `blood test`).
 - `web/` — static shell: `index.html`, `app.js`, `style.css`, `audio-worklet.js`,
   `audio-fifo.js` (jitter buffer shared by the worklet and the ScriptProcessor fallback),
@@ -120,12 +120,16 @@ node scripts/pacing-test.mjs          # even steps per frame at the right speed,
   (the hop in a goal celebration does). Players may still run then: the simulation never reads the flag.
 - **Sound never affects play:** effects must not draw on `s.rng`. A state field that only sound uses still
   goes into the state hash (`ball.boards_quiet`, for example).
+- **No steady background noise:** the crowd is silent between swells (a player found its old murmur growled).
 - **Seeing the Heart comes first:** `draw_match_screen` draws it after the players, splatter and rage tint. Keep
   its bone rim at 4.5:1 or better against the turf (a test checks both ends, the middle and the moon).
 - **New player poses** go in `draw_pose` and draw through its `Pen`; Vampire FC's rim and the white hit flash
   then come for free. Use `Pen.streak` for speed lines, which get no rim.
 - **Human help stays human:** aim help belongs in `human_shot`, never in `do_shoot`, which CPU players and a
   human's CPU-run teammate share. CPU slides must wind up first (`Player.windup`); human slides start at once.
+- **A dive stops what it covers:** in 1P the human's keeper stops a hard shot anywhere its drawn dive reaches
+  (`dive_onto_ball`); the CPU's keeper and both keepers in 2P only have `KEEPER_REACH`. The picture and the
+  simulation share the `DIVE_*` constants, and a test checks that the gloves end at `DIVE_REACH`.
 - **The teammate is not the CPU opponent:** a human's CPU-run outfielder defends and runs through the `mate_*`
   functions; `ai_support` and `ai_is_chaser` are the CPU side's. People act before CPU-run players
   in `play_step`; otherwise player 2's teammate gets an edge in 2P. After tuning either, check 1P win rates on all

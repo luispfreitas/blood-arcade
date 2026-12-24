@@ -756,6 +756,7 @@ priv fn ball_in_net_step(mut s: State) {
 priv fn ball_step(mut s: State) {
     validate_owner(mut s)
     if s.ball.owner is .None { claim_loose_ball(mut s) }
+    if s.ball.owner is .None { dive_onto_ball(mut s) }
     match s.ball.owner {
         .None => roll_ball(mut s),
         .Some(o) => if s.players[o].is_keeper() { hold_ball(mut s, o) } else { dribble_ball(mut s, o) },
@@ -780,6 +781,30 @@ priv fn claim_loose_ball(mut s: State) {
     }
     s.ball.owner = best
     if best is .Some(i) && s.players[i].is_keeper() { keeper_catch(mut s, i) }
+}
+
+/// Lets the keeper of somebody playing the CPU stop a hard shot wherever its dive is drawn, including one that
+/// would pass it between two ticks. The CPU's keeper has no such help, and in 2P neither has.
+priv fn dive_onto_ball(mut s: State) {
+    for team in 0u32..2 {
+        if !is_human_team(s, team) || !is_ai_team(s, other_team(team)) { continue }
+        let idx = player_index(team, KEEPER)
+        let k = s.players[idx]
+        let b = s.ball
+        let d = s.dir[team]
+        let closing = -b.vx * d
+        if k.stun > 0 || b.is_locked_for(idx) || closing <= DIVE_MIN_SHOT { continue }
+        // The Heart goes by during this tick, or the keeper has just stepped out past it.
+        let ahead = (b.x - k.x) * d
+        if ahead > closing || ahead < -std.num.max(k.vx * d, 0.0) { continue }
+        let off = b.y + b.vy * ahead / closing - k.y
+        let is_diving = k.vy.abs() >= DIVE_MIN_SPEED && off * k.vy > 0.0
+        if off.abs() > (if is_diving { DIVE_REACH } else { KEEPER_REACH }) { continue }
+        s.ball.x = k.x
+        s.ball.y = k.y + off
+        s.ball.owner = .Some(idx)
+        keeper_catch(mut s, idx)
+    }
 }
 
 /// Stops the Heart dead in keeper `idx`'s hands.

@@ -1,5 +1,6 @@
-/// Procedural audio synthesis: 32768 Hz stereo i16 made of a crowd murmur, a small band playing
-/// in time with the heartbeat, and one-shot effects. No samples, no host audio, no heap.
+/// Procedural audio synthesis: 32768 Hz stereo i16 made of a small band playing in time with the
+/// heartbeat, one-shot effects, and a crowd that is silent until something happens. No samples, no
+/// host audio, no heap.
 namespace football_bloody_hell
 
 priv const SIN_TAB: [i32; 256] = [
@@ -29,7 +30,7 @@ priv const TOP_OCTAVE: [u32; 12] = [
 
 /// An envelope at its loudest.
 priv const FULL: i32 = 4096
-/// Loudest the crowd can swell above its resting level.
+/// Loudest the crowd can get.
 priv const CROWD_SWELL_MAX: i32 = 3600
 /// Samples an organ note takes to fade in or out.
 priv const ORGAN_FADE: u32 = 1800
@@ -386,7 +387,7 @@ priv fn audio_tick(mut s: State) {
     let raging = s.is_raging()
     let near_goal = s.phase.is_live()
         && std.num.min((s.ball.x - PITCH_L).abs(), (s.ball.x - PITCH_R).abs()) < 90.0
-    crowd_tick(mut s, raging, near_goal)
+    crowd_tick(mut s)
     tick_down(mut s.music_timer)
     if s.music_timer > 0 { return }
     // Sixteenth notes: 112 beats per minute, 150 during BLOODY HELL!
@@ -407,20 +408,13 @@ priv fn audio_tick(mut s: State) {
     heartbeat(mut s, raging || near_goal)
 }
 
-/// Follows the action, with a slow random waver so the murmur sounds like people.
-priv fn crowd_tick(mut s: State, raging: bool, near_goal: bool) {
-    let base: i32 = match s.phase {
-        .Title => 350,
-        .Kickoff | .Play | .Goal | .GoldenGoal => if near_goal { 1050 } else { 650 },
-        .Paused | .HalfTime => 350,
-        .Result => 600,
-    }
-    if raging { base += 350 }
-    let waver = noise_sample(s.noise_l) * (base >> 4) >> 11
+/// Lets a swell rise and die away. The crowd is silent between swells: steady noise gets tiring over a match,
+/// and the ball is near a goal so often that following it would pulse.
+priv fn crowd_tick(mut s: State) {
     // A goal's roar carries through the celebration; any other swell dies away in about a second.
     s.crowd_swell -= s.crowd_swell >> (if s.phase is .Goal { 8 } else { 6 })
     if s.crowd_swell < 64 { s.crowd_swell = 0 }
-    s.crowd_amp += (base + waver + s.crowd_swell - s.crowd_amp) >> 3
+    s.crowd_amp += (s.crowd_swell - s.crowd_amp) >> 3
 }
 
 /// Lub-dub on every half bar, or on every beat when things get tense.
@@ -511,9 +505,12 @@ priv fn audio_fill(mut s: State, mut audio: [i16]) -> u32 {
     let frames = std.num.min(s.audio_frac / 60, AUDIO_MAX_FRAMES)
     s.audio_frac %= 60
     let written = std.num.min(frames, audio.len().to_u32() / 2)
+    let crowd = s.crowd_amp
     audio_tick(mut s)
+    let rise = s.crowd_amp - crowd
     for frame in 0..frames {
-        let (left, right) = mix_frame(mut s)
+        // Glides to the crowd's new level: jumping there every tick would buzz.
+        let (left, right) = mix_frame(mut s, crowd + rise * frame.to_i32() / frames.to_i32())
         if frame < written {
             audio[frame * 2] = if s.muted { 0 } else { left }
             audio[frame * 2 + 1] = if s.muted { 0 } else { right }
@@ -522,12 +519,12 @@ priv fn audio_fill(mut s: State, mut audio: [i16]) -> u32 {
     written
 }
 
-/// Mixes the crowd and every voice into one stereo frame.
-priv fn mix_frame(mut s: State) -> (i16, i16) {
+/// Mixes the crowd at level `crowd` and every voice into one stereo frame.
+priv fn mix_frame(mut s: State, crowd: i32) -> (i16, i16) {
     s.noise_l = rng_step(s.noise_l)
     s.noise_r = rng_step(s.noise_r)
-    let left = (s.crowd_l.murmur(noise_sample(s.noise_l)) * s.crowd_amp) >> 12
-    let right = (s.crowd_r.murmur(noise_sample(s.noise_r)) * s.crowd_amp) >> 12
+    let left = (s.crowd_l.roar(noise_sample(s.noise_l)) * crowd) >> 13
+    let right = (s.crowd_r.roar(noise_sample(s.noise_r)) * crowd) >> 13
     for v in mut s.voices {
         if v.kind is .None { continue }
         let sample = voice_next(mut v)
@@ -537,11 +534,12 @@ priv fn mix_frame(mut s: State) -> (i16, i16) {
     (master(left), master(right))
 }
 
-/// Keeps the middle of the noise, roughly 80 to 400 Hz: a distant crowd without hiss or rumble.
-priv fn Crowd.murmur(mut c: Crowd, noise: i32) -> i32 {
-    c.low += (noise - c.low) >> 3
-    c.lower += (c.low - c.lower) >> 4
-    c.rumble += (c.lower - c.rumble) >> 6
+/// Keeps the middle of the noise, roughly 300 to 1500 Hz: many voices at once. A narrower or lower band
+/// growls, because its loudness flutters; a higher one hisses.
+priv fn Crowd.roar(mut c: Crowd, noise: i32) -> i32 {
+    c.low += (noise - c.low) >> 2
+    c.lower += (c.low - c.lower) >> 3
+    c.rumble += (c.lower - c.rumble) >> 4
     c.lower - c.rumble
 }
 

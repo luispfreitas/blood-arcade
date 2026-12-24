@@ -85,6 +85,11 @@ priv const CLEARANCE_LOCK: u32 = 14
 priv const CLEARANCE_OVERHEAD: u32 = 6
 // How close the Heart must be for a keeper to catch it or smother a dribbler.
 priv const KEEPER_REACH: f32 = 9.5
+// A keeper dives for a shot coming in faster than this once it moves sideways at least this fast, and this is
+// how far from it the gloves then end.
+priv const DIVE_MIN_SHOT: f32 = 5.0
+priv const DIVE_MIN_SPEED: f32 = 0.7
+priv const DIVE_REACH: f32 = 16.0
 // How close a loose Heart must be for an outfielder to take it.
 priv const CONTROL_REACH: f32 = 10.5
 
