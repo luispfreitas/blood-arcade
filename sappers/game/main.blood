@@ -26,6 +26,7 @@ pub fn sp_start(handle: u64, seed: u32, mut cells: [u8], mut back: [u8]) -> u32 
         let c: [u8] = cells
         let b: [u8] = back
         s.rng = first_rng(seed)
+        s.tick = 0
         s.mode = .Script
         start_match(mut s, mut c, mut b)
         1

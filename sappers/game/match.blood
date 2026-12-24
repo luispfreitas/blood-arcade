@@ -35,6 +35,10 @@ priv fn tick(mut s: State, mut cells: [u8], mut back: [u8]) {
         pause(mut s)
         return
     }
+    if is_taught(s) && menu & BTN_FIRE != 0 {
+        open_title(mut s, mut cells, mut back)
+        return
+    }
     play(mut s, mut cells, mut back)
 }
 
@@ -149,6 +153,14 @@ priv fn start_match(mut s: State, mut cells: [u8], mut back: [u8]) {
     s.is_new_best = false
     s.freeze = 0
     s.shake = 0
+    // Nothing of an earlier match, or the same cavern and buttons would not give the same match.
+    s.world_tick = 0
+    s.melted = 0
+    s.pelted = [0; 2]
+    s.wake_from = [W; 288]
+    s.wake_to = [-1; 288]
+    s.speck_next = 0
+    s.flash_next = 0
     s.magma = magma_start(1)
     for p in mut s.specks { p.life = 0 }
     for f in mut s.flashes { f.life = 0 }
