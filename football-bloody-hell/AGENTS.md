@@ -47,7 +47,7 @@ procedural in Blood.
 
 ## Build & test
 
-Run from the repo root:
+Run from this folder:
 
 ```sh
 scripts/build.sh                      # blood build --release --emit cdylib --target wasm32-unknown-unknown football_bloody_hell.fbh_root -o web/football-bloody-hell.wasm
@@ -98,8 +98,8 @@ node scripts/gamepad-test.mjs         # what made-up pads press, for whom, and w
   real-game transition/mute/Numpad5/touch-start checks are skipped with an explicit note
   (derived from missing wasm exports, not stub quirks). Timing is not asserted (no flaky
   thresholds).
-- Scratch files go in `/tmp/opencode/football-dev/` — never commit scratch outputs or temp
-  fixtures, and never modify files outside this repo.
+- Scratch files go in a temporary folder outside the repository. Never commit them or temp fixtures, and never
+  modify files outside this folder for the sake of this game.
 
 ## Non-negotiable rules
 

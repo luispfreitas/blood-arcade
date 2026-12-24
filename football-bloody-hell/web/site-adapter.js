@@ -1,7 +1,6 @@
 /* Football: Bloody Hell! — optional registration shim for the LF Arcade cartridge registry.
  *
- * Conventions inferred (read-only) from luisfreitas-site/public/shared.js, public/app.js and
- * public/games/snake.js:
+ * The site's conventions, from its shared.js, app.js and games/snake.js:
  *   - shared.js creates window.Arcade = { carts: {}, sfx(), best(key), setBest(key, n), ... }.
  *   - each cartridge registers window.Arcade.carts[id] = { id, label, meta, tagline, color,
  *     bestKey, help, icon (inline SVG string), mount(stage) -> optional cleanup function }.

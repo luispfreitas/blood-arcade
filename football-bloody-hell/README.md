@@ -155,7 +155,7 @@ python3 -m http.server 8080 --directory web
 ./scripts/build.sh
 ```
 
-which runs, from the repo root:
+which runs, from this folder:
 
 ```sh
 blood build --release --emit cdylib --target wasm32-unknown-unknown \
@@ -192,7 +192,7 @@ node scripts/capture-frames.mjs
 
 ## Measured numbers
 
-All figures below come from the committed artifact and commands in this repo (Blood 0.0.19
+All figures below come from the committed artifact and the commands here (Blood 0.0.19
 `#5e13f0cd`, Node v26.14.0, Chromium 159 headless on Linux x86-64). Re-run the commands to
 reproduce them; step timing is hardware-dependent and reported, not asserted.
 
@@ -313,7 +313,7 @@ handle.
 
 ## Site readiness (`window.Arcade.carts`)
 
-This repo is standalone and does **not** modify `luisfreitas-site`. `web/site-adapter.js` is a
+The game is standalone and does **not** modify the site. `web/site-adapter.js` is a
 small optional shim that registers the cartridge when loaded alongside the site's arcade; it is a
 harmless no-op standalone. The intended registry entry follows the existing site cart shape
 (`id`, `label`, `meta`, `tagline`, `color`, `bestKey`, `help`, `icon`, `mount(stage)`):
@@ -506,7 +506,7 @@ the existing `public/shared.js` / `public/app.js` conventions.
   excludes the mute and reduced-motion flags, handle and output buffers, and a 60-tick audio window
   that straddles an `fbh_reset` call is not guaranteed to sum to 32,768.
 - **Site adapter:** `web/site-adapter.js` is a standalone optional iframe-mount shim shaped from
-  reading the site conventions; it was not wired into or tested inside `luisfreitas-site` (no
+  reading the site conventions; it was not wired into or tested inside the site (no
   site files were modified).
 
 ---

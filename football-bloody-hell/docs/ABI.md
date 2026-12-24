@@ -250,7 +250,7 @@ title/result dwell, golden-goal clock, charge ticks) wrap modulo 2^32 without tr
 
 ## Build
 
-From the repo root, with Blood 0.0.19 on `PATH`:
+From the game's folder, with Blood 0.0.19 on `PATH`:
 
 ```sh
 blood build --release --emit cdylib --target wasm32-unknown-unknown \
