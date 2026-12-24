@@ -9,6 +9,7 @@ sound and passes on the buttons. No engine, no libraries, no image or sound file
 | | |
 |---|---|
 | [![Football: Bloody Hell! title screen](football-bloody-hell/docs/screenshots/frame-title.png)](football-bloody-hell/) | **[Football: Bloody Hell!](football-bloody-hell/)**<br>3v3 arcade football, Vampire FC against Plasma FC, with a beating heart for a ball. One or two players, on keyboard, gamepads or a touch screen. |
+| [![Four moments of a day in Bloody Noon](bloody-noon/docs/screenshots/day.png)](bloody-noon/) | **[Bloody Noon](bloody-noon/)** (prototype)<br>You are a vampire and it is morning. Stay in the shade, bite whoever comes close and last until sunset. One player, on keyboard or gamepad. |
 
 ## Play
 
@@ -26,9 +27,9 @@ between them. Run a game's commands from its own folder; its README explains how
 
 ## In an arcade page
 
-A game's `web/` folder works on its own and as a cartridge in an arcade page. For that, `web/site-adapter.js` adds the
-game to `window.Arcade.carts`: a name, a colour, an icon, a line of help and `mount(stage)`, which puts the game into
-the page in a frame and returns a function that takes it out again.
+A finished game's `web/` folder works on its own and as a cartridge in an arcade page. For that, `web/site-adapter.js`
+adds the game to `window.Arcade.carts`: a name, a colour, an icon, a line of help and `mount(stage)`, which puts the
+game into the page in a frame and returns a function that takes it out again.
 
 - The game fills the stage and brings its own touch controls. Its page hides everything else with `?embed=1`.
 - The arcade and the game share one sound setting, `lf_arcade_mute` in `localStorage` (`1` is muted).

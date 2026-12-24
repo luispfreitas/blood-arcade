@@ -1,0 +1,138 @@
+/// The town: rectangles, discs and where one can walk.
+namespace bloody_noon
+
+@overflow(wrap)
+priv fn rng_step(x: u32) -> u32 {
+    let a = if x == 0 { 0x9e3779b9 } else { x }
+    let b = a ^ (a << 13)
+    let c = b ^ (b >> 17)
+    c ^ (c << 5)
+}
+
+priv fn rnd(mut s: State, n: u32) -> u32 {
+    s.rng = rng_step(s.rng)
+    (s.rng >> 7) % n
+}
+
+/// Uniform in 0.0..1.0.
+priv fn rnd_f(mut s: State) -> f32 {
+    s.rng = rng_step(s.rng)
+    (s.rng >> 8).to_f32() * (1.0 / 16777216.0)
+}
+
+priv fn at(x: i32, y: i32) -> u64 { (y * W + x).to_u64() }
+
+priv fn on_map(x: i32, y: i32) -> bool { x >= 0 && x < W && y >= TOP && y < H }
+
+/// Whether the ground is free on a square of half-width `r` round a point.
+priv fn is_free(base: [u8], x: f32, y: f32, r: i32) -> bool {
+    let cx = x.to_i32()
+    let cy = y.to_i32()
+    if x < 0.0 || y < 0.0 { return false }
+    for j in -1i32..=1 {
+        for i in -1i32..=1 {
+            let px = cx + i * r
+            let py = cy + j * r
+            if !on_map(px, py) || base[at(px, py)] != 0 { return false }
+        }
+    }
+    true
+}
+
+/// Whether one can go straight from one point to the other with `r` to spare on both sides.
+priv fn is_clear(base: [u8], x0: f32, y0: f32, x1: f32, y1: f32, r: i32) -> bool {
+    let d = length(x1 - x0, y1 - y0)
+    let steps = (d / 4.0).to_u32() + 1
+    for k in 0..=steps {
+        let f = k.to_f32() / steps.to_f32()
+        if !is_free(base, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, r) { return false }
+    }
+    true
+}
+
+/// Where a step ends up when walls stop it one axis at a time.
+priv fn slide(base: [u8], x: f32, y: f32, dx: f32, dy: f32) -> (f32, f32) {
+    let nx = if is_free(base, x + dx, y, 3) { x + dx } else { x }
+    let ny = if is_free(base, nx, y + dy, 3) { y + dy } else { y }
+    (nx, ny)
+}
+
+priv fn length(x: f32, y: f32) -> f32 { (x * x + y * y).sqrt() }
+
+priv fn block(mut base: [u8], mut mat: [u8], x: i32, y: i32, w: i32, h: i32, tall: u8, kind: u8) {
+    for py in y..y + h {
+        for px in x..x + w {
+            if !on_map(px, py) { continue }
+            let edge = px - x < 2 || py - y < 2 || x + w - px <= 2 || y + h - py <= 2
+            let ridge = py == y + h / 2 || px == x + w / 2
+            base[at(px, py)] = tall
+            mat[at(px, py)] = if edge || ridge { kind + 1 } else { kind }
+        }
+    }
+}
+
+priv fn disc(mut base: [u8], mut mat: [u8], cx: i32, cy: i32, r: i32, tall: u8, kind: u8) {
+    for dy in -r..=r {
+        for dx in -r..=r {
+            let d = dx * dx + dy * dy
+            if d > r * r || !on_map(cx + dx, cy + dy) { continue }
+            base[at(cx + dx, cy + dy)] = tall
+            mat[at(cx + dx, cy + dy)] = if d * 5 < r * r * 2 { kind + 1 } else { kind }
+        }
+    }
+}
+
+/// Whether a rectangle with a margin round it is still bare ground.
+priv fn is_bare(base: [u8], x: i32, y: i32, w: i32, h: i32) -> bool {
+    for py in y..y + h {
+        for px in x..x + w {
+            if !on_map(px, py) || base[at(px, py)] != 0 { return false }
+        }
+    }
+    true
+}
+
+priv fn build_town(mut s: State, mut base: [u8], mut mat: [u8]) {
+    for i in 0..PIXELS {
+        base[i] = 0
+        // Cobbles, so that moving over bare ground can be seen.
+        let x = (i % 512).to_u32()
+        let y = (i / 512).to_u32()
+        let row = y / 8
+        let joint = y % 8 == 0 || (x + (row & 1) * 6) % 12 == 0
+        mat[i] = if joint { MAT_GROUND + 1 } else { MAT_GROUND }
+    }
+    for gy in 0i32..3 {
+        for gx in 0i32..5 {
+            let left = gx * 102 + 2
+            let top = TOP + gy * 90 + 1
+            if gx == 2 && gy == 1 { continue }
+            if rnd(mut s, 100) < 27 { continue }
+            let w = 34 + rnd(mut s, 34).to_i32()
+            let h = 26 + rnd(mut s, 24).to_i32()
+            let x = left + 11 + rnd(mut s, (102 - 22 - w).to_u32()).to_i32()
+            let y = top + 11 + rnd(mut s, (90 - 22 - h).to_u32()).to_i32()
+            let tall = (30 + rnd(mut s, 42)).to_u8()
+            block(mut base, mut mat, x, y, w, h, tall, if rnd(mut s, 3) == 0 { MAT_SLATE } else { MAT_ROOF })
+        }
+    }
+    // The fountain in the middle of the square.
+    disc(mut base, mut mat, 256, 150, 13, 8, MAT_STONE)
+    disc(mut base, mut mat, 256, 150, 9, 6, MAT_WATER)
+    disc(mut base, mut mat, 256, 150, 3, 30, MAT_STONE)
+    for _ in 0..12 {
+        let r = 5 + rnd(mut s, 4).to_i32()
+        let x = 10 + rnd(mut s, 492).to_i32()
+        let y = TOP + 10 + rnd(mut s, 250).to_i32()
+        if is_bare(base, x - r - 9, y - r - 9, 2 * r + 18, 2 * r + 18) {
+            disc(mut base, mut mat, x, y, r, (20 + rnd(mut s, 12)).to_u8(), MAT_TREE)
+        }
+    }
+    for _ in 0..9 {
+        let x = 10 + rnd(mut s, 470).to_i32()
+        let y = TOP + 10 + rnd(mut s, 240).to_i32()
+        if is_bare(base, x - 9, y - 9, 36, 28) {
+            block(mut base, mut mat, x, y, 18, 10, 15, MAT_STALL)
+        }
+    }
+}

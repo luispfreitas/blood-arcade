@@ -1,0 +1,286 @@
+/// The rules of the day, one at a time, on an empty square unless a test builds something.
+namespace bloody_noon
+
+// ---------------------------------------------------------------------------
+// Test helpers
+// ---------------------------------------------------------------------------
+
+/// The pixel buffers that the page owns in the real game.
+priv struct Square {
+    base: Vec<u8>
+    mat: Vec<u8>
+    tall: Vec<u8>
+    shade: Vec<i32>
+}
+
+priv fn empty_square() -> Square {
+    Square {
+        base: Vec.filled<u8>(PIXELS, 0),
+        mat: Vec.filled<u8>(PIXELS, 0),
+        tall: Vec.filled<u8>(PIXELS, 0),
+        shade: Vec.filled<i32>(PIXELS, 0),
+    }
+}
+
+/// A square with a tall wall just left of the vampire, which is where the sun comes up.
+priv fn walled_square() -> Square {
+    let q = empty_square()
+    block(mut q.base, mut q.mat, 200, 60, 40, 200, 70, MAT_ROOF)
+    q
+}
+
+priv fn lonely_vampire() -> State { State { seed: 1, rng: 1 } }
+
+priv fn stand(x: f32, y: f32) -> Person { Person { x, y, to_x: x, to_y: y, mood: .Pause, timer: 100000 } }
+
+priv fn run(mut s: State, mut q: Square, buttons: u32, ticks: u32) {
+    for _ in 0..ticks {
+        s.buttons = buttons
+        tick(mut s, q.base, mut q.tall, mut q.shade)
+    }
+}
+
+/// How many pixels are in the shade, left, right, above and below a point.
+priv fn shade_round(q: Square, cx: i32, cy: i32) -> (u32, u32, u32, u32) {
+    let left: u32 = 0
+    let right: u32 = 0
+    let above: u32 = 0
+    let below: u32 = 0
+    for y in TOP..H {
+        for x in 0..W {
+            if q.tall[at(x, y)] != 0 || q.shade[at(x, y)] <= 0 { continue }
+            if x < cx - 10 { left += 1 }
+            if x > cx + 10 { right += 1 }
+            if y < cy - 10 { above += 1 }
+            if y > cy + 10 { below += 1 }
+        }
+    }
+    (left, right, above, below)
+}
+
+/// The square with one tower in the middle, as the sun lights it at a tick.
+priv fn tower_at(tick: u32) -> Square {
+    let q = empty_square()
+    block(mut q.base, mut q.mat, 246, 140, 20, 20, 50, MAT_ROOF)
+    put_people(lonely_vampire(), q.base, mut q.tall)
+    cast_shadows(q.tall, mut q.shade, sun_at(tick))
+    q
+}
+
+// ---------------------------------------------------------------------------
+// Sun and shade
+// ---------------------------------------------------------------------------
+
+test "shadows fall away from the sun, and it crosses from left to right" {
+    let (left, right, _, _) = shade_round(tower_at(0), 256, 150)
+    assert left == 0 && right > 2000
+    let (_, _, above, below) = shade_round(tower_at(DAY_TICKS / 2), 256, 150)
+    assert above > 200 && below == 0
+    let (west, east, _, _) = shade_round(tower_at(DAY_TICKS), 256, 150)
+    assert west > 2000 && east == 0
+}
+
+test "noon has the least shade of the day" {
+    let (_, right, _, _) = shade_round(tower_at(0), 256, 150)
+    let (_, _, above, _) = shade_round(tower_at(DAY_TICKS / 2), 256, 150)
+    assert above * 5 < right
+}
+
+test "the sun burns and the shade does not" {
+    let out = lonely_vampire()
+    let square = empty_square()
+    run(mut out, mut square, 0, 60)
+    assert out.exposure > 0.99 && out.heat > 0.9
+    let safe = lonely_vampire()
+    let walled = walled_square()
+    run(mut safe, mut walled, 0, 60)
+    assert safe.exposure == 0.0 && safe.heat == 0.0
+    assert safe.blood > BLOOD_START - HUNGER * 60.0 - 0.1
+    assert out.blood < safe.blood - 100.0
+}
+
+test "heat leaves in the shade" {
+    let s = lonely_vampire()
+    s.heat = 1.0
+    let q = walled_square()
+    run(mut s, mut q, 0, 30)
+    assert s.heat == 0.0
+}
+
+test "a person is shade, until they are gone" {
+    let s = lonely_vampire()
+    s.people[0] = stand(244.0, 150.0)
+    let q = empty_square()
+    run(mut s, mut q, 0, 1)
+    assert s.exposure < 0.3
+    s.people[0].mood = .Away
+    s.people[0].timer = 100
+    run(mut s, mut q, 0, 1)
+    assert s.exposure > 0.99
+}
+
+test "at noon a parasol shades more than a person does" {
+    let shaded: [u32; 2] = [0, 0]
+    for k in 0u32..2 {
+        let s = lonely_vampire()
+        s.people[0] = stand(256.0, 150.0)
+        s.people[0].parasol = k == 1
+        let q = empty_square()
+        put_people(s, q.base, mut q.tall)
+        cast_shadows(q.tall, mut q.shade, sun_at(DAY_TICKS / 2))
+        for i in 0..PIXELS { if q.tall[i] == 0 && q.shade[i] > 0 { shaded[k] += 1 } }
+    }
+    assert shaded[1] > shaded[0] * 2
+}
+
+// ---------------------------------------------------------------------------
+// Blood and bites
+// ---------------------------------------------------------------------------
+
+test "hiding all day ends in hunger, not in fire" {
+    let s = lonely_vampire()
+    let q = walled_square()
+    run(mut s, mut q, 0, 1000)
+    assert s.phase is .Ash
+    assert !s.burned
+    assert s.tick.to_f32() > BLOOD_START / HUNGER - 3.0
+}
+
+test "standing in the sun ends in fire" {
+    let s = lonely_vampire()
+    let q = empty_square()
+    run(mut s, mut q, 0, 300)
+    assert s.phase is .Ash
+    assert s.burned
+}
+
+test "a lunge bites, cools and feeds, and the person is gone" {
+    let s = lonely_vampire()
+    s.people[0] = stand(296.0, 150.0)
+    s.heat = 0.8
+    let q = empty_square()
+    run(mut s, mut q, BTN_LUNGE, LUNGE_TICKS)
+    assert s.bites == 1 && s.v.drink > 0
+    assert s.heat == 0.0
+    let before = s.blood
+    run(mut s, mut q, 0, DRINK_TICKS)
+    assert s.blood > before + 150.0
+    assert s.people[0].mood is .Away
+}
+
+test "drinking keeps the sun off" {
+    let s = lonely_vampire()
+    s.people[0] = stand(262.0, 150.0)
+    let q = empty_square()
+    run(mut s, mut q, BTN_LUNGE, 1)
+    assert s.v.drink > 0
+    run(mut s, mut q, 0, DRINK_TICKS - 1)
+    assert s.heat == 0.0
+}
+
+test "holding the button lunges once" {
+    let s = lonely_vampire()
+    let q = walled_square()
+    run(mut s, mut q, BTN_LUNGE, LUNGE_TICKS + LUNGE_REST + 20)
+    assert s.v.lunge == 0 && s.v.rest == 0
+}
+
+test "nobody is aimed at or bitten through a wall" {
+    let s = lonely_vampire()
+    s.v.x = 230.0
+    s.people[0] = stand(270.0, 150.0)
+    let q = empty_square()
+    block(mut q.base, mut q.mat, 244, 60, 12, 200, 70, MAT_ROOF)
+    run(mut s, mut q, BTN_LUNGE, 1)
+    assert s.v.lunge > 0 && s.v.prey is .None
+    run(mut s, mut q, BTN_LUNGE, LUNGE_TICKS)
+    assert s.bites == 0
+    assert s.v.x < 244.0
+}
+
+test "whoever sees a bite runs, whoever is behind a wall does not" {
+    let s = lonely_vampire()
+    s.v.x = 220.0
+    s.people[0] = stand(228.0, 150.0)
+    s.people[1] = stand(220.0, 200.0)
+    s.people[2] = stand(275.0, 150.0)
+    let q = empty_square()
+    block(mut q.base, mut q.mat, 244, 60, 12, 200, 70, MAT_ROOF)
+    run(mut s, mut q, BTN_LUNGE, 1)
+    assert s.bites == 1
+    assert s.people[1].mood is .Flee
+    assert s.people[2].mood is .Pause
+}
+
+// ---------------------------------------------------------------------------
+// Points
+// ---------------------------------------------------------------------------
+
+test "a chain is worth more up to its limit, and it runs out" {
+    let s = lonely_vampire()
+    let q = empty_square()
+    let expected: u32 = 0
+    for k in 1u32..9 {
+        s.people[0] = stand(s.v.x, s.v.y)
+        bite(mut s, q.base, 0)
+        expected += 100 * std.num.min(k, CHAIN_MOST)
+        assert s.score == expected
+    }
+    s.v.drink = 0
+    s.blood = BLOOD_MAX
+    let walled = walled_square()
+    run(mut s, mut walled, 0, CHAIN_TICKS)
+    assert s.chain == 0
+}
+
+test "a bite in the sun pays extra" {
+    let s = lonely_vampire()
+    let q = empty_square()
+    s.exposure = 1.0
+    s.people[0] = stand(s.v.x, s.v.y)
+    bite(mut s, q.base, 0)
+    assert s.score == 100 + DARING_POINTS && s.daring == 1
+}
+
+test "sunset ends the day and doubles the points" {
+    let s = lonely_vampire()
+    s.tick = DAY_TICKS - 1
+    s.score = 700
+    let q = empty_square()
+    run(mut s, mut q, 0, 1)
+    assert s.phase is .Night
+    assert s.score == 1400
+    run(mut s, mut q, 0, 5)
+    assert s.score == 1400 && s.tick == DAY_TICKS
+}
+
+// ---------------------------------------------------------------------------
+// The town
+// ---------------------------------------------------------------------------
+
+priv fn town_sum(seed: u32) -> u64 {
+    let s = State { seed, rng: rng_step(seed) }
+    let q = empty_square()
+    build_town(mut s, mut q.base, mut q.mat)
+    let sum: u64 = 0
+    for i in 0..PIXELS { sum = (sum * 31 + q.base[i].to_u64()) % 1000000007 }
+    sum
+}
+
+test "a seed always builds the same town, and another seed another one" {
+    assert town_sum(7) == town_sum(7)
+    assert town_sum(7) != town_sum(8)
+}
+
+test "nobody starts inside a wall, and the vampire starts in the shade" {
+    for seed in 1u32..13 {
+        let s = State { seed, rng: rng_step(seed) }
+        let q = empty_square()
+        build_town(mut s, mut q.base, mut q.mat)
+        populate(mut s, q.base)
+        assert is_free(q.base, s.v.x, s.v.y, 3)
+        run(mut s, mut q, 0, 1)
+        assert s.exposure == 0.0
+        for p in s.people { assert p.mood is .Away || is_free(q.base, p.x, p.y, 3) }
+    }
+}

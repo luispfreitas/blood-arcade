@@ -1,0 +1,415 @@
+/// One day in the life of a vampire who got up too early.
+namespace bloody_noon
+
+priv fn populate(mut s: State, base: [u8]) {
+    for i in 0..PEOPLE {
+        for _ in 0..200 {
+            let x = 6.0 + rnd_f(mut s) * 500.0
+            let y = 22.0 + rnd_f(mut s) * 260.0
+            if is_free(base, x, y, 5) && length(x - s.v.x, y - s.v.y) > 60.0 {
+                s.people[i] = new_person(mut s, x, y)
+                break
+            }
+        }
+    }
+    // The day starts in a shadow that stays for the first few seconds.
+    for _ in 0..2000 {
+        let x = 20.0 + rnd_f(mut s) * 472.0
+        let y = 30.0 + rnd_f(mut s) * 240.0
+        if !is_free(base, x, y, 6) { continue }
+        s.v.x = x
+        s.v.y = y
+        if is_covered(base, x, y, sun_at(0)) && is_covered(base, x, y, sun_at(START_SHADE_TICKS)) { break }
+    }
+}
+
+/// Whether the town alone keeps the sun off everything within 6 pixels of a point.
+priv fn is_covered(base: [u8], x: f32, y: f32, sun: Sun) -> bool {
+    for j in -1i32..=1 {
+        for i in -1i32..=1 {
+            if !is_behind(base, x + i.to_f32() * 6.0, y + j.to_f32() * 6.0, sun) { return false }
+        }
+    }
+    true
+}
+
+/// Looks from the ground towards the sun for something tall enough to be in the way.
+priv fn is_behind(base: [u8], x: f32, y: f32, sun: Sun) -> bool {
+    for d in 1i32..W {
+        let px = (x - sun.dx * d.to_f32()).to_i32()
+        let py = (y - sun.dy * d.to_f32()).to_i32()
+        if !on_map(px, py) { return false }
+        if base[at(px, py)].to_f32() > sun.drop * d.to_f32() + 1.0 { return true }
+    }
+    false
+}
+
+priv fn new_person(mut s: State, x: f32, y: f32) -> Person {
+    let parasol = rnd(mut s, PARASOL_ONE_IN) == 0
+    let pace = if parasol { 0.38 } else { 0.42 + rnd_f(mut s) * 0.3 }
+    let timer = 20 + rnd(mut s, 90)
+    let look = rnd(mut s, 1000)
+    Person { x, y, to_x: x, to_y: y, pace, mood: .Pause, timer, parasol, look }
+}
+
+/// The sun at a tick: it comes up on the left, stands highest at the bottom of the screen and goes down on
+/// the right.
+priv fn sun_at(tick: u32) -> Sun {
+    let f = 0.05 + 0.9 * (tick.to_f32() / DAY_TICKS.to_f32())
+    let turn = f * 3.14159265
+    let up = turn.sin() * NOON_HEIGHT.sin()
+    let gx = turn.cos()
+    let gy = -(turn.sin() * NOON_HEIGHT.cos())
+    let g = length(gx, gy)
+    Sun { dx: gx / g, dy: gy / g, drop: std.num.max(up, 0.02) / g }
+}
+
+/// Casts every shadow in one pass away from the sun. `shade` is the height below which a pixel is dark.
+@overflow(wrap)
+priv fn cast_shadows(tall: [u8], mut shade: [i32], sun: Sun) {
+    let vert = sun.dy.abs() >= sun.dx.abs()
+    let main = if vert { sun.dy } else { sun.dx }
+    let side = if vert { sun.dx } else { sun.dy }
+    let step: i32 = if main > 0.0 { 1 } else { -1 }
+    let shear = (side / main.abs() * 65536.0).to_i32()
+    let drop = (sun.drop / main.abs() * 256.0).to_i32()
+    let major = if vert { H } else { W }
+    let minor = if vert { W } else { H }
+    let mstride = if vert { W } else { 1 }
+    let nstride = if vert { 1 } else { W }
+    for a in 0..major {
+        let m = if step > 0 { a } else { major - 1 - a }
+        // Keeps the sideways remainder exact over the whole sweep.
+        let off = ((a * shear) >> 16) - (((a - 1) * shear) >> 16)
+        for b in 0..minor {
+            let i = (m * mstride + b * nstride).to_u64()
+            let sh: i32 = 0
+            let pb = b - off
+            if a > 0 && pb >= 0 && pb < minor {
+                let j = ((m - step) * mstride + pb * nstride).to_u64()
+                let hj = tall[j].to_i32() << 8
+                let sj = shade[j]
+                sh = (if hj > sj { hj } else { sj }) - drop
+            }
+            shade[i] = sh
+        }
+    }
+}
+
+priv fn put_people(s: State, base: [u8], mut tall: [u8]) {
+    for i in 0..PIXELS { tall[i] = base[i] }
+    for p in s.people {
+        if p.mood is .Away { continue }
+        let r: i32 = if p.parasol && !(p.mood is .Bitten) { 8 } else { 3 }
+        let height = if r == 8 { PARASOL_TALL } else { PERSON_TALL }
+        let cx = p.x.to_i32()
+        let cy = p.y.to_i32()
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if dx * dx + dy * dy > r * r + 2 || !on_map(cx + dx, cy + dy) { continue }
+                let k = at(cx + dx, cy + dy)
+                if tall[k] < height { tall[k] = height }
+            }
+        }
+    }
+}
+
+priv fn puff(mut s: State, x: f32, y: f32, vx: f32, vy: f32, life: u32, color: u32) {
+    s.particles[s.p_next] = Particle { x, y, vx, vy, life, color }
+    s.p_next = (s.p_next + 1) % PARTICLES
+}
+
+priv fn burst(mut s: State, x: f32, y: f32, count: u32, speed: f32, color: u32) {
+    for _ in 0..count {
+        let a = rnd_f(mut s) * 6.2831853
+        let v = speed * (0.3 + rnd_f(mut s))
+        let life = 14 + rnd(mut s, 18)
+        puff(mut s, x, y, a.cos() * v, a.sin() * v, life, color)
+    }
+}
+
+priv fn tick(mut s: State, base: [u8], mut tall: [u8], mut shade: [i32]) {
+    s.events = 0
+    for p in mut s.particles {
+        if p.life == 0 { continue }
+        p.life -= 1
+        p.x += p.vx
+        p.y += p.vy
+        p.vx *= 0.93
+        p.vy *= 0.93
+    }
+    for u in mut s.popups { if u.life > 0 { u.life -= 1 } }
+    if s.phase is .Day {
+        s.tick += 1
+        move_vampire(mut s, base)
+    } else {
+        s.after += 1
+    }
+    move_people(mut s, base)
+    put_people(s, base, mut tall)
+    cast_shadows(tall, mut shade, sun_at(s.tick))
+    if s.phase is .Day { feel_the_sun(mut s, tall, shade) }
+    s.held = s.buttons
+}
+
+priv fn move_vampire(mut s: State, base: [u8]) {
+    if s.v.rest > 0 { s.v.rest -= 1 }
+    if s.chain_left > 0 {
+        s.chain_left -= 1
+        if s.chain_left == 0 { s.chain = 0 }
+    }
+    if s.v.drink > 0 {
+        drink(mut s)
+        return
+    }
+    let b = s.buttons
+    let ix: f32 = (if b & BTN_RIGHT != 0 { 1.0 } else { 0.0 }) - (if b & BTN_LEFT != 0 { 1.0 } else { 0.0 })
+    let iy: f32 = (if b & BTN_DOWN != 0 { 1.0 } else { 0.0 }) - (if b & BTN_UP != 0 { 1.0 } else { 0.0 })
+    let l = length(ix, iy)
+    if l > 0.0 && s.v.lunge == 0 {
+        s.v.face_x = ix / l
+        s.v.face_y = iy / l
+    }
+    if b & BTN_LUNGE != 0 && s.held & BTN_LUNGE == 0 && s.v.rest == 0 && s.v.lunge == 0 {
+        s.v.lunge = LUNGE_TICKS
+        s.v.prey = pick_prey(s, base)
+        s.events |= EV_LUNGE
+    }
+    if s.v.lunge > 0 {
+        lunge(mut s, base)
+        return
+    }
+    if l > 0.0 {
+        let (x, y) = slide(base, s.v.x, s.v.y, ix / l * WALK_SPEED, iy / l * WALK_SPEED)
+        s.v.x = x
+        s.v.y = y
+    }
+}
+
+/// The person a lunge goes for: near, roughly ahead and not behind a wall.
+priv fn pick_prey(s: State, base: [u8]) -> Option<u32> {
+    let best: Option<u32> = .None
+    let best_cost: f32 = 1.0e9
+    for i in 0..PEOPLE {
+        let p = s.people[i]
+        if p.mood is .Away | .Bitten { continue }
+        let dx = p.x - s.v.x
+        let dy = p.y - s.v.y
+        let d = length(dx, dy)
+        if d > LUNGE_AIM { continue }
+        let ahead = (dx * s.v.face_x + dy * s.v.face_y) / std.num.max(d, 0.1)
+        if ahead < 0.35 && d > 18.0 { continue }
+        let cost = d * (1.7 - ahead)
+        if cost < best_cost && is_clear(base, s.v.x, s.v.y, p.x, p.y, 1) {
+            best = .Some(i)
+            best_cost = cost
+        }
+    }
+    best
+}
+
+priv fn lunge(mut s: State, base: [u8]) {
+    s.v.lunge -= 1
+    if s.v.lunge == 0 { s.v.rest = LUNGE_REST }
+    if s.v.prey is .Some(i) {
+        let dx = s.people[i].x - s.v.x
+        let dy = s.people[i].y - s.v.y
+        let d = length(dx, dy)
+        if d > 0.5 {
+            s.v.face_x = dx / d
+            s.v.face_y = dy / d
+        }
+    }
+    for _ in 0..2 {
+        let (x, y) = slide(base, s.v.x, s.v.y, s.v.face_x * LUNGE_SPEED * 0.5, s.v.face_y * LUNGE_SPEED * 0.5)
+        s.v.x = x
+        s.v.y = y
+        for i in 0..PEOPLE {
+            let p = s.people[i]
+            if p.mood is .Away | .Bitten { continue }
+            if length(p.x - s.v.x, p.y - s.v.y) < BITE_REACH {
+                bite(mut s, base, i)
+                return
+            }
+        }
+    }
+}
+
+priv fn bite(mut s: State, base: [u8], i: u32) {
+    let is_daring = s.exposure > 0.5
+    s.v.lunge = 0
+    s.v.rest = 0
+    s.v.drink = DRINK_TICKS
+    // Fresh blood cools: a vampire can cross the sun from one bite to the next.
+    s.heat = 0.0
+    s.v.prey = .Some(i)
+    s.people[i].mood = .Bitten
+    s.chain = std.num.min(s.chain + 1, CHAIN_MOST)
+    s.chain_left = CHAIN_TICKS
+    s.bites += 1
+    let points = 100 * s.chain + (if is_daring { DARING_POINTS } else { 0 })
+    if is_daring {
+        s.daring += 1
+        s.events |= EV_DARING
+    }
+    s.score += points
+    s.popups[s.u_next] = Popup { x: s.v.x.to_i32(), y: s.v.y.to_i32() - 12, points, life: 60, daring: is_daring }
+    s.u_next = (s.u_next + 1) % POPUPS
+    s.events |= EV_BITE
+    burst(mut s, s.people[i].x, s.people[i].y, 12, 1.4, 0xff2818d8)
+    // Whoever sees it runs.
+    for k in 0..PEOPLE {
+        let p = s.people[k]
+        if !(p.mood is .Walk | .Pause) { continue }
+        if length(p.x - s.v.x, p.y - s.v.y) > SCREAM_RANGE { continue }
+        if !is_clear(base, s.v.x, s.v.y, p.x, p.y, 0) { continue }
+        s.people[k].mood = .Flee
+        s.people[k].timer = FLEE_TICKS + rnd(mut s, 60)
+        s.events |= EV_SCREAM
+    }
+}
+
+priv fn drink(mut s: State) {
+    s.v.drink -= 1
+    s.blood = std.num.min(s.blood + BITE_BLOOD / DRINK_TICKS.to_f32(), BLOOD_MAX)
+    if s.v.drink > 0 { return }
+    if s.v.prey is .Some(i) {
+        s.people[i].mood = .Away
+        s.people[i].timer = NEXT_PERSON_TICKS + rnd(mut s, 120)
+        s.stains[s.s_next] = Stain { x: s.people[i].x.to_i32(), y: s.people[i].y.to_i32(), r: 4 + rnd(mut s, 3).to_i32() }
+        s.s_next = (s.s_next + 1) % STAINS
+    }
+    s.v.prey = .None
+}
+
+priv fn move_people(mut s: State, base: [u8]) {
+    for i in 0..PEOPLE {
+        let p = s.people[i]
+        match p.mood {
+            .Bitten => {}
+            .Away => {
+                if p.timer > 0 {
+                    s.people[i].timer = p.timer - 1
+                } else {
+                    walk_in(mut s, base, i)
+                }
+            }
+            .Pause => {
+                if p.timer > 0 {
+                    s.people[i].timer = p.timer - 1
+                } else {
+                    pick_way(mut s, base, i)
+                }
+            }
+            .Walk => {
+                let dx = p.to_x - p.x
+                let dy = p.to_y - p.y
+                let d = length(dx, dy)
+                if d < 2.0 {
+                    s.people[i].mood = .Pause
+                    s.people[i].timer = 20 + rnd(mut s, 160)
+                    continue
+                }
+                let (x, y) = slide(base, p.x, p.y, dx / d * p.pace, dy / d * p.pace)
+                if x == p.x && y == p.y {
+                    s.people[i].mood = .Pause
+                    s.people[i].timer = 10
+                }
+                s.people[i].x = x
+                s.people[i].y = y
+            }
+            .Flee => {
+                let dx = p.x - s.v.x
+                let dy = p.y - s.v.y
+                let d = std.num.max(length(dx, dy), 0.1)
+                // Away from the vampire, with a turn to one side that differs per person and gets them round walls.
+                let turn: f32 = if p.look & 1 == 0 { 0.5 } else { -0.5 }
+                let fx = dx / d - dy / d * turn
+                let fy = dy / d + dx / d * turn
+                let f = length(fx, fy)
+                let (x, y) = slide(base, p.x, p.y, fx / f * FLEE_SPEED, fy / f * FLEE_SPEED)
+                s.people[i].x = x
+                s.people[i].y = y
+                if x == p.x && y == p.y { s.people[i].look = p.look + 1 }
+                s.people[i].timer = p.timer - 1
+                if p.timer <= 1 {
+                    s.people[i].mood = .Pause
+                    s.people[i].timer = 30
+                }
+            }
+        }
+    }
+}
+
+priv fn pick_way(mut s: State, base: [u8], i: u32) {
+    let p = s.people[i]
+    for _ in 0..8 {
+        let a = rnd_f(mut s) * 6.2831853
+        let d = 40.0 + rnd_f(mut s) * 130.0
+        let x = p.x + a.cos() * d
+        let y = p.y + a.sin() * d
+        if is_clear(base, p.x, p.y, x, y, 4) {
+            s.people[i].to_x = x
+            s.people[i].to_y = y
+            s.people[i].mood = .Walk
+            return
+        }
+    }
+    s.people[i].timer = 30
+}
+
+/// Someone new comes in from the edge of town, out of the vampire's reach.
+priv fn walk_in(mut s: State, base: [u8], i: u32) {
+    let along = rnd_f(mut s)
+    let side = rnd(mut s, 4)
+    let x = if side == 0 { 5.0 } else if side == 1 { 506.0 } else { 6.0 + along * 500.0 }
+    let y = if side == 2 { 21.0 } else if side == 3 { 282.0 } else { 22.0 + along * 260.0 }
+    if is_free(base, x, y, 4) && length(x - s.v.x, y - s.v.y) > 110.0 {
+        s.people[i] = new_person(mut s, x, y)
+        s.people[i].timer = 0
+    }
+}
+
+/// How much of the vampire the sun reaches, and what that costs. The same shadows are drawn on the screen.
+priv fn feel_the_sun(mut s: State, tall: [u8], shade: [i32]) {
+    let lit: u32 = 0
+    for j in -1i32..=1 {
+        for i in -1i32..=1 {
+            let x = std.num.clamp(s.v.x.to_i32() + i * 3, 0, W - 1)
+            let y = std.num.clamp(s.v.y.to_i32() + j * 3, TOP, H - 1)
+            let k = at(x, y)
+            if tall[k] == 0 && shade[k] <= 0 { lit += 1 }
+        }
+    }
+    s.exposure = lit.to_f32() / 9.0
+    let hunger = HUNGER
+    let burn: f32 = 0.0
+    if s.v.drink > 0 {
+        burn = 0.0
+    } else if lit > 1 {
+        s.heat = std.num.min(s.heat + HEAT_UP * s.exposure, 1.0)
+        burn = s.exposure * (SUN_FIRST + SUN_HOT * s.heat * s.heat)
+        if s.tick % 3 == 0 {
+            let vx = (rnd_f(mut s) - 0.5) * 0.7
+            let color: u32 = if s.heat > 0.5 { 0xff30a0ff } else { 0xffb0b0b8 }
+            puff(mut s, s.v.x + vx * 6.0, s.v.y - 3.0, vx, -0.7, 18, color)
+        }
+    } else {
+        s.heat = std.num.max(s.heat - HEAT_DOWN, 0.0)
+    }
+    s.blood -= hunger + burn
+    if s.tick == DAY_TICKS / 2 { s.events |= EV_NOON }
+    if s.blood <= 0.0 {
+        s.blood = 0.0
+        s.burned = burn > hunger
+        s.phase = .Ash
+        s.events |= EV_ASH
+        burst(mut s, s.v.x, s.v.y, 40, 2.2, 0xff90a0b0)
+        burst(mut s, s.v.x, s.v.y, 16, 1.4, 0xff2878ff)
+    } else if s.tick >= DAY_TICKS {
+        s.phase = .Night
+        // Whoever sees the sun go down takes home double.
+        s.score *= 2
+        s.events |= EV_NIGHT
+    }
+}

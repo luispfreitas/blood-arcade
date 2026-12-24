@@ -1,0 +1,181 @@
+/// Records and tuning. Everything that decides how the day feels is in this file.
+namespace bloody_noon
+
+priv const W: i32 = 512
+priv const H: i32 = 288
+priv const PIXELS: u64 = 147456
+/// Rows the meters cover. The town starts below them.
+priv const TOP: i32 = 16
+
+/// Two minutes at 60 Hz.
+priv const DAY_TICKS: u32 = 7200
+/// The sun's height at noon, in radians (60 degrees).
+priv const NOON_HEIGHT: f32 = 1.05
+
+/// The vampire's first shadow lasts at least this long.
+priv const START_SHADE_TICKS: u32 = 300
+
+priv const BLOOD_MAX: f32 = 1000.0
+priv const BLOOD_START: f32 = 700.0
+/// Blood lost per tick by just being up.
+priv const HUNGER: f32 = 0.85
+/// Blood lost per tick in full sun: at first, and what a hot vampire loses on top.
+priv const SUN_FIRST: f32 = 0.8
+priv const SUN_HOT: f32 = 4.8
+/// Heat gained per tick in full sun and lost per tick in the shade. At 1 the vampire is burning.
+priv const HEAT_UP: f32 = 0.018
+priv const HEAT_DOWN: f32 = 0.045
+priv const BITE_BLOOD: f32 = 260.0
+
+priv const WALK_SPEED: f32 = 1.5
+priv const LUNGE_SPEED: f32 = 4.2
+priv const LUNGE_TICKS: u32 = 10
+priv const LUNGE_REST: u32 = 26
+priv const LUNGE_AIM: f32 = 52.0
+priv const BITE_REACH: f32 = 8.0
+priv const DRINK_TICKS: u32 = 20
+
+/// How many people the town holds. It matches the array length in State.
+priv const PEOPLE: u32 = 24
+/// One person in this many carries a parasol.
+priv const PARASOL_ONE_IN: u32 = 5
+priv const PERSON_TALL: u8 = 11
+priv const PARASOL_TALL: u8 = 15
+priv const FLEE_SPEED: f32 = 1.12
+priv const FLEE_TICKS: u32 = 170
+/// How far away a bite is noticed by whoever can see it.
+priv const SCREAM_RANGE: f32 = 95.0
+priv const NEXT_PERSON_TICKS: u32 = 120
+/// Points on top for a bite in the sun.
+priv const DARING_POINTS: u32 = 200
+priv const CHAIN_MOST: u32 = 5
+priv const CHAIN_TICKS: u32 = 420
+
+priv const BTN_UP: u32 = 1
+priv const BTN_DOWN: u32 = 2
+priv const BTN_LEFT: u32 = 4
+priv const BTN_RIGHT: u32 = 8
+priv const BTN_LUNGE: u32 = 16
+
+// What happened in the last tick, for the page's sounds.
+priv const EV_LUNGE: u32 = 1
+priv const EV_BITE: u32 = 2
+priv const EV_SCREAM: u32 = 4
+priv const EV_NOON: u32 = 8
+priv const EV_ASH: u32 = 16
+priv const EV_NIGHT: u32 = 32
+priv const EV_DARING: u32 = 64
+
+// Materials, two shades of each.
+priv const MAT_GROUND: u8 = 0
+priv const MAT_ROOF: u8 = 2
+priv const MAT_SLATE: u8 = 4
+priv const MAT_TREE: u8 = 6
+priv const MAT_STALL: u8 = 8
+priv const MAT_STONE: u8 = 10
+priv const MAT_WATER: u8 = 12
+
+// Pool sizes. They match the array lengths in State.
+priv const PARTICLES: u32 = 64
+priv const STAINS: u32 = 24
+priv const POPUPS: u32 = 6
+
+@derive(Copy, Eq)
+pub enum Phase { Day, Ash, Night }
+
+pub fn Phase.id(p: Phase) -> i32 {
+    match p {
+        .Day => 0,
+        .Ash => 1,
+        .Night => 2,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Mood { Away, Walk, Pause, Flee, Bitten }
+
+pub fn Mood.id(m: Mood) -> i32 {
+    match m {
+        .Away => 0,
+        .Walk => 1,
+        .Pause => 2,
+        .Flee => 3,
+        .Bitten => 4,
+    }
+}
+
+@derive(Copy)
+pub struct Person {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    to_x: f32 = 0.0
+    to_y: f32 = 0.0
+    pace: f32 = 0.5
+    mood: Mood = .Away
+    timer: u32 = 0
+    parasol: bool = false
+    look: u32 = 0
+}
+
+@derive(Copy)
+pub struct Vampire {
+    x: f32 = 256.0
+    y: f32 = 150.0
+    face_x: f32 = 1.0
+    face_y: f32 = 0.0
+    lunge: u32 = 0
+    rest: u32 = 0
+    drink: u32 = 0
+    prey: Option<u32> = .None
+}
+
+@derive(Copy)
+pub struct Particle {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    life: u32 = 0
+    color: u32 = 0
+}
+
+@derive(Copy)
+pub struct Stain { x: i32 = 0, y: i32 = 0, r: i32 = 0 }
+
+@derive(Copy)
+pub struct Popup { x: i32 = 0, y: i32 = 0, points: u32 = 0, life: u32 = 0, daring: bool = false }
+
+pub struct State {
+    seed: u32
+    rng: u32
+    tick: u32 = 0
+    phase: Phase = .Day
+    after: u32 = 0
+    buttons: u32 = 0
+    held: u32 = 0
+    events: u32 = 0
+    v: Vampire = Vampire {}
+    people: [Person; 24] = [Person {}; 24]
+    blood: f32 = BLOOD_START
+    heat: f32 = 0.0
+    /// Share of the vampire that is in the sun, 0 to 1.
+    exposure: f32 = 0.0
+    score: u32 = 0
+    chain: u32 = 0
+    chain_left: u32 = 0
+    bites: u32 = 0
+    /// Bites taken in the sun.
+    daring: u32 = 0
+    /// Whether the last of the blood went to the sun rather than to hunger.
+    burned: bool = false
+    particles: [Particle; 64] = [Particle {}; 64]
+    p_next: u32 = 0
+    stains: [Stain; 24] = [Stain {}; 24]
+    s_next: u32 = 0
+    popups: [Popup; 6] = [Popup {}; 6]
+    u_next: u32 = 0
+}
+
+/// Which way shadows fall, and how much height they lose per pixel along the ground.
+@derive(Copy)
+pub struct Sun { dx: f32, dy: f32, drop: f32 }

@@ -1,0 +1,88 @@
+/// Bloody Noon: what the page and the bots may call. The page owns the four pixel buffers.
+namespace bloody_noon
+
+@export("bn_create")
+pub fn bn_create() -> u64 { std.hot.box_new(State { seed: 1, rng: 1 }) }
+
+/// Starts a new day in the town that belongs to `seed`.
+@export("bn_reset")
+pub fn bn_reset(handle: u64, seed: u32, mut base: [u8], mut mat: [u8]) -> u32 {
+    if base.len() != PIXELS || mat.len() != PIXELS { return 0 }
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        let heights: [u8] = base
+        let kinds: [u8] = mat
+        s = State { seed, rng: rng_step(seed.wrapping_mul(2654435761) ^ 0x5bd1e995) }
+        build_town(mut s, mut heights, mut kinds)
+        populate(mut s, heights)
+        1
+    })
+}
+
+/// One tick with these buttons held: up 1, down 2, left 4, right 8, lunge 16. Returns what happened, as the EV_*
+/// bits. Fills `tall` (heights with people) and `shade` (shadow height over every pixel).
+@export("bn_step")
+pub fn bn_step(handle: u64, buttons: u32, base: [u8], mut tall: [u8], mut shade: [i32]) -> u32 {
+    if base.len() != PIXELS || tall.len() != PIXELS || shade.len() != PIXELS { return 0 }
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        let heights: [u8] = tall
+        let shadows: [i32] = shade
+        s.buttons = buttons
+        tick(mut s, base, mut heights, mut shadows)
+        s.events
+    })
+}
+
+@export("bn_draw")
+pub fn bn_draw(handle: u64, tall: [u8], mat: [u8], shade: [i32], mut frame: [u32]) -> u32 {
+    if frame.len() != PIXELS || tall.len() != PIXELS || mat.len() != PIXELS || shade.len() != PIXELS { return 0 }
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        let pixels: [u32] = frame
+        draw(s, tall, mat, shade, mut pixels)
+        1
+    })
+}
+
+/// One number about the day. In order: phase (0 day, 1 ash, 2 night), tick, blood, heat, score, chain, bites,
+/// exposure, x and y (times 16), ticks until the next lunge, ticks left of a drink, whether it was the sun that
+/// killed, bites in the sun. Heat and exposure are out of 1000.
+@export("bn_get")
+pub fn bn_get(handle: u64, what: u32) -> i32 {
+    std.hot.with_box<State, i32>(handle, |s: State| -> i32 {
+        match what {
+            0 => s.phase.id(),
+            1 => s.tick.to_i32(),
+            2 => s.blood.to_i32(),
+            3 => (s.heat * 1000.0).to_i32(),
+            4 => s.score.to_i32(),
+            5 => s.chain.to_i32(),
+            6 => s.bites.to_i32(),
+            7 => (s.exposure * 1000.0).to_i32(),
+            8 => (s.v.x * 16.0).to_i32(),
+            9 => (s.v.y * 16.0).to_i32(),
+            10 => s.v.rest.to_i32(),
+            11 => s.v.drink.to_i32(),
+            12 => if s.burned { 1 } else { 0 },
+            13 => s.daring.to_i32(),
+            _ => 0,
+        }
+    })
+}
+
+/// One number about a person: mood (0 away, 1 walk, 2 pause, 3 flee, 4 bitten), x and y (times 16), parasol.
+@export("bn_person")
+pub fn bn_person(handle: u64, index: u32, what: u32) -> i32 {
+    std.hot.with_box<State, i32>(handle, |s: State| -> i32 {
+        if index >= PEOPLE { return 0 }
+        let p = s.people[index]
+        match what {
+            0 => p.mood.id(),
+            1 => (p.x * 16.0).to_i32(),
+            2 => (p.y * 16.0).to_i32(),
+            _ => if p.parasol { 1 } else { 0 },
+        }
+    })
+}
+
+/// Keep-alive root for the cdylib export set.
+@export("bn_root")
+pub fn bn_root(x: u64) -> u64 { x }
