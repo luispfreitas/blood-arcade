@@ -167,10 +167,11 @@ priv fn draw_valley(s: State, mut frame: [u32]) {
         colors[SKIN_WINDOW.to_u32() * LIGHTS + l] = rgb(255, 204, 104)
         colors[(SKIN_COUNT + SKIN_WINDOW.to_u32()) * LIGHTS + l] = rgb(236, 206, 140)
     }
+    // The far hills end under the moon.
     let far: [u32; 512] = [0; 512]
     let near: [u32; 512] = [0; 512]
     for x in 0..VIEW_W {
-        far[x] = 206 - ridge(x.to_f32() + s.cam * 0.12, 92.0, s.valley.to_f32() * 0.7).to_u32()
+        far[x] = 206 - ridge(x.to_f32() + s.cam * 0.12, 64.0, s.valley.to_f32() * 0.7).to_u32()
         near[x] = 214 - ridge(x.to_f32() + s.cam * 0.3 + 300.0, 52.0, s.valley.to_f32() * 1.3).to_u32()
     }
     draw_cells(
@@ -265,14 +266,14 @@ priv fn draw_stars(s: State, mut frame: [u32], cam: u32, far: [u32; 512], near: 
     if dawn > 150 { return }
     let r = s.valley.wrapping_mul(2654435761) ^ 0x2545f491
     let sway = cam / 24
-    // The moon stands on the upper left, where the light on the trees comes from.
+    // The moon stands on the upper left, where the light on the trees comes from: over the hills, under the messages.
     let mx = 62 - sway.to_i32() / 3
     for dy in -11i32..=11 {
         for dx in -11i32..=11 {
             let d = dx * dx + dy * dy
             if d > 122 { continue }
             let is_dark = (dx + 4) * (dx + 4) + (dy + 3) * (dy + 3) < 8 || (dx - 4) * (dx - 4) + (dy - 4) * (dy - 4) < 11
-            sky_dot(mut frame, far, near, s, mx + dx, 108 + dy, mix(if is_dark { rgb(206, 204, 214) } else { rgb(236, 234, 226) }, rgb(110, 120, 170), dawn))
+            sky_dot(mut frame, far, near, s, mx + dx, 98 + dy, mix(if is_dark { rgb(206, 204, 214) } else { rgb(236, 234, 226) }, rgb(110, 120, 170), dawn))
         }
     }
     for k in 0u32..90 {
@@ -292,9 +293,13 @@ priv fn sky_dot(mut frame: [u32], far: [u32; 512], near: [u32; 512], s: State, x
     if uy >= far[ux] || uy >= near[ux] { return }
     let i = at(ux + s.cam.to_u32(), uy)
     if s.land.skin[i] != 0 || s.land.kind[i] != AIR || s.land.flame[i] > 3 { return }
-    let g = uy / 4 * GRID_W + (ux + s.cam.to_u32()) / 4
-    // Smoke dims it.
-    let veil = std.num.min(s.land.smoke[g] * 700.0, 256.0).to_u32()
+    // Smoke dims it, as softly as it lies in the picture.
+    let (wx, wy) = (ux + s.cam.to_u32(), std.num.max(uy, 2) - 2)
+    let g = std.num.min(wy / 4, GRID_H - 2) * GRID_W + std.num.min(wx / 4, GRID_W - 2)
+    let (fx, fy) = ((wx & 3).to_f32() * 0.25, (wy & 3).to_f32() * 0.25)
+    let above = s.land.smoke[g] + (s.land.smoke[g + 1] - s.land.smoke[g]) * fx
+    let below = s.land.smoke[g + GRID_W] + (s.land.smoke[g + GRID_W + 1] - s.land.smoke[g + GRID_W]) * fx
+    let veil = std.num.min((above + (below - above) * fy) * 380.0, 236.0).to_u32()
     let to = uy * VIEW_W + ux
     frame[to] = mix(c, frame[to], veil)
 }

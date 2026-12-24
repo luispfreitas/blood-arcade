@@ -89,7 +89,7 @@ priv const DIP: i32 = 6
 // ---------------------------------------------------------------------------
 
 /// Where a night starts: too high for people on a roof to reach the bucket, or the wind alone would save some.
-priv const START_Y: f32 = 72.0
+priv const START_Y: f32 = 78.0
 priv const PUSH_X: f32 = 0.085
 priv const PUSH_Y: f32 = 0.07
 priv const DRAG_X: f32 = 0.972
@@ -113,7 +113,7 @@ priv const HOUSE_COUNT: u32 = 9
 priv const PEOPLE_PER_HOUSE: u32 = 2
 priv const HOUSE_W: u32 = 30
 /// A house is lost when less than this many percent of it is left.
-priv const HOUSE_STANDS: u32 = 55
+priv const HOUSE_STANDS: u32 = 68
 /// People climb onto the roof when this many cells of their house burn, and come down when it is out.
 priv const ROOF_FIRE: u32 = 24
 /// The alarm goes off when this many do.
@@ -137,7 +137,7 @@ priv const WIND_STORM: f32 = 0.4
 priv const WIND_TURNS: u32 = 45
 /// Lightning starts new fires: the first at about this tick, and then every so often, until shortly before the rain.
 priv const STRIKE_FIRST: u32 = 1500
-priv const STRIKE_EVERY: u32 = 1700
+priv const STRIKE_EVERY: u32 = 1900
 priv const STRIKE_LUCK: u32 = 900
 /// How much shorter the wait has become by the end, in percent.
 priv const STRIKE_STORM: u32 = 40
