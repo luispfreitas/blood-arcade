@@ -1,0 +1,199 @@
+/// The picture: lit or not, one pass, then simple shapes on top.
+namespace bloody_noon
+
+priv fn rgb(r: u32, g: u32, b: u32) -> u32 { r | g << 8 | b << 16 | 0xff000000 }
+
+/// `a` to `b` as `f` goes from 0 to 256.
+priv fn mix(a: u32, b: u32, f: u32) -> u32 {
+    let k = 256 - f
+    let r = ((a & 255) * k + (b & 255) * f) >> 8
+    let g = (((a >> 8) & 255) * k + ((b >> 8) & 255) * f) >> 8
+    let u = (((a >> 16) & 255) * k + ((b >> 16) & 255) * f) >> 8
+    rgb(r, g, u)
+}
+
+/// The colour of a surface under a light.
+priv fn under(surface: u32, light: u32) -> u32 {
+    let r = (surface & 255) * (light & 255) / 255
+    let g = ((surface >> 8) & 255) * ((light >> 8) & 255) / 255
+    let b = ((surface >> 16) & 255) * ((light >> 16) & 255) / 255
+    rgb(r, g, b)
+}
+
+/// The light of the sun and of the shade at this time of day.
+priv fn lights(s: State) -> (u32, u32) {
+    let dawn_sun = rgb(255, 190, 132)
+    let noon_sun = rgb(255, 247, 224)
+    let dusk_sun = rgb(255, 142, 84)
+    let dawn_shade = rgb(106, 86, 146)
+    let noon_shade = rgb(88, 84, 146)
+    let dusk_shade = rgb(82, 54, 112)
+    let t = s.tick * 1024 / DAY_TICKS
+    let (sun, dark) = if t < 384 {
+        (mix(dawn_sun, noon_sun, t * 256 / 384), mix(dawn_shade, noon_shade, t * 256 / 384))
+    } else if t < 640 {
+        (noon_sun, noon_shade)
+    } else {
+        let f = std.num.min((t - 640) * 256 / 384, 256)
+        (mix(noon_sun, dusk_sun, f), mix(noon_shade, dusk_shade, f))
+    }
+    if s.phase is .Night {
+        let f = std.num.min(s.after * 3, 256)
+        (mix(sun, rgb(62, 66, 128), f), mix(dark, rgb(46, 48, 104), f))
+    } else {
+        (sun, dark)
+    }
+}
+
+/// Two shades per material, in the order of the MAT_* numbers.
+priv const SURFACES: [u32; 14] = [
+    0xffb8d6ea, 0xffa6c4da, 0xff4a62c8, 0xff6486e2, 0xff8c7a72, 0xffaa9a90, 0xff4e8a4c, 0xff62a85e,
+    0xff50b4e0, 0xff3c46c4, 0xffc4c0bc, 0xffd8d4d0, 0xffd29a58, 0xffe4b478,
+]
+
+priv const CLOTHES: [u32; 6] = [0xffd88a48, 0xff60b050, 0xff40a0f0, 0xffc070b0, 0xffb8b848, 0xffd0d0d0]
+
+priv fn dot(mut frame: [u32], x: i32, y: i32, c: u32) {
+    if x >= 0 && y >= 0 && x < W && y < H { frame[at(x, y)] = c }
+}
+
+@inline(never)
+priv fn rect(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32) {
+    for py in std.num.max(y, 0)..std.num.min(y + h, H) {
+        for px in std.num.max(x, 0)..std.num.min(x + w, W) { frame[at(px, py)] = c }
+    }
+}
+
+@inline(never)
+priv fn round(mut frame: [u32], cx: i32, cy: i32, r: i32, c: u32) {
+    for dy in -r..=r {
+        for dx in -r..=r {
+            if dx * dx + dy * dy <= r * r + 1 { dot(mut frame, cx + dx, cy + dy, c) }
+        }
+    }
+}
+
+// Digits as 3x5 dots, one row per three bits.
+priv const DIGITS: [u32; 10] = [31599, 11415, 29671, 29647, 23497, 31183, 31215, 29257, 31727, 31695]
+
+priv fn number(mut frame: [u32], x: i32, y: i32, n: u32, c: u32) {
+    let size: u32 = 1000
+    let px = x
+    let is_started = false
+    while size > 0 {
+        let d = n / size % 10
+        if d > 0 || is_started || size == 1 {
+            is_started = true
+            for k in 0u32..15 {
+                if DIGITS[d] >> (14 - k) & 1 == 0 { continue }
+                rect(mut frame, px + (k % 3).to_i32() * 2, y + (k / 3).to_i32() * 2, 2, 2, c)
+            }
+            px += 8
+        }
+        size /= 10
+    }
+}
+
+priv fn draw(s: State, tall: [u8], mat: [u8], shade: [i32], mut frame: [u32]) {
+    let (sun, dark) = lights(s)
+    let colors: [u32; 28] = [0; 28]
+    for k in 0u32..14 {
+        colors[k * 2] = under(SURFACES[k], dark)
+        colors[k * 2 + 1] = under(SURFACES[k], sun)
+    }
+    let is_night = s.phase is .Night
+    for i in 0..PIXELS {
+        let is_lit = !is_night && tall[i].to_i32() << 8 >= shade[i]
+        frame[i] = colors[mat[i].to_u32() * 2 + (if is_lit { 1 } else { 0 })]
+    }
+    for stain in s.stains {
+        if stain.r == 0 { continue }
+        for dy in -stain.r..=stain.r {
+            for dx in -stain.r..=stain.r {
+                let x = stain.x + dx
+                let y = stain.y + dy
+                if dx * dx + dy * dy * 2 > stain.r * stain.r || !on_map(x, y) || mat[at(x, y)] > 1 { continue }
+                frame[at(x, y)] = if shade[at(x, y)] > 0 { rgb(84, 14, 40) } else { rgb(178, 30, 34) }
+            }
+        }
+    }
+    for p in s.people { person(s, p, shade, sun, dark, mut frame) }
+    if !(s.phase is .Ash) { vampire(s, mut frame) }
+    for p in s.particles {
+        if p.life == 0 { continue }
+        rect(mut frame, p.x.to_i32(), p.y.to_i32(), 2, 2, p.color)
+    }
+    for u in s.popups {
+        if u.life == 0 { continue }
+        let y = u.y - (60 - u.life).to_i32() / 4
+        let c = if u.daring { rgb(255, 214, 64) } else { rgb(255, 255, 255) }
+        number(mut frame, u.x - 11, y + 1, u.points, rgb(30, 8, 24))
+        number(mut frame, u.x - 12, y, u.points, c)
+    }
+    meters(s, mut frame)
+}
+
+priv fn person(s: State, p: Person, shade: [i32], sun: u32, dark: u32, mut frame: [u32]) {
+    if p.mood is .Away { return }
+    let x = p.x.to_i32()
+    let y = p.y.to_i32()
+    // Their own height does not put them in the dark.
+    let own = if p.parasol { PARASOL_TALL } else { PERSON_TALL }
+    let is_dark = s.phase is .Night || (on_map(x, y) && shade[at(x, y)] > own.to_i32() << 8)
+    // People stay a little brighter than the ground they stand on: they are what the player looks for.
+    let light = if is_dark { mix(dark, 0xffffffff, 90) } else { sun }
+    if p.parasol && !(p.mood is .Bitten) {
+        for dy in -8i32..=8 {
+            for dx in -8i32..=8 {
+                if dx * dx + dy * dy > 66 { continue }
+                let is_pink = (dx * dy > 0) != (dx.abs() > dy.abs())
+                let c = if is_pink { rgb(240, 90, 150) } else { rgb(255, 244, 240) }
+                dot(mut frame, x + dx, y + dy, under(c, light))
+            }
+        }
+        dot(mut frame, x, y, rgb(90, 50, 40))
+    } else {
+        round(mut frame, x, y, 4, under(rgb(40, 28, 44), light))
+        rect(mut frame, x - 4, y - 1, 9, 4, under(CLOTHES[p.look % 6], light))
+        round(mut frame, x, y - 1, 2, under(rgb(255, 208, 172), light))
+    }
+    if p.mood is .Flee {
+        rect(mut frame, x, y - 15, 2, 5, rgb(255, 230, 60))
+        rect(mut frame, x, y - 9, 2, 2, rgb(255, 230, 60))
+    }
+}
+
+priv fn vampire(s: State, mut frame: [u32]) {
+    let x = s.v.x.to_i32()
+    let y = s.v.y.to_i32()
+    let is_hot = s.exposure > 0.15 && s.tick / 3 % 2 == 0
+    let rim = if is_hot { rgb(255, 170, 40) } else { rgb(226, 24, 52) }
+    if s.v.lunge > 0 {
+        for k in 1i32..4 {
+            let back = k.to_f32() * 5.0
+            round(mut frame, (s.v.x - s.v.face_x * back).to_i32(), (s.v.y - s.v.face_y * back).to_i32(), 4 - k, rgb(150, 16, 44))
+        }
+    }
+    round(mut frame, x, y, 6, rim)
+    round(mut frame, x, y, 5, rgb(22, 12, 26))
+    let hx = x + (s.v.face_x * 2.0).to_i32()
+    let hy = y + (s.v.face_y * 2.0).to_i32()
+    round(mut frame, hx, hy, 2, if is_hot && s.heat > 0.4 { rgb(255, 120, 60) } else { rgb(236, 232, 240) })
+    dot(mut frame, hx, hy, rgb(20, 8, 20))
+    // The same blood as at the top of the screen, where the eyes are.
+    rect(mut frame, x - 9, y + 9, 19, 4, rgb(16, 8, 18))
+    rect(mut frame, x - 8, y + 10, (s.blood * 17.0 / BLOOD_MAX).to_i32(), 2, rgb(236, 30, 54))
+}
+
+priv fn meters(s: State, mut frame: [u32]) {
+    rect(mut frame, 0, 0, W, TOP, rgb(16, 8, 20))
+    rect(mut frame, 5, 4, 142, 8, rgb(70, 24, 44))
+    let is_low = s.blood < 250.0 && s.tick / 8 % 2 == 0
+    rect(mut frame, 6, 5, (s.blood * 140.0 / BLOOD_MAX).to_i32(), 6, if is_low { rgb(255, 190, 90) } else { rgb(226, 24, 52) })
+    // The sun's way across the day. Noon is marked.
+    rect(mut frame, 176, 7, 160, 2, rgb(92, 74, 96))
+    rect(mut frame, 255, 4, 2, 8, rgb(255, 214, 90))
+    round(mut frame, 340, 8, 3, rgb(150, 160, 220))
+    round(mut frame, 342, 7, 2, rgb(16, 8, 20))
+    round(mut frame, 176 + (s.tick * 160 / DAY_TICKS).to_i32(), 8, 4, rgb(255, 206, 60))
+}

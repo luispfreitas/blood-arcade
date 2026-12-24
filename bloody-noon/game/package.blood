@@ -1,0 +1,9 @@
+/// Bloody Noon: freestanding, zero-import Blood wasm core.
+Package {
+    name: "bloody_noon"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bn_*"] }
+}
