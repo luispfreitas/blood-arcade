@@ -5,6 +5,15 @@ namespace night_watch_of_one
 // Test helpers
 // ---------------------------------------------------------------------------
 
+/// The title for somebody who has played before: the cursor is on tonight.
+priv fn regular() -> State {
+    let s = new_state()
+    s.has_learned = true
+    s.menu = 0
+    wait(mut s, 20)
+    s
+}
+
 priv fn press(mut s: State, button: u32) {
     step(mut s, button)
     step(mut s, 0)
@@ -63,8 +72,7 @@ priv fn forged(name: str, body: Vec<u8>) -> Vec<u8> {
 // ---------------------------------------------------------------------------
 
 test "a lost watch is followed by the way back and the next watch" {
-    let s = new_state()
-    wait(mut s, 20)
+    let s = regular()
     press(mut s, BTN_STRIKE)
     assert s.phase is .Ready && s.w.watch == 0
     wait_for(mut s, .Watch)
@@ -78,8 +86,7 @@ test "a lost watch is followed by the way back and the next watch" {
 }
 
 test "six lost watches end the night" {
-    let s = new_state()
-    wait(mut s, 20)
+    let s = regular()
     press(mut s, BTN_STRIKE)
     for watch in 0..WATCHES {
         wait_for(mut s, .Watch)
@@ -108,8 +115,7 @@ test "a held watch ends the night at dawn, and fewer watches are worth more" {
 }
 
 test "a pause changes nothing" {
-    let s = new_state()
-    wait(mut s, 20)
+    let s = regular()
     press(mut s, BTN_STRIKE)
     wait_for(mut s, .Watch)
     for _ in 0u32..300 { step(mut s, BTN_LEFT) }
@@ -127,8 +133,7 @@ test "a pause changes nothing" {
 }
 
 test "strike has to be let go before it counts in a watch" {
-    let s = new_state()
-    wait(mut s, 20)
+    let s = regular()
     for _ in 0u32..READY_TICKS + 40 { step(mut s, BTN_STRIKE) }
     assert s.phase is .Watch && s.w.tick > 20
     assert s.w.fighters[0].rest == 0
@@ -141,8 +146,8 @@ test "the lesson takes two short watches and leads to tonight" {
     let s = new_state()
     s.today = 9000
     s.night = 9000
+    // Whoever has never played finds the cursor on the lesson.
     wait(mut s, 20)
-    press(mut s, BTN_DOWN)
     press(mut s, BTN_STRIKE)
     assert s.mode is .Lesson && s.w.length == LESSON_TICKS
     wait_for(mut s, .Rewind)
@@ -156,11 +161,9 @@ test "the lesson takes two short watches and leads to tonight" {
 }
 
 test "the title keeps to the nights there are" {
-    let s = new_state()
+    let s = regular()
     s.today = 1
     s.night = 1
-    s.menu = 0
-    wait(mut s, 20)
     press(mut s, BTN_RIGHT)
     assert s.night == 1
     for _ in 0u32..3 { press(mut s, BTN_LEFT) }
@@ -181,6 +184,26 @@ test "a night fought again from its buttons is the same night" {
         repeat_watch(mut other, watch)
         assert world_hash(other.w) == sums[watch]
     }
+}
+
+test "START pauses a beating heart and leaves a stopped one" {
+    let s = regular()
+    press(mut s, BTN_STRIKE)
+    press(mut s, BTN_START)
+    assert s.phase is .Watch
+    wait(mut s, 30)
+    press(mut s, BTN_START)
+    assert s.phase is .Paused
+    press(mut s, BTN_START)
+    assert s.phase is .Watch
+    while s.w.stopped == 0 { step(mut s, 0) }
+    press(mut s, BTN_START)
+    assert s.phase is .Watch && s.w.is_gone
+    wait_for(mut s, .Lost)
+    press(mut s, BTN_START)
+    assert s.phase is .Rewind
+    press(mut s, BTN_START)
+    assert s.phase is .Ready && s.w.watch == 1
 }
 
 // ---------------------------------------------------------------------------

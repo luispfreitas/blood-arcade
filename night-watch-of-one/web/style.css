@@ -1,0 +1,259 @@
+/* Night Watch of One: the page round the game. The wasm core draws everything inside #game. No external files. */
+
+:root {
+  color-scheme: dark;
+  --ink: #0e0c18;
+  --slate: #383c4e;
+  --bone: #f4ecd8;
+  --grey: #a5a3b8;
+  --heart: #ff4650;
+  --ember: #ffc85a;
+  --font: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Segoe UI Mono", "Roboto Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html { background: var(--ink); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  font: 14px/1.5 var(--font);
+  color: var(--bone);
+  background: radial-gradient(900px 600px at 50% 0, #2a1c3c, transparent 70%) no-repeat;
+}
+
+.page {
+  max-width: 1184px;
+  margin: 0 auto;
+  padding: 14px 16px 24px;
+}
+
+.masthead {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 18px;
+  margin-bottom: 10px;
+}
+.masthead h1 { margin: 0; font-size: 20px; letter-spacing: 0.04em; }
+.masthead p { margin: 0 auto 0 0; color: var(--grey); }
+
+.chip {
+  padding: 7px 12px;
+  font: 700 12px/1.2 var(--font);
+  color: var(--bone);
+  background: #241c38;
+  border: 1px solid #6a5c8c;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chip:hover { background: #36294f; }
+:focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; }
+
+/* ── The game ── */
+
+.stage { position: relative; display: grid; justify-items: center; }
+
+.screen {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--slate), 0 30px 80px -40px var(--heart);
+}
+
+#game {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.cover {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 8px;
+  padding: 16px;
+  text-align: center;
+  font-size: 18px;
+  background: var(--ink);
+}
+.cover p { margin: 0; }
+.cover .small { font-size: 13px; color: var(--grey); overflow-wrap: anywhere; }
+
+/* The result leaves the lower corners of the picture free for these. */
+.links {
+  position: absolute;
+  inset: auto 0 1.2%;
+  width: 100%;
+  max-width: var(--picture, 100%);
+  margin: 0 auto;
+  padding: 0 1%;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.links button { pointer-events: auto; }
+
+.said { min-height: 1.5em; margin: 6px 0; text-align: center; color: var(--ember); }
+
+.help {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px 28px;
+  color: var(--grey);
+}
+.help h2 { margin: 0 0 4px; font-size: 13px; color: var(--ember); }
+.help p { margin: 0 0 6px; }
+.help b { color: var(--bone); }
+kbd {
+  padding: 0 4px;
+  font: inherit;
+  color: var(--bone);
+  background: #241c38;
+  border-radius: 3px;
+}
+
+@media (max-width: 860px) {
+  .help { grid-template-columns: 1fr; }
+  .masthead { flex-wrap: wrap; }
+  .masthead p { order: 1; width: 100%; }
+}
+
+/* ── In an arcade page: nothing but the game ── */
+
+html[data-embed] :is(.masthead, .help) { display: none; }
+html[data-embed] body { overflow: hidden; background: none; }
+html[data-embed] .page { max-width: none; padding: 0; height: 100dvh; display: grid; place-content: center; grid-template-columns: 100%; }
+html[data-embed] .screen { box-shadow: none; }
+html[data-embed] .said { position: fixed; inset: 8px 0 auto; margin: 0; min-height: 0; pointer-events: none; }
+
+/* ── Touch: the game and its controls have the whole screen. app.js sets data-pad, --pad and --picture ── */
+
+.touch { display: none; }
+
+html[data-pad] :is(.masthead, .help) { display: none; }
+html[data-pad] body { overflow: hidden; background: none; overscroll-behavior: none; }
+html[data-pad] .page { padding: 0; max-width: none; display: block; }
+html[data-pad] .stage {
+  position: fixed;
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  display: block;
+  touch-action: none;
+}
+html[data-pad] .screen { position: absolute; box-shadow: none; }
+html[data-pad] .said { position: fixed; inset: calc(8px + env(safe-area-inset-top)) 0 auto; margin: 0; min-height: 0; pointer-events: none; }
+
+html[data-pad] .touch {
+  --gap: 10px;
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.tbtn {
+  pointer-events: auto;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  min-width: 52px;
+  padding: 0 8px;
+  font: 700 12px/1 var(--font);
+  color: var(--bone);
+  background: rgba(36, 28, 56, 0.85);
+  border: 1px solid #6a5c8c;
+  border-radius: 10px;
+  -webkit-tap-highlight-color: transparent;
+}
+.tbtn.is-down { background: #6a5c8c; }
+
+.t-system { position: absolute; top: var(--gap); left: var(--gap); display: flex; gap: 8px; }
+.t-start { position: absolute; top: var(--gap); right: var(--gap); min-width: 84px; }
+
+.dpad {
+  position: absolute;
+  left: var(--gap);
+  bottom: var(--gap);
+  width: var(--pad);
+  height: var(--pad);
+  display: grid;
+  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+  gap: 3px;
+  pointer-events: auto;
+  touch-action: none;
+}
+.arrow {
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  color: var(--grey);
+  background: rgba(36, 28, 56, 0.85);
+  border: 1px solid #6a5c8c;
+  border-radius: 10px;
+}
+.arrow.is-down { color: var(--ink); background: var(--bone); }
+.a-up { grid-area: 1 / 2; }
+.a-left { grid-area: 2 / 1; }
+.a-right { grid-area: 2 / 3; }
+.a-down { grid-area: 3 / 2; }
+
+/* STRIKE under the thumb, DASH a little higher and further in. */
+.t-strike, .t-dash { position: absolute; border-radius: 50%; padding: 0; min-width: 0; }
+.t-strike {
+  right: var(--gap);
+  bottom: var(--gap);
+  width: calc(var(--pad) * 0.56);
+  height: calc(var(--pad) * 0.56);
+  font-size: 14px;
+  background: rgba(150, 28, 56, 0.9);
+  border-color: var(--heart);
+}
+.t-dash {
+  right: calc(var(--gap) + var(--pad) * 0.5);
+  bottom: calc(var(--gap) + var(--pad) * 0.5);
+  width: calc(var(--pad) * 0.46);
+  height: calc(var(--pad) * 0.46);
+}
+
+/* Below: the row of small buttons sits on top of the controls, and the links above that. */
+html[data-pad="below"] :is(.t-system, .t-start) { top: auto; bottom: calc(var(--pad) + var(--gap) * 2); }
+html[data-pad="below"] .links { inset: auto 0 calc(var(--pad) + 74px); max-width: none; justify-content: center; gap: 12px; }
+
+/* Beside: pause and sound stand on each other, clear of the picture. */
+html[data-pad="beside"] .t-system { display: grid; }
+
+/* Over: the small buttons keep clear of the meters. On the result nobody steers, so the links take the d-pad's place. */
+html[data-pad="over"] :is(.t-system, .t-start) { top: 32px; }
+html[data-pad="over"][data-result] :is(.dpad, .t-dash, .t-start, #touch-sound) { display: none; }
+
+/* Beside: the links hang under START, on the right. */
+html[data-pad="beside"] .links,
+html[data-pad="over"] .links {
+  inset: 62px 10px auto auto;
+  z-index: 1;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+html[data-pad="over"][data-result] .links { inset: auto auto 10px 10px; }
+html[data-pad] .links .chip { min-height: 44px; }
+html[data-pad="over"] .links .chip { min-height: 38px; }
+html[data-pad="over"] :is(.tbtn, .arrow):not(.is-down) { opacity: 0.6; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .chip, .tbtn { transition: background-color 0.1s; }
+}
