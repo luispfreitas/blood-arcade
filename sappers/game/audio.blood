@@ -1,21 +1,401 @@
-/// Sounds (not made yet).
+/// The sound: short effects and a small band, made sample by sample. 32768 Hz, stereo, 546 or 547 frames a tick.
+/// Nothing hums or hisses all the time: that gets tiring.
 namespace sappers
 
-priv fn sound_let_go(mut s: State, x: f32) {}
-priv fn sound_jump(mut s: State, x: f32) {}
-priv fn sound_hook(mut s: State, x: f32) {}
-priv fn sound_hold(mut s: State, x: f32) {}
-priv fn sound_catch(mut s: State, x: f32) {}
-priv fn sound_drill_ready(mut s: State, x: f32) {}
-priv fn sound_drill(mut s: State, x: f32) {}
-priv fn sound_throw(mut s: State, x: f32) {}
-priv fn sound_dig(mut s: State, x: f32) {}
-priv fn sound_clink(mut s: State, x: f32) {}
-priv fn sound_ping(mut s: State, x: f32) {}
-priv fn sound_bore(mut s: State, x: f32) {}
-priv fn sound_blast(mut s: State, x: f32, is_big: bool, loose: u32) {}
-priv fn sound_helmet(mut s: State, x: f32) {}
-priv fn sound_death(mut s: State, x: f32) {}
-priv fn sound_crush(mut s: State, x: f32) {}
-priv fn sound_alarm(mut s: State) {}
-priv fn sound_burn(mut s: State, x: f32) {}
+priv const SOUND_RATE: u32 = 32768
+priv const SOUND_MOST: u32 = 547
+/// An envelope at its loudest.
+priv const FULL: i32 = 4096
+
+/// One turn of a sine.
+priv const SINE: [i32; 256] = [
+    0, 785, 1570, 2354, 3137, 3917, 4695, 5471, 6243, 7011, 7775, 8535, 9289, 10038, 10780, 11517,
+    12246, 12968, 13682, 14388, 15085, 15773, 16451, 17120, 17778, 18426, 19062, 19687, 20301, 20902, 21490, 22065,
+    22627, 23176, 23710, 24231, 24736, 25227, 25703, 26163, 26607, 27035, 27447, 27843, 28221, 28583, 28928, 29255,
+    29564, 29856, 30129, 30385, 30622, 30841, 31041, 31222, 31385, 31529, 31654, 31759, 31846, 31913, 31961, 31990,
+    32000, 31990, 31961, 31913, 31846, 31759, 31654, 31529, 31385, 31222, 31041, 30841, 30622, 30385, 30129, 29856,
+    29564, 29255, 28928, 28583, 28221, 27843, 27447, 27035, 26607, 26163, 25703, 25227, 24736, 24231, 23710, 23176,
+    22627, 22065, 21490, 20902, 20301, 19687, 19062, 18426, 17778, 17120, 16451, 15773, 15085, 14388, 13682, 12968,
+    12246, 11517, 10780, 10038, 9289, 8535, 7775, 7011, 6243, 5471, 4695, 3917, 3137, 2354, 1570, 785,
+    0, -785, -1570, -2354, -3137, -3917, -4695, -5471, -6243, -7011, -7775, -8535, -9289, -10038, -10780, -11517,
+    -12246, -12968, -13682, -14388, -15085, -15773, -16451, -17120, -17778, -18426, -19062, -19687, -20301, -20902, -21490, -22065,
+    -22627, -23176, -23710, -24231, -24736, -25227, -25703, -26163, -26607, -27035, -27447, -27843, -28221, -28583, -28928, -29255,
+    -29564, -29856, -30129, -30385, -30622, -30841, -31041, -31222, -31385, -31529, -31654, -31759, -31846, -31913, -31961, -31990,
+    -32000, -31990, -31961, -31913, -31846, -31759, -31654, -31529, -31385, -31222, -31041, -30841, -30622, -30385, -30129, -29856,
+    -29564, -29255, -28928, -28583, -28221, -27843, -27447, -27035, -26607, -26163, -25703, -25227, -24736, -24231, -23710, -23176,
+    -22627, -22065, -21490, -20902, -20301, -19687, -19062, -18426, -17778, -17120, -16451, -15773, -15085, -14388, -13682, -12968,
+    -12246, -11517, -10780, -10038, -9289, -8535, -7775, -7011, -6243, -5471, -4695, -3917, -3137, -2354, -1570, -785,
+]
+
+// Phase steps of the notes C8 to B8 (MIDI 108 to 119); every lower octave halves them.
+priv const TOP_OCTAVE: [u32; 12] = [
+    548668578, 581294109, 615859655, 652480576, 691279090, 732384684,
+    775934544, 822074013, 870957077, 922746880, 977616265, 1035748353,
+]
+
+// ---------------------------------------------------------------------------
+// The tune: eight bars of 16 steps in D minor, a work song. Notes are MIDI numbers, 0 is a rest.
+// ---------------------------------------------------------------------------
+
+priv const BAR: u32 = 16
+priv const TUNE: u32 = 128
+/// The lowest note of each bar: D D F C, D D B flat A.
+priv const ROOTS: [u32; 8] = [38, 38, 41, 36, 38, 38, 34, 33]
+/// Semitones above it on every second step; 99 is a rest.
+priv const BASS: [u32; 8] = [0, 99, 0, 12, 99, 7, 0, 99]
+/// The melody, a note on every second step.
+priv const MELODY: [u32; 64] = [
+    74, 0, 77, 0, 81, 0, 79, 77,
+    76, 0, 74, 0, 0, 0, 69, 0,
+    77, 0, 81, 0, 84, 0, 81, 79,
+    79, 0, 76, 0, 72, 0, 0, 0,
+    74, 0, 77, 0, 81, 0, 79, 77,
+    76, 0, 74, 0, 0, 0, 77, 79,
+    77, 0, 74, 0, 70, 0, 74, 77,
+    76, 0, 73, 0, 69, 0, 0, 0,
+]
+
+/// The step per sample of a frequency in Hz.
+priv fn hz(frequency: u32) -> u32 { frequency << 17 }
+
+/// The step per sample of a MIDI note.
+priv fn note(midi: u32) -> u32 { TOP_OCTAVE[midi % 12] >> (9 - midi / 12) }
+
+priv fn pan_at(x: f32) -> i32 { std.num.clamp(((x - 256.0) * 0.032).to_i32(), -8, 8) }
+
+/// Starts a voice in a free place, or in that of the one nearest to its end.
+priv fn voice(mut s: State, kind: Voice.Kind, v: Voice) {
+    let slot = 0u32
+    let most: u32 = 0
+    for i in 0..VOICES {
+        let old = s.voices[i]
+        if old.kind is .None {
+            slot = i
+            break
+        }
+        let gone = (old.t * 1000) / old.len
+        if gone >= most {
+            most = gone
+            slot = i
+        }
+    }
+    let seed = rng_step(0x9e3779b9 ^ s.tick.wrapping_mul(2654435761) ^ v.len.wrapping_mul(7919) ^ slot)
+    s.voices[slot] = Voice { kind: .Some(kind), len: std.num.max(v.len, 64), seed, ..v }
+}
+
+/// An effect from the cavern. The match behind the title makes none.
+priv fn effect(mut s: State, kind: Voice.Kind, v: Voice) {
+    if s.mode is .Title { return }
+    voice(mut s, kind, v)
+}
+
+// ---------------------------------------------------------------------------
+// Voices
+// ---------------------------------------------------------------------------
+
+/// The next sample of a voice. It frees itself at its end.
+priv fn next_sample(mut v: Voice) -> i32 {
+    let .Some(kind) = v.kind else { return 0 }
+    if v.wait > 0 {
+        v.wait -= 1
+        return 0
+    }
+    let left = (((v.len - v.t) << 12) / v.len).to_i32()
+    let square = scale(left, left)
+    let (sample, level): (i32, i32) = match kind {
+        // A sine that glides from f0 to f1.
+        .Sweep => {
+            let step = glide(v, left)
+            (tone(mut v, step), scale(left, rise(v, 160)))
+        },
+        // A thud: it falls quickly to f1, and opens with a knock that small speakers can play.
+        .Thump => {
+            let step = glide(v, scale(square, left))
+            let knock = scale(sine(v.phase.wrapping_mul(3)) + sine(v.phase.wrapping_mul(5)), scale(square, 2600))
+            ((tone(mut v, step) * 13 + knock * 5) >> 4, scale(square, rise(v, 50)))
+        },
+        // Noise through two filters; f0 is how much of the high part gets through.
+        .Noise => {
+            v.seed = rng_step(v.seed)
+            let open = v.f0.to_i32()
+            v.low += (((v.seed >> 16).to_i32() - 32768 - v.low) * open) >> 8
+            v.lower += ((v.low - v.lower) * open) >> 8
+            (v.lower, scale(square, rise(v, std.num.max(v.len / 12, 40))))
+        },
+        // A plucked string: bright first, then mellow.
+        .Pluck => {
+            let p = v.phase
+            let over = (sine(p.wrapping_mul(2)) * 3 + sine(p.wrapping_mul(3)) * 2 + sine(p.wrapping_mul(4)) * 2) >> 3
+            ((tone(mut v, v.f0) + scale(over, square) * 2) >> 1, scale(square, rise(v, 50)))
+        },
+        // A held note, like a mouth organ.
+        .Organ => {
+            let p = v.phase
+            let over = sine(p.wrapping_mul(2)) * 5 + sine(p.wrapping_mul(3)) * 3 + sine(p.wrapping_mul(5))
+            let end = if v.t + 1500 > v.len { (((v.len - v.t) << 12) / 1500).to_i32() } else { FULL }
+            ((tone(mut v, v.f0) * 8 + over) >> 4, std.num.min(rise(v, 700), end))
+        },
+    }
+    v.t += 1
+    if v.t >= v.len { v.kind = .None }
+    (sample * ((v.amp * level) >> 12)) >> 15
+}
+
+/// The sine at a phase, between two entries of the table.
+priv fn sine(phase: u32) -> i32 {
+    let i = phase >> 24
+    let a = SINE[i]
+    a + (((SINE[(i + 1) & 255] - a) * (phase >> 16 & 255).to_i32()) >> 8)
+}
+
+priv fn tone(mut v: Voice, step: u32) -> i32 {
+    let sample = sine(v.phase)
+    v.phase = v.phase.wrapping_add(step)
+    sample
+}
+
+priv fn scale(value: i32, level: i32) -> i32 { (value * level) >> 12 }
+
+/// The step between f1, at level 0, and f0, at FULL.
+priv fn glide(v: Voice, level: i32) -> u32 {
+    let from = (v.f0 >> 12).to_i32()
+    let to = (v.f1 >> 12).to_i32()
+    (to * FULL + (from - to) * level).to_u32()
+}
+
+/// From 0 to FULL over the first `ramp` samples.
+priv fn rise(v: Voice, ramp: u32) -> i32 { if v.t < ramp { ((v.t << 12) / ramp).to_i32() } else { FULL } }
+
+// ---------------------------------------------------------------------------
+// Miners
+// ---------------------------------------------------------------------------
+
+priv fn sound_jump(mut s: State, x: f32) {
+    effect(mut s, .Sweep, Voice { len: 2600, amp: 1700, f0: hz(250), f1: hz(430), pan: pan_at(x) })
+}
+
+priv fn sound_hook(mut s: State, x: f32) {
+    effect(mut s, .Noise, Voice { len: 1500, amp: 5200, f0: 130, pan: pan_at(x) })
+    effect(mut s, .Sweep, Voice { len: 2400, amp: 900, f0: hz(1100), f1: hz(1700), pan: pan_at(x) })
+}
+
+/// The hook bites.
+priv fn sound_hold(mut s: State, x: f32) {
+    effect(mut s, .Thump, Voice { len: 1500, amp: 2600, f0: hz(1900), f1: hz(1500), pan: pan_at(x) })
+}
+
+priv fn sound_let_go(mut s: State, x: f32) {
+    effect(mut s, .Sweep, Voice { len: 1800, amp: 900, f0: hz(900), f1: hz(500), pan: pan_at(x) })
+}
+
+/// The hook catches the rival.
+priv fn sound_catch(mut s: State, x: f32) {
+    let pan = pan_at(x)
+    effect(mut s, .Thump, Voice { len: 3200, amp: 4600, f0: hz(620), f1: hz(170), pan })
+    effect(mut s, .Sweep, Voice { len: 5200, amp: 2000, f0: hz(500), f1: hz(900), pan })
+}
+
+priv fn sound_drill_ready(mut s: State, x: f32) {
+    let pan = pan_at(x)
+    effect(mut s, .Pluck, Voice { len: 2600, amp: 1900, f0: note(86), pan })
+    effect(mut s, .Pluck, Voice { len: 3400, amp: 1900, f0: note(93), pan, wait: 1300 })
+}
+
+priv fn sound_drill(mut s: State, x: f32) {
+    let pan = pan_at(x)
+    effect(mut s, .Sweep, Voice { len: 9000, amp: 2700, f0: hz(190), f1: hz(620), pan })
+    effect(mut s, .Noise, Voice { len: 5000, amp: 7000, f0: 70, pan })
+}
+
+priv fn sound_throw(mut s: State, x: f32) {
+    let pan = pan_at(x)
+    effect(mut s, .Noise, Voice { len: 1900, amp: 5600, f0: 70, pan })
+    effect(mut s, .Sweep, Voice { len: 3000, amp: 2100, f0: hz(330), f1: hz(170), pan })
+}
+
+priv fn sound_dig(mut s: State, x: f32) {
+    let pan = pan_at(x)
+    effect(mut s, .Thump, Voice { len: 1900, amp: 4200, f0: hz(330), f1: hz(120), pan })
+    effect(mut s, .Noise, Voice { len: 1500, amp: 6000, f0: 95, pan })
+}
+
+/// The pickaxe on stone.
+priv fn sound_clink(mut s: State, x: f32) {
+    effect(mut s, .Thump, Voice { len: 2600, amp: 2700, f0: hz(2300), f1: hz(2050), pan: pan_at(x) })
+}
+
+/// A drill off stone.
+priv fn sound_ping(mut s: State, x: f32) {
+    effect(mut s, .Thump, Voice { len: 3600, amp: 2700, f0: hz(1750), f1: hz(1450), pan: pan_at(x) })
+}
+
+/// A drill in earth.
+priv fn sound_bore(mut s: State, x: f32) {
+    effect(mut s, .Noise, Voice { len: 3600, amp: 9000, f0: 38, pan: pan_at(x) })
+}
+
+// ---------------------------------------------------------------------------
+// Blows
+// ---------------------------------------------------------------------------
+
+/// `loose` is how many cells came down with it: the more, the longer it rumbles.
+priv fn sound_blast(mut s: State, x: f32, is_big: bool, loose: u32) {
+    let pan = pan_at(x)
+    if !is_big {
+        effect(mut s, .Thump, Voice { len: 4600, amp: 5600, f0: hz(300), f1: hz(80), pan })
+        effect(mut s, .Noise, Voice { len: 4200, amp: 10000, f0: 70, pan })
+        return
+    }
+    effect(mut s, .Thump, Voice { len: 14000, amp: 9500, f0: hz(170), f1: hz(42), pan })
+    effect(mut s, .Noise, Voice { len: 3000, amp: 12000, f0: 120, pan })
+    let rumble = std.num.min(loose, 1500) * 14
+    effect(mut s, .Noise, Voice { len: 14000 + rumble, amp: 17000, f0: 34, pan })
+}
+
+/// Rubble comes to rest. `cells` is how much of it in this tick.
+priv fn sound_rubble(mut s: State, cells: u32) {
+    let amp = 2600 + std.num.min(cells, 160).to_i32() * 34
+    effect(mut s, .Noise, Voice { len: 3400, amp, f0: 30 + s.world_tick % 5 * 5, pan: (s.world_tick % 7).to_i32() - 3 })
+}
+
+priv fn sound_helmet(mut s: State, x: f32) {
+    let pan = pan_at(x)
+    effect(mut s, .Thump, Voice { len: 5200, amp: 4600, f0: hz(1250), f1: hz(860), pan })
+    effect(mut s, .Pluck, Voice { len: 8000, amp: 2600, f0: note(83), pan })
+    effect(mut s, .Pluck, Voice { len: 8000, amp: 2000, f0: note(77), pan, wait: 2600 })
+}
+
+priv fn sound_crush(mut s: State, x: f32) {
+    let pan = pan_at(x)
+    effect(mut s, .Thump, Voice { len: 7000, amp: 8000, f0: hz(140), f1: hz(50), pan })
+    effect(mut s, .Noise, Voice { len: 6000, amp: 12000, f0: 48, pan })
+}
+
+priv fn sound_burn(mut s: State, x: f32) {
+    let pan = pan_at(x)
+    effect(mut s, .Noise, Voice { len: 9000, amp: 9000, f0: 110, pan })
+    effect(mut s, .Sweep, Voice { len: 7000, amp: 2600, f0: hz(820), f1: hz(240), pan })
+}
+
+priv fn sound_death(mut s: State, x: f32) {
+    let pan = pan_at(x)
+    effect(mut s, .Noise, Voice { len: 6500, amp: 13000, f0: 50, pan })
+    effect(mut s, .Thump, Voice { len: 5000, amp: 6500, f0: hz(210), f1: hz(60), pan })
+    effect(mut s, .Sweep, Voice { len: 15000, amp: 3200, f0: hz(520), f1: hz(75), pan })
+}
+
+// ---------------------------------------------------------------------------
+// Rounds and menus
+// ---------------------------------------------------------------------------
+
+/// Notes one after the other, `gap` samples apart; 0 is a rest.
+priv fn notes(mut s: State, tune: [u32], gap: u32, long: u32, amp: i32) {
+    for i in 0..tune.len().to_u32() {
+        if tune[i] == 0 { continue }
+        effect(mut s, .Pluck, Voice { len: long, amp, f0: note(tune[i]), wait: i * gap })
+        effect(mut s, .Organ, Voice { len: long * 3 / 4, amp: amp / 3, f0: note(tune[i]), wait: i * gap })
+    }
+}
+
+priv fn sound_round(mut s: State) { notes(mut s, [62, 69], 5200, 8000, 2800) }
+
+/// The round begins.
+priv fn sound_dig_in(mut s: State) { notes(mut s, [74, 81], 2200, 11000, 3400) }
+
+/// A bell for the magma, twice.
+priv fn sound_alarm(mut s: State) {
+    for k in 0u32..3 {
+        effect(mut s, .Organ, Voice { len: 5600, amp: 2600, f0: note(81), wait: k * 13000, pan: -3 })
+        effect(mut s, .Organ, Voice { len: 5600, amp: 2600, f0: note(75), wait: k * 13000 + 6500, pan: 3 })
+    }
+}
+
+/// Who has the round, seen from a person's side when there is only one.
+priv fn sound_taken(mut s: State) {
+    match s.taken_by {
+        2 => notes(mut s, [65, 64], 5200, 9000, 2800),
+        1 if s.mode is .Alone => notes(mut s, [69, 65, 62], 4200, 9000, 2800),
+        _ => notes(mut s, [69, 74, 77], 3600, 10000, 3000),
+    }
+}
+
+priv fn sound_result(mut s: State) {
+    if s.mode is .Alone && winner(s) == 1 {
+        notes(mut s, [69, 68, 65, 0, 62, 0, 57], 6500, 18000, 3000)
+    } else {
+        notes(mut s, [62, 65, 69, 74, 0, 69, 74, 78], 4300, 16000, 3000)
+    }
+}
+
+priv fn sound_learnt(mut s: State) { notes(mut s, [74, 78, 81], 2600, 9000, 2800) }
+
+priv fn sound_pick(mut s: State) { voice(mut s, .Pluck, Voice { len: 3000, amp: 2600, f0: note(74) }) }
+
+priv fn sound_go(mut s: State) {
+    voice(mut s, .Pluck, Voice { len: 6000, amp: 2800, f0: note(69), pan: -2 })
+    voice(mut s, .Pluck, Voice { len: 6500, amp: 2800, f0: note(74), pan: 2, wait: 1600 })
+}
+
+// ---------------------------------------------------------------------------
+// The band
+// ---------------------------------------------------------------------------
+
+/// Bass and hammer in play, faster once the magma rises. The melody is for the title, and for the end of a round.
+priv fn band(mut s: State) {
+    if s.is_paused || s.phase is .Over | .Result && !(s.mode is .Title) { return }
+    if s.music_wait > 0 {
+        s.music_wait -= 1
+        return
+    }
+    let is_title = s.mode is .Title
+    let is_hot = !is_title && s.round_tick > MAGMA_WAIT
+    s.music_wait = if is_hot { 6 } else { 8 }
+    let step = s.music_step % TUNE
+    s.music_step = (step + 1) % TUNE
+    if step % 2 == 1 { return }
+    let bar = step / BAR
+    let eighth = step % BAR / 2
+    let up = BASS[eighth]
+    if up != 99 {
+        voice(mut s, .Pluck, Voice { len: 9000, amp: if is_title { 3000 } else { 2300 }, f0: note(ROOTS[bar] + up) })
+    }
+    // The hammer: thud on one, ring on two.
+    if eighth == 0 || eighth == 5 { voice(mut s, .Thump, Voice { len: 3000, amp: 2400, f0: hz(180), f1: hz(62) }) }
+    if eighth == 2 || eighth == 6 { voice(mut s, .Thump, Voice { len: 2600, amp: 1000, f0: hz(2100), f1: hz(1980), pan: 3 }) }
+    let tune = MELODY[bar * 8 + eighth]
+    if tune == 0 || !(is_title || is_hot) { return }
+    let down = if is_title { 0u32 } else { 12 }
+    voice(mut s, .Organ, Voice { len: 6800, amp: if is_title { 2100 } else { 1500 }, f0: note(tune - down), pan: -2 })
+    if is_title { voice(mut s, .Pluck, Voice { len: 7000, amp: 900, f0: note(tune - 12), pan: 4, wait: 1600 }) }
+}
+
+/// Makes a tick of sound and returns how many frames fit in `out`. The voices go on whatever the size of it.
+priv fn make_sound(mut s: State, mut out: [i16]) -> u32 {
+    s.sound_rest += SOUND_RATE
+    let frames = std.num.min(s.sound_rest / 60, SOUND_MOST)
+    s.sound_rest %= 60
+    band(mut s)
+    let room = std.num.min(frames, out.len().to_u32() / 2)
+    for i in 0..frames {
+        let left = 0i32
+        let right = 0i32
+        for v in mut s.voices {
+            if v.kind is .None { continue }
+            let sample = next_sample(mut v)
+            left += (sample * (16 - v.pan)) >> 4
+            right += (sample * (16 + v.pan)) >> 4
+        }
+        if i < room {
+            out[i * 2] = if s.is_muted { 0 } else { master(left) }
+            out[i * 2 + 1] = if s.is_muted { 0 } else { master(right) }
+        }
+    }
+    room
+}
+
+/// Louder by half, with the peaks bent over instead of cut off.
+priv fn master(mix: i32) -> i16 {
+    let x = std.num.clamp(mix, -32767, 32767)
+    let cube = (((x * x) >> 15) * x) >> 15
+    std.num.min((x * 3 - cube) / 2, 32767).to_i16()
+}

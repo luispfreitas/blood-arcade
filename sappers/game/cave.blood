@@ -140,7 +140,7 @@ priv fn is_stone(x: i32, y: i32, seed: u32) -> bool {
 /// Five rooms on each side round a hall in the middle, and winding tunnels between most of them.
 priv fn hollow_out(mut s: State, mut cells: [u8], seed: u32) {
     let rooms: [(i32, i32); 6] = [(0, 0); 6]
-    let sizes: [(i32, i32); 6] = [(34, 22), (30, 15), (26, 14), (30, 15), (26, 14), (62, 30)]
+    let sizes: [(i32, i32); 6] = [(27, 20), (24, 13), (21, 12), (25, 13), (21, 12), (44, 24)]
     rooms[0] = (SPAWN_X, SPAWN_Y - 12)
     rooms[1] = (jitter(mut s, 150, 22), jitter(mut s, 52, 8))
     rooms[2] = (jitter(mut s, 40, 12), jitter(mut s, 172, 12))
@@ -169,7 +169,7 @@ priv fn carve_room(mut cells: [u8], cx: i32, cy: i32, rx: i32, ry: i32, seed: u3
             let dx = x - cx
             let dy = y - cy
             let far = dx * dx * 1024 / (rx * rx) + dy * dy * 1024 / (ry * ry)
-            if far < 1024 + (noise(x, y, 11, 9, seed + 5) - 128) * 5 { open_both(mut cells, x, y) }
+            if far < 1024 + (noise(x, y, 11, 9, seed + 5) - 128) * 4 { open_both(mut cells, x, y) }
         }
     }
 }

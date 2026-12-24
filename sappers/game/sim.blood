@@ -15,6 +15,7 @@ priv fn world_step(mut s: State, mut cells: [u8], mut back: [u8]) {
     s.pelted = [0; 2]
     s.landed = 0
     move_rubble(mut s, mut cells)
+    if s.landed > 20 && s.world_tick % 5 == 0 { sound_rubble(mut s, s.landed) }
     for who in 0u32..2 { put_body(mut cells, s.miners[who], BODY | (who.to_u8() << 3), AIR) }
     for who in 0u32..2 { feel_rubble(mut s, mut cells, mut back, who) }
     raise_magma(mut s, mut cells, mut back)

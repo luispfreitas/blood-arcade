@@ -24,7 +24,7 @@ priv const SKIN: u32 = 0xff9cc4f0
 priv const INK: u32 = 0xff140a10
 
 priv fn draw(s: State, cells: [u8], back: [u8], mut frame: [u32]) {
-    let v = if s.shake > 0 {
+    let v = if s.shake > 0 && !s.is_calm && !s.is_paused {
         let k = (s.shake / 3).to_i32()
         View { x: if s.tick % 4 < 2 { k } else { -k }, y: if s.tick % 2 == 0 { k } else { -k } }
     } else { View { x: 0, y: 0 } }
@@ -36,7 +36,7 @@ priv fn draw(s: State, cells: [u8], back: [u8], mut frame: [u32]) {
     draw_shots(s, v, mut frame)
     for who in 0u32..2 { draw_miner(s, who, v, mut frame) }
     for p in s.specks { if p.life > 0 && p.kind is .Spark | .Helmet { draw_speck(p, v, mut frame) } }
-    draw_score(s, mut frame)
+    draw_words(s, mut frame)
 }
 
 /// The height of the surface at a column. It rolls gently, by whole pixels.
@@ -109,7 +109,7 @@ priv fn draw_flashes(s: State, v: View, mut frame: [u32]) {
         if f.life == 0 { continue }
         let age = 14 - f.life.to_i32()
         let r = f.r + age
-        if f.life > 9 {
+        if f.life > 9 && !s.is_calm {
             disc(mut frame, f.x + v.x, f.y + v.y, r, 0xffe8faff)
             disc(mut frame, f.x + v.x, f.y + v.y, r - 5, 0xff90e8ff)
         }
@@ -198,12 +198,12 @@ priv fn draw_miner(s: State, who: u32, v: View, mut frame: [u32]) {
     let m = s.miners[who]
     if !m.is_alive { return }
     // It flickers while nothing can hurt it, but the rim stays.
-    let is_pale = m.flash > 0 || (m.safe > 0 && s.tick / 4 % 2 == 0)
+    let is_pale = if s.is_calm { m.safe > 0 && s.phase is .Play } else { m.flash > 0 || (m.safe > 0 && s.tick / 4 % 2 == 0) }
     let pen = Pen { x: m.x.to_i32() + v.x, y: m.y.to_i32() + v.y, side: m.face, fat: 2, one: .Some(INK) }
     draw_figure(m, who, pen, mut frame)
     draw_figure(m, who, Pen { fat: 1, one: .Some(RIM[who]), ..pen }, mut frame)
     draw_figure(m, who, Pen { fat: 0, one: if is_pale { .Some(0xffffffff) } else { .None }, ..pen }, mut frame)
-    if s.phase is .Play | .Ready { draw_aim(m, who, v, mut frame) }
+    if s.phase is .Play | .Ready && !(s.mode is .Title) { draw_aim(m, who, v, mut frame) }
 }
 
 priv fn draw_figure(m: Miner, who: u32, pen: Pen, mut frame: [u32]) {
@@ -247,24 +247,4 @@ priv fn draw_aim(m: Miner, who: u32, v: View, mut frame: [u32]) {
         rect(mut frame, x - 1, y - 1, 3, 3, INK)
         rect(mut frame, x - 1, y - 1, 2, 2, if is_drill { 0xffffffff } else { SUIT[who] })
     }
-}
-
-// ---------------------------------------------------------------------------
-// Score
-// ---------------------------------------------------------------------------
-
-priv fn draw_score(s: State, mut frame: [u32]) {
-    rect(mut frame, 0, 0, W, 15, 0xff140c12)
-    rect(mut frame, 0, 15, W, 1, 0xff50404a)
-    for who in 0u32..2 {
-        let side: i32 = if who == 0 { 1 } else { -1 }
-        let x = if who == 0 { 8i32 } else { W - 9 }
-        for k in 0i32..WINS.to_i32() {
-            let is_won = k.to_u32() < s.wins[who]
-            disc(mut frame, x + side * (k * 12 + 4), 7, 4, if is_won { RIM[who] } else { 0xff40343c })
-            disc(mut frame, x + side * (k * 12 + 4), 7, 3, if is_won { SUIT[who] } else { 0xff20161c })
-        }
-    }
-    draw_text_c(mut frame, W / 2 - 6, 4, "ROUND", 0xffb0a0a8, 1)
-    let _ = draw_u32(mut frame, W / 2 + 14, 4, s.round, 0xffffffff, 1)
 }

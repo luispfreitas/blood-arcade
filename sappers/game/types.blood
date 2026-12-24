@@ -57,7 +57,7 @@ priv const REEL_DOWN: f32 = 1.4
 priv const HOOK_PULL: f32 = 3.4
 
 /// Ticks nothing can hurt a miner after losing the helmet.
-priv const SAFE_TICKS: u32 = 80
+priv const SAFE_TICKS: u32 = 110
 priv const STUN_TICKS: u32 = 10
 /// How much falling rubble a head can take. Every cell counts as much as its speed, and the sum fades quickly.
 priv const PELT_MOST: u32 = 90
@@ -71,8 +71,8 @@ priv const DIG_R: i32 = 9
 priv const DIG_REACH: i32 = 16
 priv const DIG_TICKS: u32 = 8
 /// Fire held this long becomes a drill.
-priv const DRILL_HOLD: u32 = 22
-priv const RELOAD: u32 = 44
+priv const DRILL_HOLD: u32 = 30
+priv const RELOAD: u32 = 54
 
 priv const BOMB_SPEED: f32 = 4.7
 priv const BOMB_GRAVITY: f32 = 0.115
@@ -84,10 +84,10 @@ priv const ARCH_HALF: i32 = 22
 priv const ARCH_DEEP: i32 = 14
 priv const ARCH_REACH: i32 = 90
 /// How far from its middle a blast hurts and shoves.
-priv const BLAST_HURT: f32 = 17.0
+priv const BLAST_HURT: f32 = 16.0
 priv const BLAST_SHOVE: f32 = 44.0
 
-priv const DRILL_SPEED: f32 = 6.6
+priv const DRILL_SPEED: f32 = 5.0
 priv const DRILL_SLOW: f32 = 3.2
 priv const DRILL_R: i32 = 4
 /// Cells of earth a drill can go through, and how often it bounces off stone.
@@ -125,23 +125,42 @@ priv const BTN_RIGHT: u32 = 8
 priv const BTN_HOP: u32 = 16
 /// Fire, and against earth the pickaxe.
 priv const BTN_FIRE: u32 = 32
+/// Goes ahead in menus and pauses in play.
 priv const BTN_START: u32 = 64
 priv const PLAYER_BITS: u32 = 255
 priv const BTN_PAUSE: u32 = 65536
 priv const BTN_MUTE: u32 = 131072
 
+/// What is being played: two computer players behind the title, one person against the computer, two people, the
+/// lessons, or whatever the scripts have set.
 @derive(Copy, Eq)
-pub enum Phase { Title, Ready, Play, Over, Result }
+pub enum Mode { Title, Alone, Two, Learn, Script }
+
+pub fn Mode.id(m: Mode) -> i32 {
+    match m {
+        .Title => 0,
+        .Alone => 1,
+        .Two => 2,
+        .Learn => 3,
+        .Script => 4,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Phase { Ready, Play, Over, Result }
 
 pub fn Phase.id(p: Phase) -> i32 {
     match p {
-        .Title => 0,
         .Ready => 1,
         .Play => 2,
         .Over => 3,
         .Result => 4,
     }
 }
+
+/// What a player has in hand, so that the texts can name its buttons.
+@derive(Copy, Eq)
+pub enum Device { Keys, Pad, Touch }
 
 @derive(Copy, Eq)
 pub enum HookState { Away, Flying, Holding }
@@ -248,6 +267,8 @@ pub struct Mind {
     /// Where to go next.
     way_x: f32 = 256.0
     way_y: f32 = 112.0
+    far_x: f32 = 256.0
+    far_y: f32 = 112.0
     /// Ticks until the next thought about shooting, and until the shot it has in mind goes off.
     wait: u32 = 40
     shot_left: u32 = 0
@@ -265,17 +286,60 @@ pub struct Mind {
     is_climbing: bool = false
 }
 
+@derive(Copy)
+pub struct Voice {
+    kind: Option<Voice.Kind> = .None
+    /// Samples played so far, and how many it has.
+    t: u32 = 0
+    len: u32 = 0
+    /// Loudness, up to 32767, and place: -16 left to 16 right.
+    amp: i32 = 0
+    pan: i32 = 0
+    /// First and last pitch as steps of the phase per sample. For noise, `f0` is how bright it is.
+    f0: u32 = 0
+    f1: u32 = 0
+    phase: u32 = 0
+    /// Samples until it starts.
+    wait: u32 = 0
+    seed: u32 = 1
+    low: i32 = 0
+    lower: i32 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Voice.Kind { Sweep, Thump, Noise, Pluck, Organ }
+
 // Pool sizes. They match the array lengths in State.
 priv const SHOTS: u32 = 12
 priv const SPECKS: u32 = 192
 priv const FLASHES: u32 = 6
+priv const VOICES: u32 = 24
 
 pub struct State {
     rng: u32 = 1
     tick: u32 = 0
-    phase: Phase = .Title
+    mode: Mode = .Title
+    phase: Phase = .Ready
     phase_tick: u32 = 0
     is_paused: bool = false
+    /// The line picked in a menu, and ticks since the menu came up.
+    choice: u32 = 0
+    menu_tick: u32 = 0
+    /// A finger was on that line.
+    is_tapped: bool = false
+    /// How well the computer plays, and wins in a row against each level: now and the most ever.
+    level: u32 = 0
+    streaks: [u32; 3] = [0; 3]
+    bests: [u32; 3] = [0; 3]
+    is_new_best: bool = false
+    devices: [Device; 2] = [.Keys; 2]
+    is_muted: bool = false
+    /// Reduced motion: nothing shakes or flashes, and the title stands still.
+    is_calm: bool = false
+    /// The lesson, how far along it is, and ticks since it was done.
+    lesson: u32 = 0
+    progress: u32 = 0
+    done_tick: u32 = 0
     buttons: u32 = 0
     held: u32 = 0
     /// Ticks the world stands still for a hard blow, and ticks it then runs at half speed.
@@ -322,4 +386,11 @@ pub struct State {
     melted: u32 = 0
     /// How hard rubble hit each miner's head in this tick.
     pelted: [u32; 2] = [0; 2]
+
+    voices: [Voice; 24] = [Voice {}; 24]
+    /// Sixteenth notes since the tune began, and ticks until the next one.
+    music_step: u32 = 0
+    music_wait: u32 = 0
+    /// Of a tick's samples, the part that did not fit into the last one.
+    sound_rest: u32 = 0
 }

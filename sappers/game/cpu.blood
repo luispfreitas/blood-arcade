@@ -3,14 +3,15 @@ namespace sappers
 
 /// How good a level is. Ticks between two looks at the rival and between two thoughts about shooting, and out of 100:
 /// how often a shot goes the wrong way, how often it gets out of the way of one, how often it stops to think.
+/// `bounces` is how many times off stone it can see a drill go; without a number it does not use the drill.
 @derive(Copy)
-pub struct Skill { look: u32, pace: u32, slip: u32, dodge: u32, idle: u32, uses_drill: bool }
+pub struct Skill { look: u32, pace: u32, slip: u32, dodge: u32, idle: u32, bounces: Option<u32> }
 
 priv const SKILLS: [Skill; 4] = [
-    Skill { look: 26, pace: 58, slip: 40, dodge: 8, idle: 34, uses_drill: false },
-    Skill { look: 15, pace: 30, slip: 20, dodge: 45, idle: 12, uses_drill: true },
-    Skill { look: 7, pace: 14, slip: 7, dodge: 80, idle: 3, uses_drill: true },
-    Skill { look: 2, pace: 5, slip: 0, dodge: 100, idle: 0, uses_drill: true },
+    Skill { look: 26, pace: 70, slip: 40, dodge: 8, idle: 34, bounces: .None },
+    Skill { look: 15, pace: 44, slip: 22, dodge: 45, idle: 12, bounces: .Some(0) },
+    Skill { look: 7, pace: 20, slip: 7, dodge: 80, idle: 3, bounces: .Some(2) },
+    Skill { look: 2, pace: 5, slip: 0, dodge: 100, idle: 0, bounces: .Some(5) },
 ]
 
 /// The eight ways to aim, as (x, y).
@@ -97,9 +98,9 @@ priv fn find_way(mut s: State, cells: [u8], mut k: Mind, me: Miner) {
         }
         if !is_changing { break }
     }
-    // Three plots down the slope.
+    // Three plots down the slope for the feet, nine for the hook.
     let at_plot = start
-    for _ in 0..3 {
+    for step in 0u32..9 {
         let best = at_plot
         let x = (at_plot % 64).to_i32()
         let y = (at_plot / 64).to_i32()
@@ -111,9 +112,13 @@ priv fn find_way(mut s: State, cells: [u8], mut k: Mind, me: Miner) {
             if s.far[q] < s.far[best] { best = q }
         }
         at_plot = best
+        k.far_x = ((at_plot % 64) * 8 + 4).to_f32()
+        k.far_y = ((at_plot / 64) * 8 + 4).to_f32()
+        if step == 2 {
+            k.way_x = k.far_x
+            k.way_y = k.far_y
+        }
     }
-    k.way_x = ((at_plot % 64) * 8 + 4).to_f32()
-    k.way_y = ((at_plot / 64) * 8 + 4).to_f32()
 }
 
 /// How hard each plot is to get into: 2 for air, up to 14 for earth, more for stone, never for rock and magma.
@@ -150,17 +155,14 @@ priv fn go(mut s: State, cells: [u8], mut k: Mind, me: Miner) -> u32 {
         k.stuck_y = me.y
     }
     k.stuck += 1
-    if k.stuck > 90 {
-        // Something else for a moment.
-        k.stuck = 30
-        k.dodge = 14 + rnd(mut s, 16)
-        k.dodge_buttons = (if rnd(mut s, 2) == 0 { BTN_LEFT } else { BTN_RIGHT }) | (if rnd(mut s, 2) == 0 { BTN_HOP } else { BTN_UP | BTN_FIRE })
-        return 0
+    if k.stuck > 24 && !(me.hook.state is .Holding) {
+        if k.stuck > 130 { k.stuck = 24 }
+        return get_unstuck(mut s, cells, mut k, me, dx)
     }
     let side = if dx > 0.0 { BTN_RIGHT } else { BTN_LEFT }
     let ix: i32 = if dx > 0.0 { 1 } else { -1 }
     let sideways = if dx.abs() > 3.0 { side } else { 0 }
-    if me.hook.state is .Holding { return swing(mut k, me, dx, dy, sideways) }
+    if me.hook.state is .Holding { return swing(mut k, me) }
     if me.hook.state is .Flying { return me.held }
     k.rope_ticks = 0
 
@@ -189,44 +191,81 @@ priv fn go(mut s: State, cells: [u8], mut k: Mind, me: Miner) -> u32 {
     }
     // In the air: hold on to the jump while it goes up, then look for something to hook.
     if me.vy < -1.2 { return sideways | me.held & BTN_HOP }
-    if dy > 20.0 && !is_over_magma(cells, me, s.magma.to_i32()) { return sideways }
+    if (k.far_y > me.y + 6.0 || k.way_y > me.y + 2.0) && !is_over_magma(cells, me, s.magma.to_i32()) { return sideways }
     if me.held & BTN_HOP != 0 { return sideways }
     if pick_hook(cells, k, me) is .Some(aim) { return aim | BTN_HOP }
     sideways
 }
 
+/// Something is in the way that the plots are too coarse to show: the pickaxe in all directions, a step back and a
+/// jump, and at last a bomb.
+priv fn get_unstuck(mut s: State, cells: [u8], mut k: Mind, me: Miner, dx: f32) -> u32 {
+    let ix: i32 = if dx > 0.0 { 1 } else { -1 }
+    let turn = (k.stuck - 24) / 18
+    if me.is_digging && me.swing > 0 { return me.held }
+    if turn == 1 || turn == 4 {
+        return (if ix > 0 { BTN_RIGHT } else { BTN_LEFT }) | (if k.stuck % 18 < 12 { BTN_HOP } else { 0 })
+    }
+    if turn == 3 { return if ix > 0 { BTN_LEFT } else { BTN_RIGHT } }
+    if turn == 5 {
+        // From where the steps back have led.
+        k.aim = if ix > 0 { BTN_RIGHT } else { BTN_LEFT }
+        let (vx, vy) = bomb_way(ix, 0)
+        let bomb = Shot { kind: .Bomb, x: me.x, y: me.y - 7.0, vx: vx * BOMB_SPEED, vy: vy * BOMB_SPEED }
+        let end = bomb_end(cells, bomb, me, 0.0, s.magma)
+        if k.shot_left == 0 && me.reload == 0 && length(end.x - me.x, end.y - me.y + 7.0) > 40.0 { k.shot_left = 3 }
+        return 0
+    }
+    let first = if turn == 2 { 3u32 } else { 0 }
+    for n in first..5 {
+        let (aim_x, aim_y): (i32, i32) = if n == 0 { (ix, 0) } else if n == 1 { (ix, -1) } else if n == 2 { (ix, 1) } else if n == 3 { (0, 1) } else { (0, -1) }
+        if (n == 3 && k.is_climbing) || !is_diggable(cells, Miner { aim_x, aim_y, ..me }) { continue }
+        let along = if aim_x > 0 { BTN_RIGHT } else if aim_x < 0 { BTN_LEFT } else { 0 }
+        let up_down = if aim_y > 0 { BTN_DOWN } else if aim_y < 0 { BTN_UP } else { 0 }
+        return along | up_down | (if me.held & BTN_FIRE == 0 { BTN_FIRE } else { 0 })
+    }
+    if ix > 0 { BTN_RIGHT } else { BTN_LEFT }
+}
+
 priv fn opposite(side: u32) -> u32 { if side == BTN_LEFT { BTN_RIGHT } else { BTN_LEFT } }
 
-/// On the rope: up, swinging towards the way, and off when it has done its job.
-priv fn swing(mut k: Mind, me: Miner, dx: f32, dy: f32, sideways: u32) -> u32 {
+/// On the rope: towards the way ahead, and off as soon as the swing carries that far.
+priv fn swing(mut k: Mind, me: Miner) -> u32 {
     k.rope_ticks += 1
-    let is_short = length(me.x - me.hook.x, me.y - 7.0 - me.hook.y) < 20.0
-    let is_there = dy > 6.0 && k.rope_ticks > 10
-    let is_flung = me.vy < -1.0 && me.vx * dx > 0.6 && k.rope_ticks > 14
-    if is_there || is_flung || (is_short && k.rope_ticks > 12) || k.rope_ticks > 100 { return sideways }
-    BTN_HOP | sideways | (if dy < -4.0 { BTN_UP } else { 0 })
+    let dx = k.far_x - me.x
+    let dy = k.far_y - (me.y - 7.0)
+    let side = if dx > 4.0 { BTN_RIGHT } else if dx < -4.0 { BTN_LEFT } else { 0 }
+    let is_short = length(me.x - me.hook.x, me.y - 7.0 - me.hook.y) < 19.0
+    let is_there = dy > 8.0 && k.rope_ticks > 8
+    let is_past = (me.x - me.hook.x) * dx > 0.0 && me.vx * dx > 0.0 && me.vy < 0.4 && k.rope_ticks > 8
+    if is_there || is_past || (is_short && k.rope_ticks > 10) || k.rope_ticks > 90 { return side }
+    BTN_HOP | side | (if dy < -10.0 { BTN_UP } else { 0 })
 }
 
 /// The direction in which the hook finds the best hold for the way ahead, as buttons.
 priv fn pick_hook(cells: [u8], k: Mind, me: Miner) -> Option<u32> {
     let best: Option<u32> = .None
-    let best_cost: f32 = 1.0e9
+    let best_gain: f32 = 8.0
     let x0 = me.x
     let y0 = me.y - 7.0
+    let dx = k.far_x - x0
+    let climb = std.num.max(y0 - k.far_y, 0.0)
     for buttons in [BTN_UP, BTN_UP | BTN_LEFT, BTN_UP | BTN_RIGHT, BTN_LEFT, BTN_RIGHT] {
         let aim_x = bit_i(buttons, BTN_RIGHT) - bit_i(buttons, BTN_LEFT)
         let aim_y = -bit_i(buttons, BTN_UP)
-        let (dx, dy) = hook_way(Miner { aim_x, aim_y, ..me })
+        let (ax, ay) = hook_way(Miner { aim_x, aim_y, ..me })
         let reach = HOOK_REACH - 6.0
-        let hit = cast(cells, x0.to_i32(), y0.to_i32(), (x0 + dx * reach).to_i32(), (y0 + dy * reach).to_i32(), AIR, true)
+        let hit = cast(cells, x0.to_i32(), y0.to_i32(), (x0 + ax * reach).to_i32(), (y0 + ay * reach).to_i32(), AIR, true)
         if !is_firm(hit.kind) { continue }
-        let hx = hit.x.to_f32()
-        let hy = hit.y.to_f32()
-        if length(hx - x0, hy - y0) < 22.0 { continue }
-        let above = if hy < k.way_y { 0.0 } else { (hy - k.way_y) * 2.0 }
-        let cost = (hx - k.way_x).abs() + above + (hy - k.way_y).abs() * 0.3
-        if cost < best_cost {
-            best_cost = cost
+        let hx = hit.x.to_f32() - x0
+        let hy = y0 - hit.y.to_f32()
+        let long = length(hx, hy)
+        if long < 24.0 { continue }
+        // How far it helps along, and how far up if that is where the way goes.
+        let along = if hx * dx > 0.0 { std.num.min(hx.abs(), dx.abs() + 16.0) } else { -hx.abs() }
+        let gain = along + std.num.min(hy, climb + 20.0) * (if climb > 12.0 { 1.0 } else { 0.35 })
+        if gain > best_gain {
+            best_gain = gain
             best = .Some(buttons)
         }
     }
@@ -334,9 +373,9 @@ priv fn attack(mut s: State, cells: [u8], mut k: Mind, me: Miner, skill: Skill, 
             best = .Some(a)
             is_drill = false
         }
-        if !skill.uses_drill { continue }
+        let .Some(bounces) = skill.bounces else { continue }
         let (ex, ey) = drill_way(aim_x, aim_y)
-        let drill = Shot { kind: .Drill, x: me.x, y: me.y - 7.0, vx: ex, vy: ey, bore: DRILL_BORE, bounces: DRILL_BOUNCES }
+        let drill = Shot { kind: .Drill, x: me.x, y: me.y - 7.0, vx: ex, vy: ey, bore: DRILL_BORE, bounces }
         let end = drill_end(cells, drill, rival, 1.0)
         if end.miss < 5.0 && 70.0 - end.ticks.to_f32() * 0.5 > best_score {
             best_score = 70.0 - end.ticks.to_f32() * 0.5
@@ -346,6 +385,14 @@ priv fn attack(mut s: State, cells: [u8], mut k: Mind, me: Miner, skill: Skill, 
     }
     let .Some(found) = best else { return going }
     let a = if rnd(mut s, 100) < skill.slip { (found + (if rnd(mut s, 2) == 0 { 1 } else { 7 })) % 8 } else { found }
+    if a != found && !is_drill {
+        // A slip, but not one that everybody would see coming.
+        let (aim_x, aim_y) = AIMS[a]
+        let (dx, dy) = bomb_way(aim_x, aim_y)
+        let bomb = Shot { kind: .Bomb, x: me.x, y: me.y - 7.0, vx: dx * BOMB_SPEED + me.vx * 0.4, vy: dy * BOMB_SPEED + me.vy * 0.3 }
+        let end = bomb_end(cells, bomb, me, 0.0, s.magma)
+        if is_against(cells, Miner { aim_x, aim_y, ..me }) || length(end.x - me.x, end.y - me.y + 7.0) < 44.0 { return going }
+    }
     k.aim = aim_buttons(a)
     k.shot_left = if is_drill { DRILL_HOLD + 3 } else { 3 }
     going & ~BTN_FIRE
@@ -358,7 +405,8 @@ priv fn aim_buttons(a: u32) -> u32 {
 
 /// How good a bomb is that ends there: near the rival is best, the ceiling above them will do, near oneself never.
 priv fn rate(cells: [u8], end: End, me: Miner, rival: Miner) -> f32 {
-    if length(end.x - me.x, end.y - me.y + 7.0) < 36.0 { return 0.0 }
+    let t = std.num.min(end.ticks, 24).to_f32()
+    if length(end.x - me.x, end.y - me.y + 7.0) < 44.0 || length(end.x - me.x - me.vx * t, end.y - me.y + 7.0) < 36.0 { return 0.0 }
     if end.miss < 19.0 { return 100.0 - end.miss - end.ticks.to_f32() * 0.4 }
     let is_above = (end.x - rival.x).abs() < 16.0 && end.y < rival.y - 26.0 && end.y > rival.y - 120.0
     if is_above && is_open_down(cells, end.x.to_i32(), end.y.to_i32(), rival.y.to_i32() - TALL) { return 45.0 }
@@ -427,7 +475,7 @@ priv fn drill_end(cells: [u8], drill: Shot, target: Miner, lead: f32) -> End {
         }
         let miss = miss_at(p, target, t, lead)
         if miss < 2.0 { return End { x: p.x, y: p.y, ticks: t, miss } }
-        if t > 44 { break }
+        if t > 64 { break }
     }
     End { x: p.x, y: p.y, ticks: t, miss: 999.0 }
 }
