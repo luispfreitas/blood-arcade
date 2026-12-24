@@ -1,0 +1,289 @@
+/// Whole nights: what happens between the watches, and links.
+namespace night_watch_of_one
+
+// ---------------------------------------------------------------------------
+// Test helpers
+// ---------------------------------------------------------------------------
+
+priv fn press(mut s: State, button: u32) {
+    step(mut s, button)
+    step(mut s, 0)
+}
+
+priv fn wait(mut s: State, ticks: u32) { for _ in 0..ticks { step(mut s, 0) } }
+
+/// Goes on without pressing anything until a phase begins.
+priv fn wait_for(mut s: State, phase: Phase) {
+    for _ in 0u32..4000 {
+        if s.phase == phase { return }
+        step(mut s, 0)
+    }
+    assert s.phase == phase
+}
+
+/// A night that a made-up player has fought to its end, on the result screen.
+priv fn fought(night: u32, player: Player) -> State {
+    let s = new_state()
+    s.mode = .Own
+    s.night = night
+    s.count = 0
+    for watch in 0..WATCHES {
+        begin_watch(mut s.w, night, watch)
+        bot_watch(mut s, player, night * 10 + watch)
+        if s.w.stopped == 0 { break }
+    }
+    finish(mut s)
+    s
+}
+
+/// The link of a night, a relay or a replay.
+priv fn link_of(s: State, is_relay: bool) -> Vec<u8> {
+    let text = Vec.filled<u8>(LINK_MOST, 0)
+    let n = write_link(s, is_relay, mut text)
+    let link = Vec.with_capacity<u8>(n)
+    for i in 0..n { link.push(text[i]) }
+    link
+}
+
+/// Bytes with a head and a sound checksum, as the text of a link.
+priv fn forged(name: str, body: Vec<u8>) -> Vec<u8> {
+    let bytes = body.clone()
+    let sum = checksum(bytes)
+    for k in 0u32..4 { bytes[(5 + k).to_u64()] = ((sum >> (8 * k)) & 255).to_u8() }
+    let text = Vec.filled<u8>(LINK_MOST + 100, 0)
+    for i in 0..name.len() { text[i] = name.byte(i) }
+    let n = write_text(mut text, name.len(), bytes)
+    let link = Vec.with_capacity<u8>(n)
+    for i in 0..n { link.push(text[i]) }
+    link
+}
+
+// ---------------------------------------------------------------------------
+// The way through a night
+// ---------------------------------------------------------------------------
+
+test "a lost watch is followed by the way back and the next watch" {
+    let s = new_state()
+    wait(mut s, 20)
+    press(mut s, BTN_STRIKE)
+    assert s.phase is .Ready && s.w.watch == 0
+    wait_for(mut s, .Watch)
+    wait(mut s, WATCH_TICKS)
+    assert s.phase is .Lost && s.ends[0].stopped > 0
+    wait_for(mut s, .Rewind)
+    let there = s.w.fighters[0].x
+    wait_for(mut s, .Ready)
+    assert s.w.watch == 1 && s.w.tick == 0 && s.w.blood == BLOOD_MAX
+    assert s.w.fighters[0].x == there
+}
+
+test "six lost watches end the night" {
+    let s = new_state()
+    wait(mut s, 20)
+    press(mut s, BTN_STRIKE)
+    for watch in 0..WATCHES {
+        wait_for(mut s, .Watch)
+        assert s.w.watch == watch
+        while s.w.stopped == 0 { step(mut s, 0) }
+        press(mut s, BTN_START)
+        wait_for(mut s, .Lost)
+    }
+    wait_for(mut s, .Result)
+    assert s.count == WATCHES && s.score() < 30 && s.score() > 0
+    assert s.is_best && s.best == s.score()
+}
+
+test "a held watch ends the night at dawn, and fewer watches are worth more" {
+    let early = fought(9000, .Expert)
+    assert early.ends[early.count - 1].stopped == 0
+    assert early.score() >= 100
+    let s = new_state()
+    s.count = 3
+    s.ends[2] = End { stopped: 0, blood: 1 }
+    let third = s.score()
+    s.count = 4
+    s.ends[3] = End { stopped: 0, blood: BLOOD_MAX }
+    assert third > s.score()
+    assert s.score() == 399
+}
+
+test "a pause changes nothing" {
+    let s = new_state()
+    wait(mut s, 20)
+    press(mut s, BTN_STRIKE)
+    wait_for(mut s, .Watch)
+    for _ in 0u32..300 { step(mut s, BTN_LEFT) }
+    let sum = world_hash(s.w)
+    pause(mut s)
+    wait(mut s, 100)
+    press(mut s, BTN_DOWN)
+    press(mut s, BTN_UP)
+    assert s.phase is .Paused && world_hash(s.w) == sum
+    step(mut s, BTN_STRIKE)
+    assert s.phase is .Watch && world_hash(s.w) == sum
+    // The press that went on from the pause is not a blow.
+    step(mut s, BTN_STRIKE)
+    assert s.w.fighters[0].rest == 0 && s.w.tick == 301
+}
+
+test "strike has to be let go before it counts in a watch" {
+    let s = new_state()
+    wait(mut s, 20)
+    for _ in 0u32..READY_TICKS + 40 { step(mut s, BTN_STRIKE) }
+    assert s.phase is .Watch && s.w.tick > 20
+    assert s.w.fighters[0].rest == 0
+    step(mut s, 0)
+    step(mut s, BTN_STRIKE)
+    assert s.w.fighters[0].rest > 0
+}
+
+test "the lesson takes two short watches and leads to tonight" {
+    let s = new_state()
+    s.today = 9000
+    s.night = 9000
+    wait(mut s, 20)
+    press(mut s, BTN_DOWN)
+    press(mut s, BTN_STRIKE)
+    assert s.mode is .Lesson && s.w.length == LESSON_TICKS
+    wait_for(mut s, .Rewind)
+    wait_for(mut s, .Watch)
+    assert s.w.watch == 1
+    wait_for(mut s, .Result)
+    assert s.has_learned && !s.is_best
+    wait(mut s, DEAF_TICKS)
+    press(mut s, BTN_STRIKE)
+    assert s.mode is .Own && s.night == 9000 && s.phase is .Ready
+}
+
+test "the title keeps to the nights there are" {
+    let s = new_state()
+    s.today = 1
+    s.night = 1
+    s.menu = 0
+    wait(mut s, 20)
+    press(mut s, BTN_RIGHT)
+    assert s.night == 1
+    for _ in 0u32..3 { press(mut s, BTN_LEFT) }
+    assert s.night == 0
+}
+
+test "a night fought again from its buttons is the same night" {
+    let s = fought(1234, .Novice)
+    let sums: [u64; 6] = [0; 6]
+    for watch in 0..s.count {
+        repeat_watch(mut s, watch)
+        sums[watch] = world_hash(s.w)
+    }
+    let other = new_state()
+    other.night = 1234
+    other.tape.buttons = s.tape.buttons.clone()
+    for watch in 0..s.count {
+        repeat_watch(mut other, watch)
+        assert world_hash(other.w) == sums[watch]
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Links
+// ---------------------------------------------------------------------------
+
+test "a replay link brings the whole night" {
+    for player in [Player.Novice, Player.Steady, Player.Careless] {
+        let s = fought(8765, player)
+        let link = link_of(s, false)
+        assert link.len() > 100 && link.len() < 3000
+        let other = new_state()
+        assert open_link(mut other, link) == LINK_OPEN
+        assert other.phase is .Welcome && other.mode is .Replay
+        assert other.night == 8765 && other.count == s.count
+        for watch in 0..s.count {
+            assert other.ends[watch].stopped == s.ends[watch].stopped && other.ends[watch].blood == s.ends[watch].blood
+        }
+        assert other.score() == s.score()
+    }
+}
+
+test "a relay link brings three watches, and the friend adds the rest" {
+    let s = fought(77, .Careless)
+    let link = link_of(s, true)
+    let friend = new_state()
+    assert open_link(mut friend, link) == LINK_OPEN
+    assert friend.mode is .Relay && friend.phase is .Welcome
+    wait(mut friend, 5)
+    press(mut friend, BTN_STRIKE)
+    assert friend.phase is .Ready && friend.w.watch == RELAY_WATCHES
+    for watch in RELAY_WATCHES..WATCHES {
+        begin_watch(mut friend.w, friend.night, watch)
+        bot_watch(mut friend, .Steady, watch)
+    }
+    finish(mut friend)
+    // It is not the friend's own best: half of it was somebody else.
+    assert !friend.is_best
+    let back = new_state()
+    assert open_link(mut back, link_of(friend, false)) == LINK_OPEN
+    assert back.first == RELAY_WATCHES && back.count == friend.count && back.score() == friend.score()
+}
+
+test "a damaged link is refused, whichever letter is wrong" {
+    let link = link_of(fought(31, .Careless), false)
+    let s = new_state()
+    let was_open: u32 = 0
+    for i in 7..link.len() {
+        let wrong = link.clone()
+        wrong[i] = if wrong[i] == 'A' { 'B' } else { 'A' }
+        // Without fighting six watches for each: a sound checksum is the only way in.
+        let .Some(bytes) = read_text(wrong[7..]) else { continue }
+        let sum: u32 = 0
+        for k in 0u32..4 { sum |= bytes[(5 + k).to_u64()].to_u32() << (8 * k) }
+        if sum == checksum(bytes) { was_open += 1 }
+    }
+    // The last letter may hold bits that belong to no byte.
+    assert was_open <= 1
+    for i in [7u64, 8, 10, 15, 20, 60] {
+        let wrong = link.clone()
+        wrong[i] = if wrong[i] == 'x' { 'y' } else { 'x' }
+        let said = open_link(mut s, wrong)
+        assert said == LINK_BROKEN || said == LINK_OTHER_RULES
+    }
+    assert open_link(mut s, link[0..link.len() - 5]) == LINK_BROKEN
+    assert open_link(mut s, link[0..7]) == LINK_BROKEN
+    assert s.phase is .Title
+}
+
+test "links that are not ours, too long or full of odd letters are refused" {
+    let s = new_state()
+    assert open_link(mut s, std.bytes.of_str("")) == LINK_NONE
+    assert open_link(mut s, std.bytes.of_str("section-2")) == LINK_NONE
+    assert open_link(mut s, std.bytes.of_str("replay=")) == LINK_BROKEN
+    assert open_link(mut s, std.bytes.of_str("replay=<script>alert(1)</script>")) == LINK_BROKEN
+    assert open_link(mut s, std.bytes.of_str("relay=AQ")) == LINK_BROKEN
+    assert open_link(mut s, std.bytes.of_str("relay=Ag")) == LINK_OTHER_RULES
+    let long = Vec.filled<u8>(LINK_MOST + 1, 'A')
+    let name = "replay="
+    for i in 0..name.len() { long[i] = name.byte(i) }
+    assert open_link(mut s, long) == LINK_TOO_LONG
+    assert s.phase is .Title
+}
+
+test "a forged link with a sound checksum does no harm" {
+    let rng: u32 = 99
+    let s = new_state()
+    let opened: u32 = 0
+    for round in 0u32..60 {
+        let body = Vec.with_capacity<u8>(400)
+        body.push(RULES)
+        // Odd kinds and nights too, and buttons that nobody could press.
+        body.push(if round % 2 == 0 { (16 + round / 2 % 6 * 16).to_u8() } else { roll(mut rng, 256).to_u8() })
+        for most in [256u32, if round % 3 == 0 { 256 } else { 140 }, if round % 3 == 0 { 256 } else { 1 }] { body.push(roll(mut rng, most).to_u8()) }
+        for _ in 0u32..4 + roll(mut rng, 300) { body.push(roll(mut rng, 256).to_u8()) }
+        let said = open_link(mut s, forged("replay=", body))
+        assert said == LINK_OPEN || said == LINK_BROKEN
+        if said == LINK_OPEN {
+            opened += 1
+            assert s.night <= NIGHT_MOST && s.count <= WATCHES && s.w.lost == 0
+            press(mut s, BTN_STRIKE)
+            wait(mut s, 200)
+        }
+    }
+    assert opened > 0
+}

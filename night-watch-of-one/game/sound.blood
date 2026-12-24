@@ -1,0 +1,419 @@
+/// All sound: 32768 Hz stereo, made of short voices. There are no samples, and nothing sounds all the time.
+///
+/// The music belongs to the watch: 256 steps of 7 ticks, so it is always at the same place at the same moment of the
+/// night. Every self plays a part of its own, so each watch sounds fuller than the last, and a self that lies on the
+/// ground is missing from the tune.
+namespace night_watch_of_one
+
+priv const AUDIO_RATE: u32 = 32768
+priv const VOICES: u32 = 28
+
+priv const SIN_TAB: [i32; 256] = [
+    0, 785, 1570, 2354, 3137, 3917, 4695, 5471, 6243, 7011, 7775, 8535, 9289, 10038, 10780, 11517,
+    12246, 12968, 13682, 14388, 15085, 15773, 16451, 17120, 17778, 18426, 19062, 19687, 20301, 20902, 21490, 22065,
+    22627, 23176, 23710, 24231, 24736, 25227, 25703, 26163, 26607, 27035, 27447, 27843, 28221, 28583, 28928, 29255,
+    29564, 29856, 30129, 30385, 30622, 30841, 31041, 31222, 31385, 31529, 31654, 31759, 31846, 31913, 31961, 31990,
+    32000, 31990, 31961, 31913, 31846, 31759, 31654, 31529, 31385, 31222, 31041, 30841, 30622, 30385, 30129, 29856,
+    29564, 29255, 28928, 28583, 28221, 27843, 27447, 27035, 26607, 26163, 25703, 25227, 24736, 24231, 23710, 23176,
+    22627, 22065, 21490, 20902, 20301, 19687, 19062, 18426, 17778, 17120, 16451, 15773, 15085, 14388, 13682, 12968,
+    12246, 11517, 10780, 10038, 9289, 8535, 7775, 7011, 6243, 5471, 4695, 3917, 3137, 2354, 1570, 785,
+    0, -785, -1570, -2354, -3137, -3917, -4695, -5471, -6243, -7011, -7775, -8535, -9289, -10038, -10780, -11517,
+    -12246, -12968, -13682, -14388, -15085, -15773, -16451, -17120, -17778, -18426, -19062, -19687, -20301, -20902, -21490, -22065,
+    -22627, -23176, -23710, -24231, -24736, -25227, -25703, -26163, -26607, -27035, -27447, -27843, -28221, -28583, -28928, -29255,
+    -29564, -29856, -30129, -30385, -30622, -30841, -31041, -31222, -31385, -31529, -31654, -31759, -31846, -31913, -31961, -31990,
+    -32000, -31990, -31961, -31913, -31846, -31759, -31654, -31529, -31385, -31222, -31041, -30841, -30622, -30385, -30129, -29856,
+    -29564, -29255, -28928, -28583, -28221, -27843, -27447, -27035, -26607, -26163, -25703, -25227, -24736, -24231, -23710, -23176,
+    -22627, -22065, -21490, -20902, -20301, -19687, -19062, -18426, -17778, -17120, -16451, -15773, -15085, -14388, -13682, -12968,
+    -12246, -11517, -10780, -10038, -9289, -8535, -7775, -7011, -6243, -5471, -4695, -3917, -3137, -2354, -1570, -785,
+]
+
+// Phase steps of the notes C8 to B8 (MIDI 108 to 119); every lower octave halves them.
+priv const TOP_OCTAVE: [u32; 12] = [
+    548668578, 581294109, 615859655, 652480576, 691279090, 732384684,
+    775934544, 822074013, 870957077, 922746880, 977616265, 1035748353,
+]
+
+/// An envelope at its loudest.
+priv const FULL: i32 = 4096
+/// Samples a held note takes to fade in or out.
+priv const HELD_FADE: u32 = 1800
+
+/// Sweep glides, Thump is a soft thud, Noise is a breath, Pluck a string and Held a small organ.
+@derive(Copy, Eq)
+pub enum Voicing { Off, Sweep, Thump, Noise, Pluck, Held }
+
+@derive(Copy)
+pub struct Voice {
+    kind: Voicing = .Off
+    /// Samples played and samples in all.
+    t: u32 = 0
+    len: u32 = 0
+    amp: i32 = 0
+    /// Phase steps at the start and at the end. For noise, `f0` is its cutoff.
+    f0: u32 = 0
+    f1: u32 = 0
+    phase: u32 = 0
+    /// -16 is left and 16 is right.
+    pan: i32 = 0
+    seed: u32 = 1
+    low: i32 = 0
+    lower: i32 = 0
+}
+
+pub struct Sound {
+    voices: [Voice; 28] = [Voice {}; 28]
+    /// Samples owed to the next tick, times 60: a tick is 546 or 547 samples long.
+    owed: u32 = 0
+    /// The step of the tune that was played last.
+    step: u32 = 255
+    /// The sound of the last tick, left and right by turns, and how many pairs of them there are.
+    made: [i16; 1100] = [0; 1100]
+    frames: u32 = 0
+}
+
+@derive(Copy, Eq)
+priv enum UiSound { Move, Confirm }
+
+/// The pan of a place in the arena.
+priv fn pan_of(x: i32) -> i32 { std.num.clamp((x / ONE - HEART_X) / 24, -8, 8) }
+
+/// Phase step per sample for a frequency in Hz.
+priv fn hz(frequency: u32) -> u32 { frequency << 17 }
+
+/// Phase step per sample for a MIDI note.
+priv fn note(midi: u32) -> u32 { TOP_OCTAVE[midi % 12] >> (9 - midi / 12) }
+
+/// Starts a voice in a free slot, or over the one closest to its end.
+priv fn play(mut s: State, kind: Voicing, voice: Voice) {
+    let slot: u32 = 0
+    let most: u32 = 0
+    for i in 0..VOICES {
+        let v = s.sound.voices[i]
+        if v.kind is .Off {
+            slot = i
+            break
+        }
+        let done = v.t / (v.len / 1000 + 1)
+        if done >= most {
+            most = done
+            slot = i
+        }
+    }
+    let len = std.num.max(voice.len, 64)
+    s.sound.voices[slot] = Voice { kind, len, seed: rng_step(s.clock ^ len << 8), ..voice }
+}
+
+// ---------------------------------------------------------------------------
+// Voices
+// ---------------------------------------------------------------------------
+
+/// Advances one voice by a sample and frees it at its end.
+priv fn voice_next(mut v: Voice) -> i32 {
+    let (sample, envelope) = match v.kind {
+        .Off => (0i32, 0i32),
+        .Sweep => sweep_next(mut v),
+        .Thump => thump_next(mut v),
+        .Noise => noise_next(mut v),
+        .Pluck => pluck_next(mut v),
+        .Held => held_next(mut v),
+    }
+    v.t += 1
+    if v.t >= v.len { v.kind = .Off }
+    (sample * ((v.amp * envelope) >> 12)) >> 15
+}
+
+/// A sine gliding from f0 to f1 and fading out.
+priv fn sweep_next(mut v: Voice) -> (i32, i32) {
+    let left = fade(v)
+    let step = glide(v, left)
+    (tone(mut v, step), scale(left, attack(v, 200)))
+}
+
+/// A sine that drops quickly from f0 and settles on f1, with overtones at the start that small speakers can play.
+priv fn thump_next(mut v: Voice) -> (i32, i32) {
+    let left = fade(v)
+    let square = scale(left, left)
+    let step = glide(v, scale(square, left))
+    let knock = scale(sine(v.phase.wrapping_mul(3)) + sine(v.phase.wrapping_mul(5)), scale(square, v.amp))
+    let body = tone(mut v, step)
+    ((body * 13 + knock * 5) >> 4, scale(square, attack(v, 60)))
+}
+
+/// Noise through two low-pass filters; f0 sets their cutoff, about 20 Hz per unit.
+priv fn noise_next(mut v: Voice) -> (i32, i32) {
+    v.seed = rng_step(v.seed)
+    let cutoff = v.f0.to_i32()
+    v.low += (((v.seed >> 16).to_i32() - 32768 - v.low) * cutoff) >> 8
+    v.lower += ((v.low - v.lower) * cutoff) >> 8
+    let left = fade(v)
+    (v.lower, scale(scale(left, left), attack(v, v.len / 8)))
+}
+
+/// A plucked string: bright at first, then mellow as it dies away.
+priv fn pluck_next(mut v: Voice) -> (i32, i32) {
+    let left = fade(v)
+    let square = scale(left, left)
+    let p = v.phase
+    let overtones = sine(p.wrapping_mul(2)) * 3 + sine(p.wrapping_mul(3)) * 2 + sine(p.wrapping_mul(4)) * 2
+    let body = tone(mut v, v.f0)
+    ((body + scale(overtones >> 3, square) * 2) >> 1, scale(square, attack(v, 50)))
+}
+
+priv fn held_next(mut v: Voice) -> (i32, i32) {
+    let p = v.phase
+    let pipes = sine(p.wrapping_mul(2)) * 4 + sine(p.wrapping_mul(3)) * 2 + sine(p.wrapping_mul(4))
+    let body = tone(mut v, v.f0)
+    ((body * 8 + pipes) >> 4, std.num.min(attack(v, HELD_FADE), release(v, HELD_FADE)))
+}
+
+/// The sine at a phase, interpolated between table entries.
+priv fn sine(phase: u32) -> i32 {
+    let i = phase >> 24
+    let a = SIN_TAB[i]
+    a + (((SIN_TAB[(i + 1) & 255] - a) * ((phase >> 16) & 255).to_i32()) >> 8)
+}
+
+/// Reads the voice's sine, then moves its phase on by `step`.
+priv fn tone(mut v: Voice, step: u32) -> i32 {
+    let sample = sine(v.phase)
+    v.phase = v.phase.wrapping_add(step)
+    sample
+}
+
+/// Multiplies by an envelope level.
+priv fn scale(value: i32, level: i32) -> i32 { (value * level) >> 12 }
+
+/// The phase step between f1 (at level 0) and f0 (at FULL).
+priv fn glide(v: Voice, level: i32) -> u32 {
+    let from = (v.f0 >> 12).to_i32()
+    let to = (v.f1 >> 12).to_i32()
+    (to * FULL + (from - to) * level).to_u32()
+}
+
+/// Falls in a straight line from FULL to 0 over the voice's life.
+priv fn fade(v: Voice) -> i32 { (((v.len - v.t) << 12) / v.len).to_i32() }
+
+/// Rises from 0 to FULL over the voice's first `ramp` samples.
+priv fn attack(v: Voice, ramp: u32) -> i32 { if v.t < ramp { ((v.t << 12) / ramp).to_i32() } else { FULL } }
+
+/// Falls from FULL to 0 over the voice's last `ramp` samples.
+priv fn release(v: Voice, ramp: u32) -> i32 {
+    if v.t + ramp > v.len { (((v.len - v.t) << 12) / ramp).to_i32() } else { FULL }
+}
+
+// ---------------------------------------------------------------------------
+// What happens in the watch
+// ---------------------------------------------------------------------------
+
+priv fn ui_sound(mut s: State, sound: UiSound) {
+    match sound {
+        .Move => play(mut s, .Pluck, Voice { len: 3200, amp: 2400, f0: note(74) }),
+        .Confirm => {
+            play(mut s, .Pluck, Voice { len: 6000, amp: 2600, f0: note(69), pan: -3 })
+            play(mut s, .Pluck, Voice { len: 7000, amp: 2600, f0: note(74), pan: 3 })
+        }
+    }
+}
+
+/// Plays what the last tick brought. The player's own deeds are louder than those of earlier selves.
+priv fn hear(mut s: State) {
+    let me = s.w.watch
+    let has_killed = false
+    for i in 0..s.w.event_count {
+        let e = s.w.events[i]
+        let pan = pan_of(e.x)
+        let is_mine = e.who == me
+        match e.what {
+            .Swing => play(mut s, .Noise, Voice { len: 2600, amp: if is_mine { 6000 } else { 1700 }, f0: 120, pan }),
+            .Hit => play(mut s, .Thump, Voice { len: 2600, amp: if is_mine { 5000 } else { 2400 }, f0: hz(420), f1: hz(170), pan }),
+            .Kill => {
+                // One blow through a pack is one sound.
+                if has_killed { continue }
+                has_killed = true
+                let is_big = e.kind is .Ghoul
+                let amp = if is_big { 9000 } else if is_mine { 6200 } else { 2600 }
+                play(mut s, .Noise, Voice { len: if is_big { 16000 } else { 4200 }, amp, f0: 52, pan })
+                play(mut s, .Thump, Voice { len: if is_big { 12000 } else { 2800 }, amp: amp * 2 / 3, f0: hz(230), f1: hz(66), pan })
+            }
+            // A bite is the one sound that says trouble, so it is unlike the others: two notes that rub.
+            .Latch => {
+                play(mut s, .Sweep, Voice { len: 5200, amp: 2700, f0: hz(660), f1: hz(410), pan })
+                play(mut s, .Sweep, Voice { len: 5200, amp: 2200, f0: hz(700), f1: hz(430), pan })
+            }
+            .Crouch => play(mut s, .Sweep, Voice { len: 9000, amp: 2100, f0: hz(105), f1: hz(190), pan }),
+            .Leap => play(mut s, .Noise, Voice { len: 5000, amp: 5200, f0: 70, pan }),
+            .Fall => {
+                play(mut s, .Thump, Voice { len: 7000, amp: if is_mine { 7000 } else { 4200 }, f0: hz(200), f1: hz(48), pan })
+                play(mut s, .Sweep, Voice { len: 9000, amp: if is_mine { 2600 } else { 1500 }, f0: hz(520), f1: hz(130), pan })
+            }
+            .Lift | .Rise => {
+                play(mut s, .Pluck, Voice { len: 6000, amp: 2400, f0: note(69), pan })
+                play(mut s, .Pluck, Voice { len: 9000, amp: 2400, f0: note(76), pan })
+            }
+            .Dash => if is_mine { play(mut s, .Noise, Voice { len: 5200, amp: 4200, f0: 60, pan }) },
+            .Stopped => {
+                play(mut s, .Thump, Voice { len: 26000, amp: 8000, f0: hz(170), f1: hz(36) })
+                for (k, midi) in [(0i32, 50u32), (1, 53), (2, 56)] {
+                    play(mut s, .Held, Voice { len: 40000, amp: 1500, f0: note(midi), pan: k * 5 - 5 })
+                }
+            }
+            .Dawn | .Full | .None => {}
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The tune: sixteen bars in D minor. Notes are MIDI numbers and 0 is a rest.
+// ---------------------------------------------------------------------------
+
+priv const STEP_TICKS: u32 = 7
+priv const BAR: u32 = 16
+
+// One chord per bar, low note to high: Dm Dm Bb A, Dm F Gm A, Dm C Bb A, Gm Dm A A.
+priv const CHORDS: [u32; 48] = [
+    50, 53, 57, 50, 53, 57, 50, 53, 58, 49, 52, 57,
+    50, 53, 57, 48, 53, 57, 50, 55, 58, 49, 52, 57,
+    50, 53, 57, 48, 52, 55, 50, 53, 58, 49, 52, 57,
+    50, 55, 58, 50, 53, 57, 49, 52, 57, 49, 55, 57,
+]
+priv const ROOTS: [u32; 16] = [38, 38, 34, 33, 38, 41, 31, 33, 38, 36, 34, 33, 31, 38, 33, 33]
+
+// Which note of the chord the string plays on each even step; 3 is the low one an octave up.
+priv const FIGURE: [u32; 8] = [0, 1, 2, 3, 2, 1, 2, 1]
+
+// The melody, one note per even step.
+priv const MELODY: [u32; 128] = [
+    69, 0, 0, 0, 74, 0, 72, 0, 69, 0, 0, 0, 65, 0, 0, 0,
+    70, 0, 0, 0, 74, 0, 70, 0, 69, 0, 0, 0, 0, 0, 0, 0,
+    69, 0, 0, 0, 74, 0, 76, 0, 77, 0, 0, 0, 72, 0, 0, 0,
+    74, 0, 0, 0, 70, 0, 67, 0, 73, 0, 0, 0, 0, 0, 0, 0,
+    77, 0, 0, 0, 76, 0, 74, 0, 76, 0, 0, 0, 72, 0, 0, 0,
+    74, 0, 0, 0, 70, 0, 65, 0, 69, 0, 0, 0, 73, 0, 0, 0,
+    74, 0, 70, 0, 67, 0, 70, 0, 69, 0, 65, 0, 62, 0, 0, 0,
+    64, 0, 0, 0, 67, 0, 0, 0, 69, 0, 73, 0, 76, 0, 79, 0,
+]
+
+/// Dawn: the tune opens into D major.
+priv const DAWN_NOTES: [u32; 8] = [62, 66, 69, 74, 78, 81, 86, 90]
+
+/// Whether a self takes part in the music now.
+pub fn State.plays(s: State, i: u32) -> bool {
+    if s.phase is .Title | .Welcome { return true }
+    i <= s.w.watch && s.w.fighters[i].down == 0 && !(i == s.w.watch && s.w.is_gone)
+}
+
+/// Plays whatever this tick of the phase calls for.
+priv fn conduct(mut s: State) {
+    match s.phase {
+        .Watch | .Title | .Welcome => {
+            let step = if s.phase is .Watch { s.w.tick / STEP_TICKS % 256 } else { s.since / 8 % 256 }
+            if step != s.sound.step {
+                s.sound.step = step
+                band(mut s, step)
+            }
+            if s.phase is .Watch { heartbeat(mut s) }
+        }
+        .Ready => {
+            if s.since == 20 || s.since == 50 { play(mut s, .Pluck, Voice { len: 9000, amp: 2600, f0: note(62) }) }
+            s.sound.step = 255
+        }
+        .Rewind => {
+            if s.since == 4 {
+                play(mut s, .Sweep, Voice { len: 56000, amp: 1500, f0: hz(180), f1: hz(900), pan: -4 })
+                play(mut s, .Noise, Voice { len: 56000, amp: 3000, f0: 90, pan: 4 })
+            }
+            if s.since % 6 == 0 && s.since < 100 {
+                let k = (s.since / 6) % 3
+                play(mut s, .Pluck, Voice { len: 3000, amp: 1800, f0: note(CHORDS[k] + 12 + s.since / 18 * 2) })
+            }
+        }
+        .Dawn => if s.since % 9 == 1 && s.since < 73 {
+            let k = s.since / 9
+            play(mut s, .Pluck, Voice { len: 30000, amp: 2800, f0: note(DAWN_NOTES[k]), pan: k.to_i32() - 4 })
+            if k < 4 { play(mut s, .Held, Voice { len: 70000 - k * 5000, amp: 1500, f0: note(DAWN_NOTES[k]), pan: 4 - k.to_i32() }) }
+        },
+        .Result | .Lost | .Paused => {}
+    }
+}
+
+/// One step of the tune, with a part for each self: bass, string, clock, melody, high string and organ.
+priv fn band(mut s: State, step: u32) {
+    let bar = step / BAR
+    let beat = step % BAR
+    // Over a heart that has stopped only the bass goes on.
+    let is_quiet = s.phase is .Watch && s.w.stopped > 0
+    let soft: i32 = if s.phase is .Title | .Welcome { 3 } else { 4 }
+    if s.plays(0) && (beat % 8 == 0 || beat == 6 || beat == 14) {
+        let up: u32 = if beat == 6 { 7 } else if beat == 14 { 12 } else { 0 }
+        play(mut s, .Pluck, Voice { len: 13000, amp: 850 * soft, f0: note(ROOTS[bar] + up) })
+    }
+    if is_quiet { return }
+    if s.plays(1) && beat % 2 == 0 {
+        let choice = FIGURE[beat / 2]
+        let midi = if choice == 3 { CHORDS[bar * 3] + 12 } else { CHORDS[bar * 3 + choice] }
+        play(mut s, .Pluck, Voice { len: 8000, amp: 420 * soft, f0: note(midi + 12), pan: 5 })
+    }
+    if s.plays(2) && beat % 4 == 2 {
+        play(mut s, .Noise, Voice { len: 1500, amp: 900 * soft, f0: 200, pan: -5 })
+        if beat == 10 { play(mut s, .Thump, Voice { len: 3400, amp: 800 * soft, f0: hz(300), f1: hz(120), pan: -3 }) }
+    }
+    if s.plays(3) && beat % 2 == 0 {
+        let melody = MELODY[step / 2]
+        if melody != 0 { play(mut s, .Held, Voice { len: 13000, amp: 500 * soft, f0: note(melody), pan: -2 }) }
+    }
+    if s.plays(4) && beat % 2 == 1 {
+        let midi = CHORDS[bar * 3 + beat / 2 % 3]
+        play(mut s, .Pluck, Voice { len: 6000, amp: 270 * soft, f0: note(midi + 24), pan: -6 })
+    }
+    if s.plays(5) && beat == 0 {
+        for k in 0u32..3 {
+            play(mut s, .Held, Voice { len: 62000, amp: 210 * soft, f0: note(CHORDS[bar * 3 + k]), pan: k.to_i32() * 4 - 4 })
+        }
+    }
+}
+
+/// Lub-dub, in time with the heart in the picture and quicker as it runs dry.
+priv fn heartbeat(mut s: State) {
+    if s.w.stopped > 0 { return }
+    let amp: i32 = if s.w.blood * 3 < BLOOD_MAX { 5400 } else { 4000 }
+    if s.view.beat == 0 { play(mut s, .Thump, Voice { len: 6000, amp, f0: hz(130), f1: hz(52) }) }
+    if s.view.beat == 11 { play(mut s, .Thump, Voice { len: 5000, amp: amp * 2 / 3, f0: hz(108), f1: hz(47) }) }
+}
+
+/// Lets go of held notes when the screen changes.
+priv fn hush(mut s: State) {
+    for v in mut s.sound.voices {
+        if v.kind is .Held && v.t >= HELD_FADE && v.t + HELD_FADE < v.len { v.len = v.t + HELD_FADE }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mixer
+// ---------------------------------------------------------------------------
+
+/// Makes the sound of one tick, 546 or 547 pairs of samples.
+priv fn make_audio(mut s: State) {
+    conduct(mut s)
+    s.sound.owed += AUDIO_RATE
+    s.sound.frames = s.sound.owed / 60
+    s.sound.owed %= 60
+    for frame in 0..s.sound.frames {
+        let left: i32 = 0
+        let right: i32 = 0
+        for v in mut s.sound.voices {
+            if v.kind is .Off { continue }
+            let sample = voice_next(mut v)
+            left += (sample * (16 - v.pan)) >> 4
+            right += (sample * (16 + v.pan)) >> 4
+        }
+        s.sound.made[frame * 2] = if s.muted { 0 } else { master(left) }
+        s.sound.made[frame * 2 + 1] = if s.muted { 0 } else { master(right) }
+    }
+}
+
+/// Bends loud peaks over smoothly instead of clipping them.
+priv fn master(mixed: i32) -> i16 {
+    let x = std.num.clamp(mixed, -32767, 32767)
+    let cube = (((x * x) >> 15) * x) >> 15
+    std.num.min((x * 3 - cube) / 2, 32767).to_i16()
+}

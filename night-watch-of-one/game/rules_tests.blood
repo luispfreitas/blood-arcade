@@ -1,0 +1,333 @@
+/// The rules of a watch, one at a time, in an arena where nothing happens unless a test puts it there.
+namespace night_watch_of_one
+
+// ---------------------------------------------------------------------------
+// Test helpers
+// ---------------------------------------------------------------------------
+
+/// A watch without packs. The fighters stand where they begin.
+priv fn quiet(watch: u32) -> World {
+    let w = World {}
+    begin_watch(mut w, 1, watch)
+    w.pack_count = 0
+    w
+}
+
+priv fn run(mut w: World, mut t: Tape, buttons: u32, ticks: u32) {
+    for _ in 0..ticks { tick(mut w, mut t, buttons) }
+}
+
+/// Puts the player somewhere, looking down.
+priv fn stand(mut w: World, x: i32, y: i32) {
+    w.fighters[w.watch] = Fighter { x: x * ONE, y: y * ONE }
+}
+
+/// A leech on its way to the right side of the heart.
+priv fn leech_at(x: i32, y: i32) -> Beast {
+    Beast { mood: .Walk, x: x * ONE, y: y * ONE, to_x: (HEART_X + HEART_R) * ONE, to_y: HEART_Y * ONE, has_spread: true }
+}
+
+/// A creature that stays where it is.
+priv fn post_at(x: i32, y: i32) -> Beast {
+    Beast { mood: .Walk, x: x * ONE, y: y * ONE, to_x: x * ONE, to_y: y * ONE, via_x: x * ONE, via_y: y * ONE }
+}
+
+priv fn hound_at(x: i32, y: i32) -> Beast { Beast { kind: .Hound, mood: .Walk, x: x * ONE, y: y * ONE, hp: HOUND_HP } }
+
+priv fn living(w: World) -> u32 {
+    let n: u32 = 0
+    for b in w.beasts { if !(b.mood is .Gone) { n += 1 } }
+    n
+}
+
+// ---------------------------------------------------------------------------
+// Creatures and the heart
+// ---------------------------------------------------------------------------
+
+test "a leech takes a bite, drinks its fill and drops off" {
+    let w = quiet(0)
+    let t = Tape.new()
+    enter(mut w, leech_at(230, 110))
+    run(mut w, mut t, 0, 60)
+    assert w.blood < BLOOD_MAX && w.beasts[0].mood is .Drink
+    run(mut w, mut t, 0, 200)
+    assert w.blood == BLOOD_MAX - BITE - DRINK_TICKS
+    assert living(w) == 0
+}
+
+test "a heart without blood stops, and the watch goes on" {
+    let w = quiet(0)
+    let t = Tape.new()
+    w.blood = 100
+    enter(mut w, leech_at(210, 110))
+    run(mut w, mut t, 0, 300)
+    assert w.blood == 0 && w.stopped > 0 && w.stopped < 200
+    assert w.tick == 300
+    let when = w.stopped
+    run(mut w, mut t, 0, 100)
+    assert w.stopped == when
+}
+
+test "START leaves a watch only once the heart has stopped" {
+    let w = quiet(0)
+    let t = Tape.new()
+    run(mut w, mut t, BTN_LEAVE, 5)
+    assert !w.is_gone
+    w.stopped = 5
+    run(mut w, mut t, BTN_LEAVE, 1)
+    assert w.is_gone
+    // A self that has left does nothing in later watches either.
+    let x = w.fighters[0].x
+    run(mut w, mut t, BTN_RIGHT, 30)
+    assert w.fighters[0].x == x
+}
+
+test "a hound drinks only when nobody is left standing" {
+    let w = quiet(0)
+    let t = Tape.new()
+    stand(mut w, 60, 60)
+    enter(mut w, hound_at(192, 140))
+    run(mut w, mut t, 0, 40)
+    assert w.blood == BLOOD_MAX
+    let far_off = quiet(0)
+    enter(mut far_off, hound_at(192, 140))
+    far_off.fighters[0].down = DOWN_TICKS
+    run(mut far_off, mut t, 0, 60)
+    assert far_off.blood < BLOOD_MAX
+}
+
+// ---------------------------------------------------------------------------
+// The player
+// ---------------------------------------------------------------------------
+
+test "a strike turns to what is near and spares what is behind" {
+    let w = quiet(0)
+    let t = Tape.new()
+    stand(mut w, 100, 60)
+    enter(mut w, post_at(110, 60))
+    enter(mut w, post_at(85, 60))
+    run(mut w, mut t, BTN_STRIKE, STRIKE_TICKS)
+    assert w.beasts[0].mood is .Gone
+    assert !(w.beasts[1].mood is .Gone)
+    assert w.fighters[0].kills == 1
+}
+
+test "holding strike is one strike, and pressing early is forgiven" {
+    let w = quiet(0)
+    let t = Tape.new()
+    run(mut w, mut t, BTN_STRIKE, 60)
+    assert w.fighters[0].struck_at == 0
+    run(mut w, mut t, 0, 1)
+    run(mut w, mut t, BTN_STRIKE, 1)
+    assert w.fighters[0].struck_at == 61
+    // Too early by less than EARLY_TICKS: it comes as soon as it can.
+    run(mut w, mut t, 0, STRIKE_REST - 6)
+    run(mut w, mut t, BTN_STRIKE, 1)
+    assert w.fighters[0].struck_at == 61
+    run(mut w, mut t, 0, 8)
+    assert w.fighters[0].struck_at == 61 + STRIKE_REST
+}
+
+test "a ghoul takes eight blows" {
+    let w = quiet(0)
+    let t = Tape.new()
+    stand(mut w, 100, 60)
+    enter(mut w, Beast { kind: .Ghoul, mood: .Drink, x: 110 * ONE, y: 60 * ONE, hp: GHOUL_HP })
+    let blows: u32 = 0
+    while living(w) > 0 && blows < 20 {
+        run(mut w, mut t, BTN_STRIKE, 1)
+        run(mut w, mut t, 0, STRIKE_REST)
+        blows += 1
+    }
+    assert blows == GHOUL_HP
+}
+
+test "a hound's leap knocks down whoever stays, and misses whoever steps aside" {
+    let t = Tape.new()
+    let stays = quiet(0)
+    stand(mut stays, 100, 60)
+    enter(mut stays, hound_at(150, 60))
+    run(mut stays, mut t, 0, 80)
+    assert stays.fighters[0].falls == 1 && stays.fighters[0].down > 0
+
+    let steps = quiet(0)
+    stand(mut steps, 100, 60)
+    enter(mut steps, hound_at(150, 60))
+    while !(steps.beasts[0].mood is .Crouch) || steps.beasts[0].timer > LOCKED_TICKS { run(mut steps, mut t, 0, 1) }
+    run(mut steps, mut t, BTN_DOWN, 30)
+    assert steps.fighters[0].falls == 0
+}
+
+test "two blows kill a hound" {
+    let w = quiet(0)
+    let t = Tape.new()
+    stand(mut w, 100, 60)
+    enter(mut w, hound_at(112, 60))
+    run(mut w, mut t, BTN_STRIKE, 1)
+    assert w.beasts[0].mood is .Stagger
+    for _ in 0u32..3 {
+        run(mut w, mut t, BTN_RIGHT, STRIKE_REST)
+        run(mut w, mut t, BTN_RIGHT | BTN_STRIKE, 1)
+    }
+    assert living(w) == 0
+}
+
+test "nobody leaves the arena or walks through the heart" {
+    let w = quiet(0)
+    let t = Tape.new()
+    run(mut w, mut t, BTN_UP, 40)
+    let f = w.fighters[0]
+    assert far(f.x - HEART_X * ONE, f.y - HEART_Y * ONE) >= HEART_R * 16 - 16
+    run(mut w, mut t, BTN_LEFT | BTN_DOWN, 400)
+    assert w.fighters[0].x == 7 * ONE && w.fighters[0].y == (BOTTOM - 3) * ONE
+}
+
+// ---------------------------------------------------------------------------
+// Earlier selves
+// ---------------------------------------------------------------------------
+
+/// Plays the first watch with one button after the other, 40 ticks each.
+priv fn first_watch(mut t: Tape, beast: Option<Beast>) -> World {
+    let w = quiet(0)
+    if beast is .Some(b) { enter(mut w, b) }
+    for buttons in [BTN_LEFT, BTN_UP, BTN_STRIKE | BTN_LEFT, BTN_DASH | BTN_DOWN, BTN_RIGHT, 0] { run(mut w, mut t, buttons, 40) }
+    w
+}
+
+test "an earlier self walks exactly where it walked" {
+    let t = Tape.new()
+    let first = first_watch(mut t, .None)
+    let w = quiet(1)
+    run(mut w, mut t, BTN_RIGHT, 240)
+    assert w.fighters[0].x == first.fighters[0].x && w.fighters[0].y == first.fighters[0].y
+}
+
+test "an earlier self that hit something waits a moment for the next one" {
+    let t = Tape.new()
+    let w = quiet(0)
+    stand(mut w, 100, 60)
+    enter(mut w, post_at(112, 60))
+    run(mut w, mut t, 0, 10)
+    run(mut w, mut t, BTN_STRIKE, 1)
+    run(mut w, mut t, 0, 100)
+    assert w.fighters[0].kills == 1
+
+    // The creature is late this time, but not by more than RAISED_TICKS.
+    let late = quiet(1)
+    run(mut late, mut t, 0, 10 + RAISED_TICKS - 5)
+    enter(mut late, post_at(112, 60))
+    run(mut late, mut t, 0, 20)
+    assert late.fighters[0].kills == 1
+
+    let too_late = quiet(1)
+    run(mut too_late, mut t, 0, 10 + RAISED_TICKS + 5)
+    enter(mut too_late, post_at(112, 60))
+    run(mut too_late, mut t, 0, 20)
+    assert too_late.fighters[0].kills == 0
+}
+
+test "a blow into thin air is not held back, so striking all the time builds no wall" {
+    let t = Tape.new()
+    let w = quiet(0)
+    stand(mut w, 100, 60)
+    run(mut w, mut t, 0, 10)
+    run(mut w, mut t, BTN_STRIKE, 1)
+    run(mut w, mut t, 0, 100)
+    let next = quiet(1)
+    run(mut next, mut t, 0, 15)
+    enter(mut next, post_at(112, 60))
+    run(mut next, mut t, 0, 60)
+    assert next.fighters[0].kills == 0
+}
+
+test "a fallen self gets up by itself, sooner with a friend beside it, and runs back to where it belongs" {
+    let t = Tape.new()
+    let _ = first_watch(mut t, .None)
+    let alone = quiet(1)
+    stand(mut alone, 350, 60)
+    run(mut alone, mut t, 0, 20)
+    knock_down(mut alone, 0)
+    run(mut alone, mut t, 0, DOWN_TICKS - 1)
+    assert alone.fighters[0].down == 1
+    run(mut alone, mut t, 0, 40)
+    assert alone.fighters[0].down == 0 && !alone.fighters[0].is_lost
+    assert alone.fighters[0].x == t.x[spot(0, alone.tick - 1)]
+
+    let helped = quiet(1)
+    run(mut helped, mut t, 0, 20)
+    knock_down(mut helped, 0)
+    let f = helped.fighters[0]
+    stand(mut helped, f.x / ONE + 5, f.y / ONE)
+    run(mut helped, mut t, 0, DOWN_LEAST + 1)
+    assert helped.fighters[0].down == 0
+}
+
+test "the player can be lifted by an earlier self" {
+    let t = Tape.new()
+    let w = quiet(0)
+    run(mut w, mut t, 0, 200)
+    let next = quiet(1)
+    let f = next.fighters[0]
+    stand(mut next, f.x / ONE + 6, f.y / ONE)
+    knock_down(mut next, 1)
+    run(mut next, mut t, 0, DOWN_LEAST + 1)
+    assert next.fighters[1].down == 0
+}
+
+// ---------------------------------------------------------------------------
+// Nights
+// ---------------------------------------------------------------------------
+
+test "every night is well made" {
+    for night in 0u32..400 {
+        let w = World {}
+        make_night(mut w, night)
+        assert w.pack_count == 28 + 11 + 1
+        let count: u32 = 0
+        for i in 0..w.pack_count {
+            let p = w.packs[i]
+            // Nothing is there before the player can look round, and everything lands before dawn.
+            assert p.enters >= 60 && p.enters < WATCH_TICKS - 120
+            if p.kind is .Leech { assert p.lands < WATCH_TICKS - 60 && p.count >= 4 && p.count <= 6 }
+            count += p.count
+        }
+        assert count >= 28 * 4
+    }
+}
+
+test "the same day is the same night, and the next day is another" {
+    let a = World {}
+    let b = World {}
+    let c = World {}
+    make_night(mut a, 9000)
+    make_night(mut b, 9000)
+    make_night(mut c, 9001)
+    let same: u32 = 0
+    for i in 0..a.pack_count {
+        assert a.packs[i].enters == b.packs[i].enters && a.packs[i].gate == b.packs[i].gate
+        if a.packs[i].enters == c.packs[i].enters { same += 1 }
+    }
+    assert same < 10
+}
+
+test "there is room for every creature, even if nobody kills any" {
+    let t = Tape.new()
+    for night in 0u32..60 {
+        let w = World {}
+        begin_watch(mut w, night * 577, 0)
+        run(mut w, mut t, 0, WATCH_TICKS)
+        assert w.lost == 0
+        assert w.stopped > 0
+    }
+}
+
+test "days become nights and nights days" {
+    assert night_of(2000, 1, 1) == 0
+    assert night_of(2000, 3, 1) == 60
+    for night in 0..NIGHT_MOST {
+        let (year, month, day) = date_of(night)
+        assert night_of(year, month, day) == night
+    }
+    let (year, month, day) = date_of(night_of(2024, 2, 29))
+    assert year == 2024 && month == 2 && day == 29
+}

@@ -1,0 +1,424 @@
+/// The meters and every screen: what is written over the fight. Texts name the buttons of what is in hand.
+///
+/// Anything that has to be read is at double size, at most 31 letters wide: on a phone held upright the picture is
+/// only as wide as the phone.
+namespace night_watch_of_one
+
+priv const MONTHS: [str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+priv const GATE_NAMES: [str; 8] = ["EAST", "SOUTH-EAST", "SOUTH", "SOUTH-WEST", "WEST", "NORTH-WEST", "NORTH", "NORTH-EAST"]
+
+pub fn Hand.strike(h: Hand) -> str {
+    match h {
+        .Keys => "SPACE",
+        .Pad => "_",
+        .Touch => "STRIKE",
+    }
+}
+
+pub fn Hand.dash(h: Hand) -> str {
+    match h {
+        .Keys => "X",
+        .Pad => ">",
+        .Touch => "DASH",
+    }
+}
+
+pub fn Hand.start(h: Hand) -> str {
+    match h {
+        .Keys => "ENTER",
+        .Pad => "START",
+        .Touch => "START",
+    }
+}
+
+pub fn Hand.back(h: Hand) -> str {
+    match h {
+        .Keys => "ESC",
+        .Pad => "SELECT",
+        .Touch => "II",
+    }
+}
+
+pub fn Hand.move_with(h: Hand) -> str {
+    match h {
+        .Keys => "ARROWS",
+        .Pad => "STICK",
+        .Touch => "PAD",
+    }
+}
+
+/// Draws the whole picture into `s.screen`.
+priv fn draw(mut s: State) {
+    let glow = if s.w.stopped > 0 { 0 } else { 2 + s.w.blood * 6 / BLOOD_MAX }
+    let hour = s.hour()
+    light_ground(mut s.view, hour, glow)
+    // The picture leaves the state while it is drawn, so that the rest of the state can be read.
+    let frame = std.mem.replace(mut s.screen, Vec.with_capacity<u32>(0))
+    draw_all(mut frame, s)
+    s.screen = frame
+}
+
+priv fn draw_all(mut frame: [u32], s: State) {
+    draw_scene(mut frame, s)
+    match s.phase {
+        .Title => draw_title(mut frame, s),
+        .Ready => {
+            draw_meters(mut frame, s)
+            draw_ready(mut frame, s)
+        }
+        .Watch => {
+            draw_meters(mut frame, s)
+            draw_advice(mut frame, s)
+        }
+        .Lost => {
+            draw_meters(mut frame, s)
+            dim(mut frame, 34, 84, 90)
+            words(mut frame, 192, 40, "THE HEART STOPPED", COL_HEART, 3)
+            let seconds = s.w.stopped / 60
+            words(mut frame, 192, 66, "WATCH ${s.w.watch + 1} HELD FOR $seconds SECONDS", COL_BONE, 2)
+        }
+        .Rewind => {
+            draw_meters(mut frame, s)
+            draw_rewind(mut frame, s)
+        }
+        .Dawn => {
+            draw_meters(mut frame, s)
+            words(mut frame, 192, 34, "DAWN", COL_EMBER, 5)
+            if s.since > 40 { words(mut frame, 192, 168, "THE HEART BEATS ON", COL_BONE, 2) }
+        }
+        .Result => if s.mode is .Lesson { draw_learnt(mut frame, s) } else { draw_result(mut frame, s) },
+        .Paused => {
+            draw_meters(mut frame, s)
+            draw_pause(mut frame, s)
+        }
+        .Welcome => draw_welcome(mut frame, s),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Meters
+// ---------------------------------------------------------------------------
+
+/// The heart's blood, the time that is left and the watches above; the night as a line below.
+priv fn draw_meters(mut frame: [u32], s: State) {
+    rect(mut frame, 0, 0, W, 15, COL_INK)
+    rect(mut frame, 0, 15, W, 1, COL_SLATE)
+    // Blood.
+    for dy in -4i32..=4 { for dx in -5i32..=5 { if in_heart(dx, dy, 4) { dot(mut frame, 10 + dx, 7 + dy, COL_HEART) } } }
+    let left = (s.w.blood * 104 / BLOOD_MAX).to_i32()
+    let is_low = s.w.blood * 3 < BLOOD_MAX
+    rect(mut frame, 18, 3, 108, 9, COL_SLATE)
+    rect(mut frame, 19, 4, 106, 7, COL_INK)
+    rect(mut frame, 20, 5, left, 5, if is_low && s.clock / 10 % 2 == 0 && !s.view.is_still { COL_BONE } else { COL_HEART })
+    // Seconds until dawn.
+    let seconds = (s.w.length - s.w.tick + 59) / 60
+    let _ = number(mut frame, 192 - number_width(seconds, 1), 1, seconds, if seconds <= 5 { COL_EMBER } else { COL_BONE }, 2)
+    // The watches: those that are over, this one and those still to come.
+    for i in 0..s.watches() {
+        let x = 374 - (s.watches() - i).to_i32() * 13
+        let c = FIGHTER_COLORS[i]
+        if i < s.w.watch {
+            rect(mut frame, x, 2, 11, 11, mix(c, COL_INK, 90))
+            glyph(mut frame, x + 3, 4, GLYPH_0 + 1 + i, COL_INK, 1)
+        } else if i == s.w.watch {
+            rect(mut frame, x, 2, 11, 11, COL_BONE)
+            rect(mut frame, x + 1, 3, 9, 9, c)
+            glyph(mut frame, x + 3, 4, GLYPH_0 + 1 + i, COL_INK, 1)
+        } else {
+            rect(mut frame, x, 2, 11, 11, COL_SLATE)
+            rect(mut frame, x + 1, 3, 9, 9, COL_INK)
+            glyph(mut frame, x + 3, 4, GLYPH_0 + 1 + i, COL_SLATE, 1)
+        }
+    }
+    draw_timeline(mut frame, s)
+}
+
+/// Where a tick of the watch is on the line below.
+pub fn State.along(s: State, tick: u32) -> i32 { 8 + (std.num.min(tick, s.w.length) * 356 / s.w.length).to_i32() }
+
+/// Every pack where it lands: red if it got in the last time or just now, grey if it was held.
+priv fn draw_timeline(mut frame: [u32], s: State) {
+    let y: i32 = 209
+    rect(mut frame, 0, 202, W, 14, COL_INK)
+    rect(mut frame, 0, 201, W, 1, COL_SLATE)
+    rect(mut frame, 8, y, 357, 1, COL_SLATE)
+    let now = s.along(s.w.tick)
+    rect(mut frame, 8, y, now - 8, 1, FIGHTER_COLORS[s.w.watch])
+    for i in 0..s.w.pack_count {
+        let p = s.w.packs[i]
+        if p.kind is .Hound { continue }
+        let x = s.along(p.lands)
+        let is_past = s.w.tick > p.lands + DRINK_TICKS
+        let is_red = if is_past || s.w.drunk[i] > SPILL { s.w.drunk[i] > SPILL } else { s.is_trouble(i) }
+        let c = if is_red { COL_HEART } else if is_past { mix(COL_BONE, COL_INK, 90) } else { COL_GREY }
+        let tall: i32 = if p.kind is .Ghoul { 5 } else { 3 }
+        rect(mut frame, x, y - tall, if p.kind is .Ghoul { 3 } else { 2 }, tall, c)
+    }
+    // Where the heart stopped in the watch before this one.
+    if s.w.watch > 0 && s.ends[s.w.watch - 1].stopped > 0 {
+        let x = s.along(s.ends[s.w.watch - 1].stopped)
+        for k in -2i32..=2 {
+            dot(mut frame, x + k, y + 3 + k, COL_HEART)
+            dot(mut frame, x + k, y + 3 - k, COL_HEART)
+        }
+    }
+    // Dawn at the end, and now.
+    disc(mut frame, 373, y, 3, COL_EMBER)
+    for k in 0i32..4 { rect(mut frame, now - k, y + 2 + k, 1 + 2 * k, 1, COL_BONE) }
+}
+
+// ---------------------------------------------------------------------------
+// Around a watch
+// ---------------------------------------------------------------------------
+
+/// How much blood was lost through each gate in the watch before this one.
+pub fn State.leaks(s: State) -> [u32; 8] {
+    let leaks: [u32; 8] = [0; 8]
+    if s.w.watch == 0 { return leaks }
+    let drunk = s.last_drunk()
+    for i in 0..s.w.pack_count { leaks[s.w.packs[i].gate] += drunk[i] }
+    leaks
+}
+
+/// Arrows round the heart, one for each gate where something got in: the larger, the more.
+priv fn draw_leaks(mut frame: [u32], leaks: [u32; 8]) {
+    for gate in 0u32..8 {
+        if leaks[gate] <= SPILL { continue }
+        let k = GATE_DIR[gate].to_u32()
+        let size = 4 + std.num.min(leaks[gate] / 150, 6).to_i32()
+        let (ux, uy) = toward(-DIR_X[k] * 100, -DIR_Y[k] * 60)
+        draw_arrow(mut frame, HEART_X + DIR_X[k] * 96 / 256, HEART_Y + 4 + DIR_Y[k] * 48 / 256, ux, uy, size, COL_HEART)
+    }
+}
+
+priv fn draw_ready(mut frame: [u32], s: State) {
+    let watch = s.w.watch
+    let c = FIGHTER_COLORS[watch]
+    dim(mut frame, 17, 63, 96)
+    if s.mode is .Lesson {
+        words(mut frame, 192, 20, if watch == 0 { "LEARN TO PLAY" } else { "ONCE MORE, TOGETHER" }, c, 3)
+        words(mut frame, 192, 45, if watch == 0 { "KEEP LEECHES OFF THE HEART" } else { "1 IS YOU, A MOMENT AGO" }, COL_BONE, 2)
+        return
+    }
+    words(mut frame, 192, 20, "WATCH ${watch + 1} OF ${s.watches()}", c, 3)
+    if watch == 0 {
+        words(mut frame, 192, 45, "HOLD THE HEART FOR 30 SECONDS", COL_BONE, 2)
+        return
+    }
+    let leaks = s.leaks()
+    let worst: u32 = 0
+    for gate in 0u32..8 { if leaks[gate] > leaks[worst] { worst = gate } }
+    words(mut frame, 192, 45, if leaks[worst] <= SPILL { "NOTHING GOT IN" } else { "MOST GOT IN: ${GATE_NAMES[worst]}" }, COL_BONE, 2)
+    draw_leaks(mut frame, leaks)
+    dim(mut frame, 174, 198, 96)
+    let said = if watch == 1 { "1 FIGHTS BESIDE YOU" } else if watch == 2 { "1 AND 2 FIGHT BESIDE YOU" } else { "1 TO $watch FIGHT BESIDE YOU" }
+    words(mut frame, 192, 179, said, COL_BONE, 2)
+}
+
+/// A line of help over the fight: the lesson, a stopped heart, or whose night it is.
+priv fn draw_advice(mut frame: [u32], s: State) {
+    if s.mode is .Replay {
+        dim(mut frame, 18, 32, 130)
+        words(mut frame, 192, 21, "REPLAY: LEFT AND RIGHT CHANGE THE WATCH, ${s.hand.strike()} PLAYS THIS NIGHT", COL_BONE, 1)
+        return
+    }
+    if s.mode is .Lesson { return draw_lesson(mut frame, s) }
+    if s.w.stopped > 0 {
+        // What this self does now still counts in the next watch, so the words soon make room for the fight.
+        if s.w.tick > s.w.stopped + 200 { return words(mut frame, 192, 21, "${s.hand.start()}: REWIND", COL_BONE, 2) }
+        dim(mut frame, 18, 56, 110)
+        words(mut frame, 192, 21, "THE HEART HAS STOPPED", COL_HEART, 2)
+        words(mut frame, 192, 40, "FIGHT ON, OR ${s.hand.start()} TO REWIND", COL_BONE, 2)
+    }
+}
+
+/// What the lesson says now, in two lines.
+pub fn State.lesson_line(s: State) -> (str, str) {
+    let t = s.w.tick
+    if s.w.watch == 0 {
+        if !s.view.has_moved { return ("MOVE: ${s.hand.move_with()}", "") }
+        if t < 420 && !s.view.has_struck { return ("LEECHES COME FROM THE WEST", "STRIKE THEM: ${s.hand.strike()}") }
+        if t < 420 { return ("GOOD. STRIKE: ${s.hand.strike()}", "DASH: ${s.hand.dash()}") }
+        if t < 800 { return ("NOW FROM THREE SIDES AT ONCE", "TAKE ONE. YOU GET ANOTHER GO") }
+        if s.w.blood == BLOOD_MAX { return ("ALL HELD! A NIGHT IS HARDER", "SO MEET YOUR HELP") }
+        return ("YOU CANNOT BE EVERYWHERE", "BUT YOU CAN COME BACK")
+    }
+    for i in 0..=s.w.watch {
+        if i != s.w.watch && s.w.fighters[i].down > 0 { return ("1 IS DOWN", "GO TO IT TO LIFT IT") }
+    }
+    if t < 330 { return ("1 DOES WHAT YOU DID", "IT NEEDS NO HELP HERE") }
+    if t < 700 { return ("1 WILL TAKE ITS SIDE AGAIN", "SO TAKE ANOTHER ONE") }
+    if t < 900 { return ("A HOUND! IT HUNTS FIGHTERS", "WHEN IT CROUCHES, STEP ASIDE") }
+    ("TOGETHER YOU CAN HOLD IT", "")
+}
+
+priv fn draw_lesson(mut frame: [u32], s: State) {
+    let (first, second) = s.lesson_line()
+    dim(mut frame, 18, if second.len() > 0 { 58 } else { 40 }, 110)
+    words(mut frame, 192, 22, first, COL_BONE, 2)
+    words(mut frame, 192, 41, second, COL_EMBER, 2)
+}
+
+priv fn draw_rewind(mut frame: [u32], s: State) {
+    if !s.view.is_still {
+        // Bands of the picture slip sideways, like a worn tape.
+        for k in 0u32..5 {
+            let y = 20 + ((s.since * 7 + k * 41) % 176).to_i32()
+            for row in y..y + 3 {
+                let slip = 5 + k.to_i32() * 2
+                for x in 0..W - slip { frame[(row * W + x).to_u64()] = mix(frame[(row * W + x + slip).to_u64()], COL_BONE, 40) }
+            }
+        }
+    }
+    dim(mut frame, 30, 60, 110)
+    words(mut frame, 192, 35, "BACK TO DUSK", COL_BONE, 3)
+    for k in 0i32..2 { draw_arrow(mut frame, 72 - k * 16, 45, -256, 0, 7, COL_EMBER) }
+    for k in 0i32..2 { draw_arrow(mut frame, 344 - k * 16, 45, -256, 0, 7, COL_EMBER) }
+}
+
+// ---------------------------------------------------------------------------
+// Screens
+// ---------------------------------------------------------------------------
+
+/// The date of a night.
+priv fn night_name(night: u32) -> str {
+    let (year, month, day) = date_of(night)
+    "$day ${MONTHS[month - 1]} $year"
+}
+
+/// What a score means.
+priv fn score_text(score: u32) -> str {
+    if score == 0 { return "NOT PLAYED YET" }
+    if score < 100 { return "BEST: $score OF 30 SECONDS" }
+    let watches = WATCHES + 1 - score / 100
+    "BEST: HELD IN $watches, ${score % 100}% BLOOD"
+}
+
+priv fn draw_title(mut frame: [u32], s: State) {
+    dim(mut frame, 0, 82, 104)
+    dim(mut frame, 134, 216, 80)
+    words(mut frame, 192, 12, "NIGHT WATCH", COL_BONE, 5)
+    words(mut frame, 192, 56, "OF ONE", COL_EMBER, 3)
+    // The six of them.
+    for i in 0..WATCHES {
+        let x = if i < 3 { 52 + i.to_i32() * 26 } else { 280 + (i - 3).to_i32() * 26 }
+        for row in 0u32..11 { art_row(mut frame, HOOD_FRONT[row], x - 5, 60 + row.to_i32(), false, paint(FIGHTER_COLORS[i])) }
+    }
+    if s.link_said > LINK_OPEN {
+        let (first, second) = match s.link_said {
+            LINK_OTHER_RULES => ("THAT LINK IS FROM ANOTHER", "VERSION OF THE GAME"),
+            LINK_TOO_LONG => ("THAT LINK IS TOO LONG", ""),
+            _ => ("THAT LINK IS DAMAGED", "ASK FOR IT AGAIN"),
+        }
+        dim(mut frame, 88, 130, 70)
+        words(mut frame, 192, 92, first, COL_HEART, 2)
+        words(mut frame, 192, 111, second, COL_BONE, 2)
+    }
+    let night = if s.night == s.today { "TONIGHT, ${night_name(s.night)}" } else { night_name(s.night) }
+    menu_line(mut frame, 142, night, s.menu == 0)
+    if s.menu == 0 {
+        let half = text_width(night, 2) / 2
+        if s.night > 0 { draw_arrow(mut frame, 192 - half - 14, 149, -256, 0, 5, COL_EMBER) }
+        if s.night < s.today { draw_arrow(mut frame, 192 + half + 14, 149, 256, 0, 5, COL_EMBER) }
+    }
+    words(mut frame, 192, 163, score_text(s.best), if s.best > 0 { COL_EMBER } else { COL_GREY }, 1)
+    menu_line(mut frame, 178, "LEARN TO PLAY", s.menu == 1)
+    words(mut frame, 192, 204, "${s.hand.strike()}: START   ${s.hand.move_with()}: CHOOSE", COL_GREY, 1)
+}
+
+priv fn menu_line(mut frame: [u32], y: i32, said: str, is_chosen: bool) {
+    if is_chosen {
+        let w = text_width(said, 2) + 16
+        rect(mut frame, 192 - w / 2, y - 3, w, 20, rgb(120, 24, 48))
+    }
+    words(mut frame, 192, y, said, if is_chosen { COL_BONE } else { COL_GREY }, 2)
+}
+
+priv fn draw_pause(mut frame: [u32], s: State) {
+    dim(mut frame, 16, 201, 80)
+    words(mut frame, 192, 40, "PAUSED", COL_BONE, 4)
+    menu_line(mut frame, 88, "GO ON", s.menu == 0)
+    menu_line(mut frame, 111, if s.mode is .Lesson { "START AGAIN" } else { "START THE NIGHT AGAIN" }, s.menu == 1)
+    menu_line(mut frame, 134, "LEAVE", s.menu == 2)
+    words(mut frame, 192, 172, if s.mode is .Lesson { "THE LESSON" } else { "THE NIGHT OF ${night_name(s.night)}" }, COL_GREY, 1)
+    let hint = "MOVE ${s.hand.move_with()}   STRIKE ${s.hand.strike()}   DASH ${s.hand.dash()}"
+    words(mut frame, 192, 186, hint, COL_GREY, 1)
+}
+
+priv fn draw_welcome(mut frame: [u32], s: State) {
+    dim(mut frame, 0, 216, 70)
+    if s.mode is .Relay {
+        words(mut frame, 192, 24, "A FRIEND NEEDS YOU", COL_EMBER, 3)
+        words(mut frame, 192, 60, "THE NIGHT OF ${night_name(s.night)}", COL_BONE, 2)
+        words(mut frame, 192, 84, "1, 2 AND 3 ARE YOUR FRIEND", COL_BONE, 2)
+        words(mut frame, 192, 104, "THEY HELD FOR ${s.ends[2].stopped / 60} SECONDS", COL_BONE, 2)
+        words(mut frame, 192, 124, "YOU ARE 4, 5 AND 6", COL_BONE, 2)
+    } else {
+        words(mut frame, 192, 24, "A NIGHT TO WATCH", COL_EMBER, 3)
+        words(mut frame, 192, 60, "THE NIGHT OF ${night_name(s.night)}", COL_BONE, 2)
+        words(mut frame, 192, 84, s.outcome(), COL_BONE, 2)
+        if s.first > 0 { words(mut frame, 192, 108, "TWO FRIENDS TOOK TURNS", COL_BONE, 2) }
+    }
+    menu_line(mut frame, 160, if s.mode is .Relay { "TAKE OVER" } else { "WATCH IT" }, true)
+    words(mut frame, 192, 192, "${s.hand.strike()}: GO   ${s.hand.back()}: TITLE", COL_GREY, 1)
+}
+
+/// How the night went, in one line.
+pub fn State.outcome(s: State) -> str {
+    if s.count == 0 { return "" }
+    let end = s.ends[s.count - 1]
+    if end.stopped == 0 {
+        "HELD IN ${s.count} WATCHES, ${end.blood * 99 / BLOOD_MAX}% BLOOD"
+    } else {
+        "IT BEAT FOR ${end.stopped / 60} OF 30 SECONDS"
+    }
+}
+
+priv fn draw_result(mut frame: [u32], s: State) {
+    let has_held = s.count > 0 && s.ends[s.count - 1].stopped == 0
+    dim(mut frame, 0, 216, 70)
+    words(mut frame, 192, 10, if has_held { "THE HEART HELD" } else { "THE HEART WAS LOST" }, if has_held { COL_EMBER } else { COL_HEART }, 3)
+    words(mut frame, 192, 38, s.outcome(), COL_BONE, 2)
+    // How long the heart beat in every watch: each self adds some.
+    for i in 0..s.count {
+        let y = 62 + i.to_i32() * 14
+        let end = s.ends[i]
+        let ticks = if end.stopped == 0 { WATCH_TICKS } else { end.stopped }
+        let c = FIGHTER_COLORS[i]
+        glyph(mut frame, 52, y + 1, GLYPH_0 + 1 + i, c, 1)
+        rect(mut frame, 64, y, 242, 9, COL_SLATE)
+        rect(mut frame, 65, y + 1, 240, 7, COL_INK)
+        // The bars grow one after the other.
+        let grown = if s.view.is_still { 240 } else { std.num.min(s.since.saturating_sub(i * 8) * 8, 240) }
+        rect(mut frame, 65, y + 1, std.num.min(ticks * 240 / WATCH_TICKS, grown).to_i32(), 7, c)
+        if end.stopped == 0 { disc(mut frame, 316, y + 4, 4, COL_EMBER) } else {
+            let _ = number(mut frame, 312, y + 1, end.stopped / 60, COL_BONE, 1)
+        }
+    }
+    let said: str = match s.mode {
+        .Relay => "HELD TOGETHER WITH A FRIEND",
+        .Replay => "THE NIGHT OF ${night_name(s.night)}",
+        _ => if s.is_best { "YOUR BEST FOR THIS NIGHT" } else { score_text(s.best) },
+    }
+    let is_mine = !(s.mode is .Relay) || has_held
+    if is_mine { words(mut frame, 192, 152, said, if s.is_best { COL_EMBER } else { COL_GREY }, 2) }
+    if s.since < DEAF_TICKS { return }
+    menu_line(mut frame, 176, if s.mode is .Replay { "PLAY THIS NIGHT" } else { "PLAY AGAIN" }, true)
+    let hint = if s.mode is .Replay { "${s.hand.strike()}: PLAY   LEFT, RIGHT: WATCH   ${s.hand.back()}: TITLE" } else {
+        "${s.hand.strike()}: GO   ${s.hand.back()}: TITLE"
+    }
+    words(mut frame, 192, 202, hint, COL_GREY, 1)
+}
+
+priv fn draw_learnt(mut frame: [u32], s: State) {
+    dim(mut frame, 0, 216, 70)
+    words(mut frame, 192, 18, "THAT IS ALL OF IT", COL_EMBER, 3)
+    words(mut frame, 192, 52, "A NIGHT HAS SIX WATCHES", COL_BONE, 2)
+    words(mut frame, 192, 72, "THE CREATURES NEVER CHANGE", COL_BONE, 2)
+    words(mut frame, 192, 92, "SEE WHERE THEY GOT IN", COL_BONE, 2)
+    words(mut frame, 192, 112, "AND STAND THERE NEXT TIME", COL_BONE, 2)
+    words(mut frame, 192, 132, "FEWER WATCHES SCORE MORE", COL_BONE, 2)
+    if s.since < DEAF_TICKS { return }
+    menu_line(mut frame, 166, "PLAY TONIGHT", true)
+    words(mut frame, 192, 194, "${s.hand.strike()}: GO   ${s.hand.back()}: TITLE", COL_GREY, 1)
+}

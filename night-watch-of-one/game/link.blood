@@ -1,0 +1,288 @@
+/// Links: the buttons of a night as text for the part of an address after `#`.
+///
+/// `replay=` or `relay=`, then these bytes in base64url:
+///   0      RULES, so that a changed game turns old links down
+///   1      relay 1 or replay 0, plus 2 if the first three watches were a friend's, plus 16 for each watch
+///   2-4    the night
+///   5-8    a checksum over everything else
+///   9...   the buttons of every tick, arithmetic-coded
+///
+/// A link is somebody else's text. Its length is limited, everything in it is checked before the night on the tape
+/// is touched, and it holds nothing but buttons: how the night went comes out of fighting it again.
+namespace night_watch_of_one
+
+/// Raise this whenever the same buttons lead to another night: any change to the rules, the waves or this coding.
+/// A test with saved nights notices when it has been forgotten.
+priv const RULES: u8 = 1
+
+priv const HEAD: u64 = 9
+/// The longest text that is read or written.
+priv const LINK_MOST: u64 = 6000
+
+/// What opening a link says. The page asks for these numbers too.
+priv const LINK_NONE: u32 = 0
+priv const LINK_OPEN: u32 = 1
+priv const LINK_OTHER_RULES: u32 = 2
+priv const LINK_BROKEN: u32 = 3
+priv const LINK_TOO_LONG: u32 = 4
+
+/// How likely each answer is, in 1/65536, learnt on the way. Writer and reader learn the same.
+priv struct Odds {
+    /// Whether the buttons stay as they are, by how long they have, and whether a strike is held.
+    stay: [u32; 32] = [58000; 32]
+    /// Whether a button changes, by button, whether it is down, and whether another has just changed.
+    turn: [u32; 32] = [16000; 32]
+}
+
+@derive(Copy)
+priv struct Coder {
+    low: u32 = 0
+    high: u32 = 0xffffffff
+    code: u32 = 0
+}
+
+priv fn learn(mut odds: u32, answer: bool) {
+    if answer { odds += (65536 - odds) >> 5 } else { odds -= odds >> 5 }
+}
+
+/// Where the interval splits: `true` is the lower part.
+priv fn Coder.split(c: Coder, odds: u32) -> u32 { c.low + ((c.high - c.low) >> 16) * odds }
+
+priv fn Coder.take_side(mut c: Coder, at: u32, answer: bool) { if answer { c.high = at } else { c.low = at + 1 } }
+
+priv fn Coder.is_settled(c: Coder) -> bool { (c.low ^ c.high) >> 24 == 0 }
+
+priv fn Coder.shift(mut c: Coder) {
+    c.low = c.low << 8
+    c.high = c.high << 8 | 255
+}
+
+priv fn write_bit(mut c: Coder, mut out: Vec<u8>, mut odds: u32, answer: bool) {
+    let at = c.split(odds)
+    c.take_side(at, answer)
+    learn(mut odds, answer)
+    while c.is_settled() {
+        out.push((c.high >> 24).to_u8())
+        c.shift()
+    }
+}
+
+priv fn read_bit(mut c: Coder, bytes: [u8], mut next: u64, mut odds: u32) -> bool {
+    let at = c.split(odds)
+    let answer = c.code <= at
+    c.take_side(at, answer)
+    learn(mut odds, answer)
+    while c.is_settled() {
+        c.shift()
+        c.code = c.code << 8 | byte_at(bytes, next)
+        next += 1
+    }
+    answer
+}
+
+/// Past the end there are zeros.
+priv fn byte_at(bytes: [u8], at: u64) -> u32 { if at < bytes.len() { bytes[at].to_u32() } else { 0 } }
+
+/// Which of the `stay` odds to use after `run` ticks with the same buttons.
+priv fn stay_slot(run: u32, buttons: u32) -> u32 {
+    let long = if run < 8 { run } else if run < 11 { 8 } else if run < 15 { 9 } else if run < 21 { 10 } else if run < 31 {
+        11
+    } else if run < 51 { 12 } else if run < 90 { 13 } else { 14 }
+    if buttons & BTN_STRIKE != 0 { long + 16 } else { long }
+}
+
+/// The buttons of one tick, as told apart from those of the tick before.
+priv fn turn_slot(button: u32, held: u32, has_turned: bool) -> u32 {
+    button * 4 + (if (held >> button) & 1 != 0 { 2 } else { 0 }) + (if has_turned { 1 } else { 0 })
+}
+
+priv const LINK_BUTTONS: u32 = 7
+
+priv fn write_buttons(mut out: Vec<u8>, buttons: [u8]) {
+    let c = Coder {}
+    let odds = Odds {}
+    let held: u32 = 0
+    let run: u32 = 0
+    for i in 0..buttons.len() {
+        let now = buttons[i].to_u32()
+        write_bit(mut c, mut out, mut odds.stay[stay_slot(run, held)], now == held)
+        run += 1
+        if now == held { continue }
+        let has_turned = false
+        for button in 0..LINK_BUTTONS {
+            let turns = ((now ^ held) >> button) & 1 != 0
+            write_bit(mut c, mut out, mut odds.turn[turn_slot(button, held, has_turned)], turns)
+            has_turned = has_turned || turns
+        }
+        held = now
+        run = 0
+    }
+    // One more byte tells the last interval apart: the reader sees zeros behind it.
+    out.push((c.high >> 24).to_u8())
+}
+
+priv fn read_buttons(bytes: [u8], mut buttons: Vec<u8>, count: u64) {
+    let c = Coder {}
+    let next: u64 = HEAD
+    for _ in 0u32..4 {
+        c.code = c.code << 8 | byte_at(bytes, next)
+        next += 1
+    }
+    let odds = Odds {}
+    let held: u32 = 0
+    let run: u32 = 0
+    for i in 0..count {
+        if read_bit(mut c, bytes, mut next, mut odds.stay[stay_slot(run, held)]) {
+            run += 1
+        } else {
+            let has_turned = false
+            let now = held
+            for button in 0..LINK_BUTTONS {
+                if read_bit(mut c, bytes, mut next, mut odds.turn[turn_slot(button, held, has_turned)]) {
+                    now ^= 1u32 << button
+                    has_turned = true
+                }
+            }
+            held = now
+            run = 0
+        }
+        buttons[i] = held.to_u8()
+    }
+}
+
+@overflow(wrap)
+priv fn checksum(bytes: [u8]) -> u32 {
+    let h: u32 = 0x811c9dc5
+    for i in 0..bytes.len() {
+        if i >= 5 && i < HEAD { continue }
+        h = (h ^ bytes[i].to_u32()) * 16777619
+        h = h ^ (h >> 15)
+    }
+    h
+}
+
+// ---------------------------------------------------------------------------
+// Bytes as text
+// ---------------------------------------------------------------------------
+
+priv fn letter(n: u32) -> u8 {
+    let c = n.to_u8()
+    if c < 26 { c + 'A' } else if c < 52 { c - 26 + 'a' } else if c < 62 { c - 52 + '0' } else if c == 62 { '-' } else { '_' }
+}
+
+priv fn from_letter(c: u8) -> Option<u32> {
+    if c >= 'A' && c <= 'Z' { return .Some((c - 'A').to_u32()) }
+    if c >= 'a' && c <= 'z' { return .Some((c - 'a').to_u32() + 26) }
+    if c >= '0' && c <= '9' { return .Some((c - '0').to_u32() + 52) }
+    if c == '-' { return .Some(62) }
+    if c == '_' { return .Some(63) }
+    .None
+}
+
+/// Writes bytes as base64url behind what `text` has already, and returns the new length, or 0 if there is no room.
+priv fn write_text(mut text: [u8], from: u64, bytes: [u8]) -> u64 {
+    let at = from
+    let i: u64 = 0
+    while i < bytes.len() {
+        let three = byte_at(bytes, i) << 16 | byte_at(bytes, i + 1) << 8 | byte_at(bytes, i + 2)
+        let letters = std.num.min(bytes.len() - i, 3) + 1
+        if at + letters > text.len() { return 0 }
+        for k in 0..letters {
+            text[at] = letter((three >> (18 - 6 * k.to_u32())) & 63)
+            at += 1
+        }
+        i += 3
+    }
+    at
+}
+
+/// Reads base64url. Anything else in the text is refused.
+priv fn read_text(text: [u8]) -> Option<Vec<u8>> {
+    let bytes = Vec.with_capacity<u8>(text.len())
+    let bits: u32 = 0
+    let have: u32 = 0
+    for c in text {
+        let .Some(six) = from_letter(c) else { return .None }
+        bits = (bits << 6 | six) & 0xffff
+        have += 6
+        if have >= 8 {
+            have -= 8
+            bytes.push(((bits >> have) & 255).to_u8())
+        }
+    }
+    .Some(bytes)
+}
+
+/// What the text begins with, for a relay or a replay.
+priv fn link_name(is_relay: bool) -> str { if is_relay { "relay=" } else { "replay=" } }
+
+priv fn begins_with(text: [u8], name: str) -> bool {
+    if text.len() < name.len() { return false }
+    for i in 0..name.len() { if text[i] != name.byte(i) { return false } }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// The night as a link
+// ---------------------------------------------------------------------------
+
+/// How many watches a link of this kind would hold now, or 0 if there is nothing to send.
+pub fn State.link_watches(s: State, is_relay: bool) -> u32 {
+    let is_over = s.phase is .Result
+    let is_break = is_over || s.phase is .Paused
+    if s.mode is .Lesson | .Replay { return 0 }
+    if is_relay { if is_break && s.count >= RELAY_WATCHES { RELAY_WATCHES } else { 0 } } else if is_over { s.count } else { 0 }
+}
+
+/// Writes the link into `text` and returns its length, or 0 if there is nothing to send or no room.
+priv fn write_link(s: State, is_relay: bool, mut text: [u8]) -> u64 {
+    let watches = s.link_watches(is_relay)
+    if watches == 0 { return 0 }
+    let bytes = Vec.with_capacity<u8>(LINK_MOST)
+    bytes.push(RULES)
+    let kind: u32 = (if is_relay { 1 } else { 0 }) + (if s.first > 0 && !is_relay { 2 } else { 0 }) + watches * 16
+    bytes.push(kind.to_u8())
+    for shift in [0u32, 8, 16] { bytes.push(((s.night >> shift) & 255).to_u8()) }
+    for _ in 0u32..4 { bytes.push(0) }
+    write_buttons(mut bytes, s.tape.buttons.view_of()[0..spot(watches, 0)])
+    let sum = checksum(bytes)
+    for k in 0u32..4 { bytes[(5 + k).to_u64()] = ((sum >> (8 * k)) & 255).to_u8() }
+    let name = link_name(is_relay)
+    if text.len() < name.len() { return 0 }
+    for i in 0..name.len() { text[i] = name.byte(i) }
+    let length = write_text(mut text, name.len(), bytes)
+    if length > LINK_MOST { 0 } else { length }
+}
+
+/// Opens a link. Only a sound one changes anything: the night waits on the welcome screen.
+priv fn open_link(mut s: State, text: [u8]) -> u32 {
+    let is_relay = begins_with(text, link_name(true))
+    if !is_relay && !begins_with(text, link_name(false)) { return LINK_NONE }
+    if text.len() > LINK_MOST { return LINK_TOO_LONG }
+    let .Some(bytes) = read_text(text[link_name(is_relay).len()..]) else { return LINK_BROKEN }
+    if bytes.len() == 0 { return LINK_BROKEN }
+    if bytes[0] != RULES { return LINK_OTHER_RULES }
+    if bytes.len() <= HEAD { return LINK_BROKEN }
+    let sum: u32 = 0
+    for k in 0u32..4 { sum |= bytes[(5 + k).to_u64()].to_u32() << (8 * k) }
+    if sum != checksum(bytes) { return LINK_BROKEN }
+    let kind = bytes[1].to_u32()
+    let watches = kind >> 4
+    let is_shared = (kind >> 1) & 1 != 0
+    if (kind & 1 != 0) != is_relay || kind & 12 != 0 || watches == 0 || watches > WATCHES { return LINK_BROKEN }
+    if is_relay && (watches != RELAY_WATCHES || is_shared) { return LINK_BROKEN }
+    if is_shared && watches <= RELAY_WATCHES { return LINK_BROKEN }
+    let night = bytes[2].to_u32() | bytes[3].to_u32() << 8 | bytes[4].to_u32() << 16
+    if night > NIGHT_MOST { return LINK_BROKEN }
+
+    s.mode = if is_relay { .Relay } else { .Replay }
+    s.night = night
+    s.first = if is_relay || is_shared { RELAY_WATCHES } else { 0 }
+    s.count = 0
+    read_buttons(bytes, mut s.tape.buttons, spot(watches, 0))
+    for k in 0..watches { repeat_watch(mut s, k) }
+    open_watch(mut s, if is_relay { RELAY_WATCHES } else { watches - 1 })
+    s.stale = s.buttons
+    go_to(mut s, .Welcome)
+    LINK_OPEN
+}
