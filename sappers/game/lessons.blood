@@ -15,7 +15,7 @@ priv const LESSONS: [(str, str); 8] = [
     ("HOLD @ NEXT TO EARTH", "THE PICKAXE DIGS THE WAY YOU AIM"),
     ("TAP @ WITH ROOM AHEAD OF YOU", "A BOMB FLIES THE WAY YOU AIM: TRY UP TOO"),
     ("HOLD @, THEN LET GO", "A DRILL GOES THROUGH EARTH AND BOUNCES OFF STONE"),
-    ("HIT THE RIVAL TWICE", "FIRST THE HELMET GOES, THEN THE LIFE"),
+    ("FIND THE RIVAL AND HIT IT TWICE", "FIRST THE HELMET GOES, THEN THE LIFE"),
     ("THE MAGMA RISES IN EVERY ROUND", "CLIMB AND STAY OUT OF IT"),
     ("THAT IS ALL. BRING THE ROOF DOWN ON THEM!", "PRESS @ TO GO BACK TO THE TITLE"),
 ]
@@ -94,7 +94,7 @@ priv fn is_learnt(mut s: State, m: Miner) -> bool {
             s.progress > 0
         },
         4 => {
-            for p in s.shots { if p.kind is .Drill && p.age > 30 { s.progress = 1 } }
+            for p in s.shots { if p.kind is .Drill && p.age > 14 { s.progress = 1 } }
             s.progress > 0
         },
         LESSON_RIVAL => !s.miners[1].is_alive,

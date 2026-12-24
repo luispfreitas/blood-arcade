@@ -1,0 +1,358 @@
+/// The rules, one at a time, in a hall of rock unless a test builds something.
+namespace sappers
+
+// ---------------------------------------------------------------------------
+// Test helpers
+// ---------------------------------------------------------------------------
+
+/// The pixel buffers that the page owns in the real game.
+priv struct Hall {
+    cells: Vec<u8>
+    back: Vec<u8>
+}
+
+/// Air in a frame of rock.
+priv fn empty_hall() -> Hall {
+    let h = Hall { cells: Vec.filled<u8>(PIXELS, AIR), back: Vec.filled<u8>(PIXELS, 0) }
+    for y in 0i32..H {
+        for x in 0i32..W {
+            if y < TOP || y >= H - BOTTOM || x < SIDE || x >= W - SIDE { h.cells[at(x, y)] = ROCK }
+        }
+    }
+    h
+}
+
+priv fn fill(mut h: Hall, x0: i32, y0: i32, w: i32, tall: i32, kind: u8) {
+    for y in y0..y0 + tall {
+        for x in x0..x0 + w { h.cells[at(x, y)] = kind }
+    }
+}
+
+priv fn count(h: Hall, kind: u8) -> u32 {
+    let n: u32 = 0
+    for c in h.cells { if c & KIND == kind { n += 1 } }
+    n
+}
+
+/// Two miners in the middle of a round, standing on a floor of rock with their feet in row 200.
+priv fn duel(mut h: Hall, x0: f32, x1: f32) -> State {
+    fill(mut h, SIDE, 201, W - SIDE * 2, 4, ROCK)
+    let s = State { mode: .Script, phase: .Play, magma: MAGMA_LOW }
+    s.miners[0] = Miner { x: x0, y: 200.5, on_ground: true }
+    s.miners[1] = Miner { x: x1, y: 200.5, on_ground: true, face: -1, aim_x: -1 }
+    s
+}
+
+priv fn run_ticks(mut s: State, mut h: Hall, buttons: u32, ticks: u32) {
+    for _ in 0..ticks {
+        s.buttons = buttons
+        tick(mut s, mut h.cells, mut h.back)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rays
+// ---------------------------------------------------------------------------
+
+test "a ray stops at a wall one cell thick, from every side" {
+    let h = empty_hall()
+    fill(mut h, 250, 100, 1, 60, DIRT)
+    fill(mut h, 100, 180, 60, 1, DIRT)
+    for k in 0i32..20 {
+        assert cast(h.cells, 230, 120 + k, 270, 139 - k, AIR, false).kind == DIRT
+        assert cast(h.cells, 270, 120 + k, 230, 139 - k, AIR, false).kind == DIRT
+        assert cast(h.cells, 120 + k, 160, 139 - k, 200, AIR, false).kind == DIRT
+        assert cast(h.cells, 120 + k, 200, 139 - k, 160, AIR, false).kind == DIRT
+    }
+}
+
+test "a ray does not slip between cells that touch at a corner" {
+    let h = empty_hall()
+    for k in 0i32..60 { h.cells[at(200 + k, 100 + k)] = DIRT }
+    for k in 0i32..20 { assert cast(h.cells, 240 + k, 110 + k, 210 + k, 140 + k, AIR, false).kind == DIRT }
+}
+
+test "a ray gives the last free cell before what it met" {
+    let h = empty_hall()
+    fill(mut h, 250, 100, 10, 10, STONE)
+    let hit = cast(h.cells, 200, 105, 300, 105, AIR, false)
+    assert hit.kind == STONE
+    assert hit.x == 250 && hit.free_x == 249 && hit.free_y == 105
+}
+
+test "the fastest shots do not go through a thin wall" {
+    let h = empty_hall()
+    let s = duel(mut h, 100.5, 400.5)
+    for hold in [3u32, DRILL_HOLD + 2] {
+        fill(mut h, 240, 18, 1, 183, STONE)
+        s.shots[0].kind = .Spent
+        run_ticks(mut s, mut h, BTN_RIGHT | BTN_FIRE, hold)
+        run_ticks(mut s, mut h, 0, 1)
+        let far: f32 = 0.0
+        for _ in 0u32..70 {
+            run_ticks(mut s, mut h, 0, 1)
+            if !(s.shots[0].kind is .Spent) { far = std.num.max(far, s.shots[0].x) }
+        }
+        assert far > 225.0 && far < 241.0
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What stays up and what falls
+// ---------------------------------------------------------------------------
+
+test "earth that hangs on the rock stays, and what is cut off falls" {
+    let h = empty_hall()
+    let s = State {}
+    fill(mut h, 100, TOP, 40, 60, DIRT)
+    fill(mut h, 300, 100, 40, 40, DIRT)
+    let loose = drop_loose(mut s, mut h.cells)
+    assert loose == 1600
+    assert count(h, DIRT) == 2400
+    assert count(h, RUBBLE) == 1600
+}
+
+test "falling rubble is neither lost nor made, and comes to rest" {
+    let h = empty_hall()
+    let s = State {}
+    fill(mut h, 220, 60, 60, 40, DIRT)
+    let _ = drop_loose(mut s, mut h.cells)
+    for _ in 0u32..600 {
+        s.world_tick += 1
+        move_rubble(mut s, mut h.cells)
+    }
+    assert count(h, RUBBLE) == 2400
+    assert s.falling == 0
+    for x in 0i32..W { assert kind_at(h.cells, x, 70) != RUBBLE }
+}
+
+test "a pile grows the same to both sides" {
+    let h = empty_hall()
+    let s = State {}
+    fill(mut h, 246, 60, 20, 80, DIRT)
+    let _ = drop_loose(mut s, mut h.cells)
+    for _ in 0u32..600 {
+        s.world_tick += 1
+        move_rubble(mut s, mut h.cells)
+    }
+    let left: i32 = 0
+    let right: i32 = 0
+    for y in TOP..H {
+        for x in 0i32..256 {
+            if kind_at(h.cells, x, y) == RUBBLE { left += 1 }
+            if kind_at(h.cells, W - 1 - x, y) == RUBBLE { right += 1 }
+        }
+    }
+    assert (left - right).abs() < 60
+}
+
+test "a blast opens earth wider than stone, and rock not at all" {
+    let earth = empty_hall()
+    let stone = empty_hall()
+    let s = State {}
+    fill(mut earth, 150, TOP, 200, 200, DIRT)
+    fill(mut stone, 150, TOP, 200, 200, STONE)
+    let rock = count(earth, ROCK)
+    let _ = blow(mut s, mut earth.cells, mut earth.back, 250, 100, BLAST_R)
+    let _ = blow(mut s, mut stone.cells, mut stone.back, 250, 100, BLAST_R)
+    let from_earth = 40000 - count(earth, DIRT)
+    let from_stone = 40000 - count(stone, STONE)
+    assert from_earth > 800 && from_stone > 300 && from_stone < from_earth
+    let _ = blow(mut s, mut earth.cells, mut earth.back, 250, TOP, BLAST_R)
+    assert count(earth, ROCK) == rock
+}
+
+test "a blast brings down the earth above it, and stone holds" {
+    for (kind, falls) in [(DIRT, true), (STONE, false)] {
+        let h = empty_hall()
+        let s = State { mode: .Script }
+        fill(mut h, 100, TOP, 300, 40, kind)
+        let _ = blow(mut s, mut h.cells, mut h.back, 250, 130, BLAST_R)
+        assert (count(h, RUBBLE) > 200) == falls
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Miners
+// ---------------------------------------------------------------------------
+
+test "a miner walks up low steps and stops at high ones" {
+    let h = empty_hall()
+    let s = duel(mut h, 100.5, 480.5)
+    fill(mut h, 130, 201 - STEP, 40, STEP, STONE)
+    run_ticks(mut s, mut h, BTN_RIGHT, 24)
+    assert s.miners[0].x > 132.0
+    assert s.miners[0].y < 200.0
+    fill(mut h, 170, 180, 30, 21, STONE)
+    run_ticks(mut s, mut h, BTN_RIGHT, 60)
+    assert s.miners[0].x < 166.0
+}
+
+test "a short press jumps lower than a long one" {
+    let tops: [f32; 2] = [999.0; 2]
+    for n in 0u32..2 {
+        let h = empty_hall()
+        let s = duel(mut h, 100.5, 480.5)
+        for t in 0u32..60 {
+            run_ticks(mut s, mut h, if t < (if n == 0 { 3 } else { 30 }) { BTN_HOP } else { 0 }, 1)
+            tops[n] = std.num.min(tops[n], s.miners[0].y)
+        }
+    }
+    assert tops[1] < tops[0] - 10.0
+}
+
+test "the hook holds on to a ceiling and pulls up, and is gone with it" {
+    let h = empty_hall()
+    let s = duel(mut h, 100.5, 480.5)
+    fill(mut h, 60, 110, 100, 10, STONE)
+    run_ticks(mut s, mut h, BTN_HOP, 14)
+    run_ticks(mut s, mut h, 0, 1)
+    run_ticks(mut s, mut h, BTN_HOP | BTN_UP, 40)
+    assert s.miners[0].hook.state is .Holding
+    assert s.miners[0].y < 165.0
+    fill(mut h, 60, 110, 100, 10, AIR)
+    run_ticks(mut s, mut h, BTN_HOP | BTN_UP, 1)
+    assert s.miners[0].hook.state is .Away
+}
+
+test "next to earth fire is the pickaxe, and with room it is a bomb" {
+    let h = empty_hall()
+    let s = duel(mut h, 100.5, 480.5)
+    fill(mut h, 112, 100, 60, 101, DIRT)
+    run_ticks(mut s, mut h, BTN_RIGHT | BTN_FIRE, 40)
+    assert s.miners[0].x > 125.0
+    assert s.shots[0].kind is .Spent
+    run_ticks(mut s, mut h, 0, 2)
+    run_ticks(mut s, mut h, BTN_LEFT | BTN_FIRE, 3)
+    run_ticks(mut s, mut h, BTN_LEFT, 1)
+    assert s.shots[0].kind is .Bomb
+}
+
+test "fire held long enough is a drill, which goes through earth" {
+    let h = empty_hall()
+    let s = duel(mut h, 100.5, 300.5)
+    fill(mut h, 200, 100, 30, 101, DIRT)
+    run_ticks(mut s, mut h, BTN_FIRE, DRILL_HOLD + 2)
+    run_ticks(mut s, mut h, 0, 1)
+    assert s.shots[0].kind is .Drill
+    run_ticks(mut s, mut h, 0, 90)
+    assert !s.miners[1].has_helmet
+    assert s.miners[0].has_helmet
+}
+
+test "the first blow takes the helmet, the second the life, and there is time in between" {
+    let h = empty_hall()
+    let s = duel(mut h, 100.5, 300.5)
+    hurt(mut s, mut h.cells, mut h.back, 1, .Blast, 0)
+    assert s.miners[1].is_alive && !s.miners[1].has_helmet
+    hurt(mut s, mut h.cells, mut h.back, 1, .Blast, 0)
+    assert s.miners[1].is_alive
+    s.miners[1].safe = 0
+    hurt(mut s, mut h.cells, mut h.back, 1, .Drill, 0)
+    assert !s.miners[1].is_alive
+    assert s.blows[4] == 1 && s.blows[5] == 1 && s.own_blows[1] == 0
+}
+
+test "where two miners stand in one place the blows fall on both alike" {
+    let hits: [u32; 2] = [0; 2]
+    for now in 0u32..8 {
+        let h = empty_hall()
+        let s = duel(mut h, 300.5, 300.5)
+        s.world_tick = now
+        // Nobody's shot, so that it spares neither of them.
+        s.shots[0] = Shot { kind: .Drill, owner: 2, x: 280.5, y: 192.5, vx: 1.0, vy: 0.0, bore: DRILL_BORE, bounces: 0 }
+        run_ticks(mut s, mut h, 0, 8)
+        for who in 0u32..2 { if !s.miners[who].has_helmet { hits[who] += 1 } }
+    }
+    assert hits[0] == 4 && hits[1] == 4
+}
+
+test "a ceiling on the head takes the helmet, a trickle does not" {
+    for (deep, is_hurt) in [(20i32, true), (1, false)] {
+        let h = empty_hall()
+        let s = duel(mut h, 100.5, 480.5)
+        for y in 120..120 + deep {
+            for x in 85i32..116 {
+                h.cells[at(x, y)] = RUBBLE
+                wake(mut s, x, y)
+            }
+        }
+        run_ticks(mut s, mut h, 0, 80)
+        assert !s.miners[0].has_helmet == is_hurt
+    }
+}
+
+test "the magma throws up whoever touches it" {
+    let h = empty_hall()
+    let s = duel(mut h, 100.5, 480.5)
+    s.magma = 190.0
+    s.miners[1].y = 120.0
+    run_ticks(mut s, mut h, 0, 1)
+    assert !s.miners[0].has_helmet
+    assert s.miners[0].vy < -4.0
+    assert s.miners[1].has_helmet
+}
+
+test "the hook tugs the rival" {
+    let h = empty_hall()
+    let s = duel(mut h, 100.5, 160.5)
+    s.miners[1].y = 150.5
+    s.miners[0].y = 199.0
+    s.miners[0].held = BTN_HOP
+    s.miners[0].hook = Hook { state: .Flying, x: 140.5, y: 145.0, vx: HOOK_SPEED, vy: 0.0 }
+    run_ticks(mut s, mut h, BTN_HOP, 2)
+    assert s.miners[1].vx < -1.0
+    assert s.miners[1].stun > 0
+}
+
+// ---------------------------------------------------------------------------
+// Rounds and menus
+// ---------------------------------------------------------------------------
+
+test "the round goes to whoever is left, and to nobody if both go" {
+    for (is_both, taken) in [(false, 0u32), (true, 2)] {
+        let h = empty_hall()
+        let s = duel(mut h, 100.5, 300.5)
+        s.miners[1].is_alive = false
+        if is_both { s.miners[0].is_alive = false }
+        run_ticks(mut s, mut h, 0, BOTH_TICKS + 2)
+        assert s.taken_by == taken
+        assert s.wins[0] == (if is_both { 0 } else { 1 })
+    }
+}
+
+test "the cavern keeps its holes from round to round" {
+    let h = empty_hall()
+    let s = State { mode: .Script, rng: 9 }
+    start_match(mut s, mut h.cells, mut h.back)
+    let before = count(h, AIR)
+    let _ = blow(mut s, mut h.cells, mut h.back, 256, 60, BLAST_R)
+    s.miners[1].is_alive = false
+    enter(mut s, .Play)
+    run_ticks(mut s, mut h, 0, OVER_TICKS + 10)
+    assert s.round == 2
+    assert count(h, AIR) + count(h, RUBBLE) > before + 400
+}
+
+test "wins in a row are counted for each level, and a loss ends them" {
+    let s = State { mode: .Alone, level: 1, wins: [3, 1] }
+    keep_record(mut s)
+    keep_record(mut s)
+    assert s.streaks[1] == 2 && s.bests[1] == 2 && s.bests[0] == 0
+    assert s.is_new_best
+    s.wins = [1, 3]
+    keep_record(mut s)
+    assert s.streaks[1] == 0 && s.bests[1] == 2
+}
+
+test "every line of the lessons fits on the screen, whatever is in hand" {
+    let s = State { mode: .Learn }
+    for device in [Device.Keys, Device.Pad, Device.Touch] {
+        s.devices = [device; 2]
+        for k in 0u32..8 {
+            let (first, second) = LESSONS[k]
+            assert say_w(s, 0, first, if k == LESSON_END { 1 } else { 2 }) < W - 16
+            assert say_w(s, 0, second, 1) < W - 16
+        }
+    }
+}

@@ -3,7 +3,7 @@
 // lessons, the sound and the speed.
 // Usage: node scripts/smoke.mjs   (no npm dependencies)
 import crypto from 'node:crypto';
-import { load, W, H, TOP, PIXELS, BTN, GET, MINER, MODE, PHASE, KIND, DEVICE, SOUND_FRAMES } from './core.mjs';
+import { load, W, H, TOP, PIXELS, BTN, GET, MODE, PHASE, KIND, DEVICE, SOUND_FRAMES } from './core.mjs';
 import { playMatch } from './player.mjs';
 
 let failures = 0;
@@ -75,7 +75,9 @@ function menus() {
   run(20);
   check('it opens on the title', mode() === MODE.TITLE);
   press(BTN.RIGHT);
-  check('right makes the computer better', core.get(GET.LEVEL) === 1);
+  press(BTN.RIGHT);
+  check('right makes the computer better', core.get(GET.LEVEL) === 2);
+  core.exports.sp_set(core.handle, 5, 4);
   press(BTN.START);
   check('start begins a match against the computer', mode() === MODE.ALONE && core.get(GET.PHASE) === PHASE.READY);
   run(150);
@@ -86,11 +88,24 @@ function menus() {
   press(BTN.PAUSE);
   run(5);
   check('pause again goes on', core.get(GET.PAUSED) === 0 && core.get(GET.TICKS) > at);
-  let left = 60 * 60 * 6;
-  while (core.get(GET.PHASE) !== PHASE.RESULT && left-- > 0) core.step(0);
-  check('doing nothing loses', core.get(GET.PHASE) === PHASE.RESULT && core.get(GET.WINS + 1) > core.get(GET.WINS),
-    `${core.get(GET.WINS)}-${core.get(GET.WINS + 1)}, phase ${core.get(GET.PHASE)}, round ${core.get(GET.ROUND)}`);
-  check('a lost match ends the wins in a row', core.get(GET.STREAK + 1) === 0);
+  // Three matches of doing nothing. The computer may lose one by its own fault, and the wins in a row have to agree.
+  let lost = 0;
+  let streak = 4;
+  let isCounted = true;
+  for (let n = 0; n < 3; n++) {
+    if (n > 0) {
+      run(60);
+      press(BTN.START);
+      isCounted &&= mode() === MODE.ALONE && core.get(GET.ROUND) === 1;
+    }
+    for (let left = 60 * 60 * 6; core.get(GET.PHASE) !== PHASE.RESULT && left > 0; left--) core.step(0);
+    const [mine, theirs] = [core.get(GET.WINS), core.get(GET.WINS + 1)];
+    if (theirs > mine) lost++;
+    if (mine !== theirs) streak = mine > theirs ? streak + 1 : 0;
+    isCounted &&= core.get(GET.PHASE) === PHASE.RESULT && core.get(GET.STREAK + 2) === streak && core.get(GET.BEST + 2) >= 4;
+  }
+  check('doing nothing loses to the hard computer', lost >= 2, `${lost} of 3 matches`);
+  check('one match leads to the next, and wins in a row are counted', isCounted);
   run(60);
   press(BTN.DOWN);
   press(BTN.START);
@@ -114,24 +129,23 @@ function lessons() {
   let tick = 0;
   while (core.get(GET.MODE) === MODE.LEARN && tick < 60 * 240) {
     const lesson = core.get(GET.LESSON);
-    if (seen.at(-1) !== lesson) seen.push(lesson);
+    if (seen.at(-1) !== lesson) {
+      seen.push(lesson);
+      core.exports.sp_cpu(core.handle, 0, lesson === 5 ? 2 : 255); // crossing the cavern is for a computer player
+    }
     core.step(lessonButtons(lesson, tick++));
   }
   check('the lessons can be done one after the other', seen.join() === '0,1,2,3,4,5,6,7' && core.get(GET.MODE) === MODE.TITLE, `${seen}, ${(tick / 60).toFixed(0)} s`);
 }
 
 function lessonButtons(lesson, t) {
-  const x = core.miner(0, MINER.X) / 16;
   const climb = (t % 50 < 8 ? BTN.HOP : t % 50 < 12 ? 0 : BTN.HOP | BTN.UP);
   switch (lesson) {
     case 0: return (t % 80 < 40 ? BTN.RIGHT : BTN.LEFT) | (t % 40 < 10 ? BTN.HOP : 0);
     case 1: return climb;
     case 2: return BTN.LEFT | (t % 90 < 80 ? BTN.FIRE : 0);
     case 3: return (t % 60 < 30 ? BTN.RIGHT : BTN.RIGHT | BTN.UP) | (t % 60 === 5 || t % 60 === 35 ? BTN.FIRE : 0);
-    case 4: return BTN.RIGHT | (t % 60 < 40 ? BTN.FIRE : 0);
-    case 5: // across, digging and swinging, and bombs from near
-      if (x < 330) return BTN.RIGHT | (t % 240 < 130 ? BTN.FIRE : climb);
-      return BTN.RIGHT | (t % 120 < 60 ? BTN.UP : 0) | (t % 60 < 40 ? BTN.FIRE : t % 60 < 48 ? BTN.HOP : 0);
+    case 4: return [BTN.RIGHT, BTN.LEFT, BTN.UP, BTN.RIGHT | BTN.UP][Math.floor(t / 80) % 4] | (t % 80 > 10 && t % 80 < 60 ? BTN.FIRE : 0);
     case 6: return climb;
     default: return t % 20 < 10 ? BTN.FIRE : 0;
   }

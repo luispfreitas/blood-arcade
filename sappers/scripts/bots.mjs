@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Matches between computer players: who wins, how long rounds last and what hits.
-// Usage: node scripts/bots.mjs [matches=60] [easy:easy,normal:easy,...]     Env: JOBS=worker threads, 3 at most
+// Usage: node scripts/bots.mjs [matches=60] [easy:easy,normal:easy,...]     Env: JOBS=worker threads, 3 at most; FIRST=first seed, 1
 // Players: easy, normal, hard, best (from the core), hider, masher, statue (from scripts/player.mjs)
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { load, CAUSES } from './core.mjs';
@@ -11,8 +11,9 @@ const PAIRS = ['easy:easy', 'normal:normal', 'hard:hard', 'normal:easy', 'easy:n
 
 if (isMainThread) {
   const matches = Number(process.argv[2] ?? 60);
+  const first = Number(process.env.FIRST ?? 1);
   const pairs = process.argv[3]?.split(',') ?? PAIRS;
-  const work = pairs.flatMap((pair) => Array.from({ length: matches }, (_, i) => ({ pair, seed: i + 1 })));
+  const work = pairs.flatMap((pair) => Array.from({ length: matches }, (_, i) => ({ pair, seed: first + i })));
   const results = await playAll(work, Math.min(3, Number(process.env.JOBS) || 3));
   for (const pair of pairs) report(pair, results.filter((r) => r.names.join(':') === pair));
 } else {
