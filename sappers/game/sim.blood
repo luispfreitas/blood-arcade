@@ -1,0 +1,732 @@
+/// One tick of the world: miners, hooks, shots, rubble and magma.
+namespace sappers
+
+priv fn world_step(mut s: State, mut cells: [u8], mut back: [u8]) {
+    s.world_tick += 1
+    let presses = [s.buttons & PLAYER_BITS, s.buttons >> 8 & PLAYER_BITS]
+    for who in 0u32..2 { if s.cpu[who] is .Some(_) { presses[who] = think(mut s, cells, who) } }
+    s.buttons = presses[0] | presses[1] << 8
+    move_specks(mut s, mut cells)
+    for who in 0u32..2 { move_miner(mut s, mut cells, who) }
+    // Miners are in the cells only while things fly and fall, so that shots, hooks and rubble meet them like anything else.
+    for who in 0u32..2 { if s.miners[who].is_alive { put_body(mut cells, s.miners[who], AIR, BODY | (who.to_u8() << 3)) } }
+    for who in 0u32..2 { fly_hook(mut s, cells, who) }
+    for i in 0..SHOTS { fly_shot(mut s, mut cells, mut back, i) }
+    s.pelted = [0; 2]
+    s.landed = 0
+    move_rubble(mut s, mut cells)
+    for who in 0u32..2 { put_body(mut cells, s.miners[who], BODY | (who.to_u8() << 3), AIR) }
+    for who in 0u32..2 { feel_rubble(mut s, mut cells, mut back, who) }
+    raise_magma(mut s, mut cells, mut back)
+}
+
+/// Turns every cell of a miner's body that is `from` into `to`.
+priv fn put_body(mut cells: [u8], m: Miner, from: u8, to: u8) {
+    let cx = m.x.to_i32()
+    let fy = m.y.to_i32()
+    for y in fy - TALL..=fy {
+        for x in cx - HALF..=cx + HALF {
+            if on_map(x, y) && cells[at(x, y)] == from { cells[at(x, y)] = to }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Miners
+// ---------------------------------------------------------------------------
+
+priv fn move_miner(mut s: State, mut cells: [u8], who: u32) {
+    let m = s.miners[who]
+    if !m.is_alive { return }
+    let b = if s.phase is .Ready || m.stun > 0 { 0 } else { s.buttons >> (who * 8) & PLAYER_BITS }
+    if m.stun > 0 { m.stun -= 1 }
+    if m.safe > 0 { m.safe -= 1 }
+    if m.flash > 0 { m.flash -= 1 }
+    let ix = bit_i(b, BTN_RIGHT) - bit_i(b, BTN_LEFT)
+    let iy = bit_i(b, BTN_DOWN) - bit_i(b, BTN_UP)
+    if ix != 0 { m.face = ix }
+    m.aim_x = if ix == 0 && iy == 0 { m.face } else { ix }
+    m.aim_y = iy
+    run(mut m, ix)
+    hop(mut s, mut m, who, b)
+    pull_rope(mut m, cells, b)
+    let was_on_ground = m.on_ground
+    m.vy = std.num.min(m.vy + GRAVITY, FALL_MOST)
+    m.is_wading = false
+    let _ = move_x(mut s, mut cells, mut m, m.vx)
+    let _ = move_y(mut s, mut cells, mut m, m.vy)
+    hang(mut s, mut cells, mut m)
+    find_ground(cells, mut m, was_on_ground)
+    use_tool(mut s, mut cells, mut m, who, b)
+    m.held = b
+    s.miners[who] = m
+}
+
+priv fn bit_i(b: u32, bit: u32) -> i32 { if b & bit != 0 { 1 } else { 0 } }
+
+priv fn run(mut m: Miner, ix: i32) {
+    let want = ix.to_f32()
+    if m.on_ground {
+        if ix == 0 {
+            m.vx *= 0.72
+        } else {
+            let most = if m.is_digging || m.is_wading { RUN * 0.62 } else { RUN }
+            m.vx = towards(m.vx, want * most, RUN_GAIN)
+            m.stride += m.vx.abs()
+        }
+    } else if ix != 0 && (m.vx * want < RUN || m.hook.state is .Holding) {
+        m.vx += want * AIR_GAIN
+    }
+    m.vx = std.num.clamp(m.vx, -FLING_MOST, FLING_MOST)
+}
+
+priv fn towards(from: f32, to: f32, step: f32) -> f32 {
+    if from < to { std.num.min(from + step, to) } else { std.num.max(from - step, to) }
+}
+
+/// The jump button: a jump on the ground, the grapple in the air.
+priv fn hop(mut s: State, mut m: Miner, who: u32, b: u32) {
+    let is_down = b & BTN_HOP != 0
+    let is_new = is_down && m.held & BTN_HOP == 0
+    m.hop_press = if is_new { 0 } else { std.num.min(m.hop_press + 1, 99) }
+    if !is_down {
+        if m.hook.state is .Holding { sound_let_go(mut s, m.x) }
+        m.hook.state = .Away
+        // Letting go early makes a small hop.
+        if m.is_leaping && m.vy < -1.7 { m.vy = -1.7 }
+        m.is_leaping = false
+    }
+    if m.hop_press < PATIENCE && (m.on_ground || m.aloft < PATIENCE) && m.hook.state is .Away {
+        m.vy = -JUMP
+        m.on_ground = false
+        m.is_leaping = true
+        m.aloft = 99
+        m.hop_press = 99
+        sound_jump(mut s, m.x)
+    } else if is_new && !m.on_ground {
+        let (dx, dy) = hook_way(m)
+        m.hook = Hook { state: .Flying, x: m.x, y: m.y - 7.0, vx: dx * HOOK_SPEED, vy: dy * HOOK_SPEED }
+        m.is_leaping = false
+        sound_hook(mut s, m.x)
+    }
+    let _ = who
+}
+
+/// Where the hook goes. Without up or down it still goes up: there is little to swing from at the side.
+priv fn hook_way(m: Miner) -> (f32, f32) {
+    let side = m.aim_x.to_f32()
+    if m.aim_y == 0 { return (side * 0.766, -0.643) }
+    if m.aim_x == 0 { return (0.0, m.aim_y.to_f32()) }
+    if m.aim_y < 0 { (side * 0.469, -0.883) } else { (side * 0.707, 0.707) }
+}
+
+/// Reels the rope in, or out with down held. The rope is gone when what it holds on to is.
+priv fn pull_rope(mut m: Miner, cells: [u8], b: u32) {
+    if !(m.hook.state is .Holding) { return }
+    if !is_firm(kind_at(cells, m.hook.x.to_i32(), m.hook.y.to_i32())) {
+        m.hook.state = .Away
+        return
+    }
+    if b & BTN_DOWN != 0 {
+        m.hook.long = std.num.min(m.hook.long + REEL_DOWN, HOOK_REACH)
+    } else {
+        m.hook.long = std.num.max(m.hook.long - (if b & BTN_UP != 0 { REEL_UP } else { REEL }), ROPE_SHORT)
+    }
+}
+
+/// Keeps a hanging miner within the length of the rope.
+priv fn hang(mut s: State, mut cells: [u8], mut m: Miner) {
+    if !(m.hook.state is .Holding) { return }
+    let dx = m.x - m.hook.x
+    let dy = m.y - 7.0 - m.hook.y
+    let d = length(dx, dy)
+    if d <= m.hook.long || d < 1.0 { return }
+    let nx = dx / d
+    let ny = dy / d
+    // The part of the speed that would stretch the rope goes; a rope being reeled in pulls.
+    let out = m.vx * nx + m.vy * ny
+    let pull = std.num.min(d - m.hook.long, 2.6)
+    if out > -pull {
+        m.vx -= (out + pull * 0.6) * nx
+        m.vy -= (out + pull * 0.6) * ny
+    }
+    let (vx, vy) = (m.vx, m.vy)
+    let is_stuck_x = move_x(mut s, mut cells, mut m, -nx * pull)
+    let is_stuck_y = move_y(mut s, mut cells, mut m, -ny * pull)
+    m.vx = if is_stuck_x { 0.0 } else { vx }
+    m.vy = if is_stuck_y { 0.0 } else { vy }
+}
+
+/// Whether nothing solid is in the way of a body standing there. Rubble gives way.
+priv fn has_room(cells: [u8], cx: i32, fy: i32) -> bool {
+    for y in fy - TALL..=fy {
+        for x in cx - HALF..=cx + HALF {
+            if is_firm(kind_at(cells, x, y)) { return false }
+        }
+    }
+    true
+}
+
+/// Moves sideways one column at a time, up steps and through rubble. Returns whether a wall was in the way.
+priv fn move_x(mut s: State, mut cells: [u8], mut m: Miner, dx: f32) -> bool {
+    let goal = m.x + dx
+    let cx = m.x.to_i32()
+    let to = goal.to_i32()
+    let side: i32 = if to > cx { 1 } else { -1 }
+    while cx != to {
+        let fy = m.y.to_i32()
+        let edge = cx + side * (HALF + 1)
+        let firm_top = fy + 1
+        let loose_top = fy + 1
+        for k in 0..=TALL {
+            let kind = kind_at(cells, edge, fy - k)
+            if is_firm(kind) { firm_top = fy - k } else if kind != AIR { loose_top = fy - k }
+        }
+        let firm_lift = fy + 1 - firm_top
+        let loose_lift = fy + 1 - loose_top
+        if firm_lift > STEP {
+            m.x = cx.to_f32() + 0.5
+            m.vx = 0.0
+            return true
+        }
+        // Up onto low rubble if there is headroom, or else through it.
+        let lift = if loose_lift <= STEP && loose_lift > firm_lift && has_room(cells, cx + side, fy - loose_lift) { loose_lift } else { firm_lift }
+        if !has_room(cells, cx + side, fy - lift) {
+            m.x = cx.to_f32() + 0.5
+            m.vx = 0.0
+            return true
+        }
+        m.y -= lift.to_f32()
+        cx += side
+        if shove_rubble(mut s, mut cells, cx, fy - lift) > 5 {
+            m.x = cx.to_f32() + 0.5
+            m.vx *= 0.8
+            m.is_wading = true
+            return false
+        }
+    }
+    m.x = goal
+    false
+}
+
+/// Clears the rubble where a body has moved to. Returns how much there was.
+priv fn shove_rubble(mut s: State, mut cells: [u8], cx: i32, fy: i32) -> u32 {
+    let count: u32 = 0
+    for y in fy - TALL..=fy {
+        for x in cx - HALF..=cx + HALF {
+            if kind_at(cells, x, y) != RUBBLE { continue }
+            cells[at(x, y)] = AIR
+            wake(mut s, x, y)
+            count += 1
+        }
+    }
+    count
+}
+
+/// Moves up or down one row at a time. Returns whether a floor or a ceiling was in the way.
+priv fn move_y(mut s: State, mut cells: [u8], mut m: Miner, dy: f32) -> bool {
+    let goal = m.y + dy
+    let fy = m.y.to_i32()
+    let to = goal.to_i32()
+    let cx = m.x.to_i32()
+    while fy < to {
+        if !is_row_free(cells, cx, fy + 1) {
+            m.y = fy.to_f32() + 0.5
+            m.vy = 0.0
+            return true
+        }
+        fy += 1
+    }
+    while fy > to {
+        for x in cx - HALF..=cx + HALF {
+            if is_firm(kind_at(cells, x, fy - TALL - 1)) {
+                m.y = fy.to_f32() + 0.5
+                m.vy = std.num.max(m.vy, 0.0)
+                return true
+            }
+        }
+        fy -= 1
+        if shove_rubble(mut s, mut cells, cx, fy) > 0 { m.vy *= 0.88 }
+    }
+    m.y = goal
+    false
+}
+
+priv fn is_row_free(cells: [u8], cx: i32, y: i32) -> bool {
+    for x in cx - HALF..=cx + HALF {
+        if kind_at(cells, x, y) != AIR { return false }
+    }
+    true
+}
+
+/// Whether there is ground under the feet. Walking down a slope stays on it.
+priv fn find_ground(cells: [u8], mut m: Miner, was_on_ground: bool) {
+    let cx = m.x.to_i32()
+    let fy = m.y.to_i32()
+    m.on_ground = false
+    if m.vy >= 0.0 && !(m.hook.state is .Holding && m.hook.y < m.y - 20.0 && !was_on_ground) {
+        let drop = 0i32
+        let most = if was_on_ground { STEP } else { 0 }
+        while drop < most && is_row_free(cells, cx, fy + 1 + drop) { drop += 1 }
+        if !is_row_free(cells, cx, fy + 1 + drop) {
+            m.y = (fy + drop).to_f32() + 0.5
+            m.vy = 0.0
+            m.on_ground = true
+        }
+    }
+    m.aloft = if m.on_ground { 0 } else { std.num.min(m.aloft + 1, 99) }
+}
+
+// ---------------------------------------------------------------------------
+// Pickaxe and shots
+// ---------------------------------------------------------------------------
+
+/// The fire button: the pickaxe when it is pressed against something solid, else a bomb, or a drill if it is held.
+priv fn use_tool(mut s: State, mut cells: [u8], mut m: Miner, who: u32, b: u32) {
+    if m.reload > 0 { m.reload -= 1 }
+    let is_down = b & BTN_FIRE != 0
+    if !is_down {
+        m.is_digging = false
+        // A shot that comes a moment too early still counts.
+        if m.charge > 0 && m.reload <= PATIENCE { shoot(mut s, mut m, who, m.charge >= DRILL_HOLD) }
+        m.charge = 0
+        return
+    }
+    if m.held & BTN_FIRE == 0 && is_against(cells, m) {
+        m.is_digging = true
+        m.swing = 0
+    }
+    if m.is_digging {
+        if m.swing == 0 {
+            dig(mut s, mut cells, m)
+            m.swing = DIG_TICKS
+        }
+        m.swing -= 1
+    } else if m.charge > 0 || m.held & BTN_FIRE == 0 {
+        m.charge += 1
+        if m.charge == DRILL_HOLD { sound_drill_ready(mut s, m.x) }
+    }
+}
+
+/// How far from the middle of the body the nearest solid cell within arm's reach is, in the direction of aim.
+/// The pickaxe is for what is that near; a bomb would hurt whoever threw it.
+priv fn in_reach(cells: [u8], m: Miner) -> Option<i32> {
+    let far = if m.aim_x != 0 && m.aim_y != 0 { DIG_REACH * 3 / 4 } else { DIG_REACH }
+    let x = m.x.to_i32()
+    let y = m.y.to_i32() - 8
+    let nearest = far + 1
+    for side in [-3i32, 3] {
+        // Two rays next to each other, as wide apart as the pickaxe.
+        let x0 = if m.aim_x == 0 { x + side } else { x }
+        let y0 = if m.aim_x != 0 { y + side } else { y }
+        let hit = cast(cells, x0, y0, x0 + m.aim_x * far, y0 + m.aim_y * far, AIR, false)
+        if hit.kind != AIR { nearest = std.num.min(nearest, std.num.max((hit.x - x0).abs(), (hit.y - y0).abs())) }
+    }
+    if nearest > far { .None } else { .Some(nearest) }
+}
+
+priv fn is_against(cells: [u8], m: Miner) -> bool { in_reach(cells, m) is .Some(_) }
+
+/// One swing of the pickaxe. It goes through earth, wood and rubble, not through stone.
+priv fn dig(mut s: State, mut cells: [u8], m: Miner) {
+    let .Some(near) = in_reach(cells, m) else { return }
+    let far = std.num.max(near + 2, 7)
+    let cx = m.x.to_i32() + m.aim_x * far
+    let cy = m.y.to_i32() - 8 + m.aim_y * far
+    let dug = scoop(mut s, mut cells, cx, cy, DIG_R)
+    let edge_x = m.x + (m.aim_x * near).to_f32()
+    let edge_y = m.y - 8.0 + (m.aim_y * near).to_f32()
+    if dug > 0 {
+        for _ in 0..4 { dust(mut s, edge_x, edge_y, 1.3, 14) }
+        let _ = drop_loose(mut s, mut cells)
+        sound_dig(mut s, m.x)
+    } else {
+        for _ in 0..3 { spark(mut s, edge_x, edge_y, 1.8) }
+        sound_clink(mut s, m.x)
+    }
+}
+
+/// Takes away what is not stone within `r` cells. Returns how much that was.
+priv fn scoop(mut s: State, mut cells: [u8], cx: i32, cy: i32, r: i32) -> u32 {
+    let count: u32 = 0
+    for y in cy - r..=cy + r {
+        for x in cx - r..=cx + r {
+            if (x - cx) * (x - cx) + (y - cy) * (y - cy) > r * r { continue }
+            let kind = kind_at(cells, x, y)
+            if kind != DIRT && kind != WOOD && kind != RUBBLE { continue }
+            cells[at(x, y)] = AIR
+            wake(mut s, x, y)
+            count += 1
+        }
+    }
+    count
+}
+
+/// The way of a bomb in each direction of aim. Level shots go up a little.
+priv fn bomb_way(aim_x: i32, aim_y: i32) -> (f32, f32) {
+    let side = aim_x.to_f32()
+    if aim_y == 0 { return (side * 0.94, -0.34) }
+    if aim_x == 0 { return (0.0, aim_y.to_f32()) }
+    if aim_y < 0 { (side * 0.64, -0.77) } else { (side * 0.8, 0.6) }
+}
+
+priv fn drill_way(aim_x: i32, aim_y: i32) -> (f32, f32) {
+    let k: f32 = if aim_x != 0 && aim_y != 0 { 0.7071 } else { 1.0 }
+    (aim_x.to_f32() * k, aim_y.to_f32() * k)
+}
+
+priv fn shoot(mut s: State, mut m: Miner, who: u32, is_drill: bool) {
+    for i in 0..SHOTS {
+        if !(s.shots[i].kind is .Spent) { continue }
+        m.reload = RELOAD
+        let x = m.x
+        let y = m.y - 7.0
+        if is_drill {
+            let (dx, dy) = drill_way(m.aim_x, m.aim_y)
+            s.shots[i] = Shot { kind: .Drill, owner: who, x, y, vx: dx, vy: dy, bore: DRILL_BORE, bounces: DRILL_BOUNCES }
+            sound_drill(mut s, x)
+        } else {
+            let (dx, dy) = bomb_way(m.aim_x, m.aim_y)
+            s.shots[i] = Shot { kind: .Bomb, owner: who, x, y, vx: dx * BOMB_SPEED + m.vx * 0.4, vy: dy * BOMB_SPEED + m.vy * 0.3 }
+            sound_throw(mut s, x)
+        }
+        return
+    }
+}
+
+priv fn fly_hook(mut s: State, cells: [u8], who: u32) {
+    let m = s.miners[who]
+    if !m.is_alive || !(m.hook.state is .Flying) { return }
+    let x = m.hook.x + m.hook.vx
+    let y = m.hook.y + m.hook.vy
+    let hit = cast(cells, m.hook.x.to_i32(), m.hook.y.to_i32(), x.to_i32(), y.to_i32(), BODY | (who.to_u8() << 3), true)
+    m.hook.x = x
+    m.hook.y = y
+    if hit.kind == BODY {
+        // It catches the rival: a tug, and the hook comes back.
+        let other = s.miners[1 - who]
+        let d = std.num.max(length(m.x - other.x, m.y - other.y), 1.0)
+        other.vx += (m.x - other.x) / d * HOOK_PULL
+        other.vy += (m.y - other.y) / d * HOOK_PULL - 1.2
+        other.on_ground = false
+        other.stun = STUN_TICKS
+        s.miners[1 - who] = other
+        m.hook.state = .Away
+        sound_catch(mut s, other.x)
+    } else if is_firm(hit.kind) {
+        m.hook.state = .Holding
+        m.hook.x = hit.x.to_f32() + 0.5
+        m.hook.y = hit.y.to_f32() + 0.5
+        m.hook.long = std.num.max(length(m.x - m.hook.x, m.y - 7.0 - m.hook.y), ROPE_SHORT)
+        for _ in 0..3 { spark(mut s, m.hook.x, m.hook.y, 1.2) }
+        sound_hold(mut s, m.hook.x)
+    } else if length(x - m.x, y - m.y + 7.0) > HOOK_REACH {
+        m.hook.state = .Away
+    }
+    s.miners[who] = m
+}
+
+priv fn fly_shot(mut s: State, mut cells: [u8], mut back: [u8], i: u32) {
+    let p = s.shots[i]
+    match p.kind {
+        .Spent => {},
+        .Bomb => fly_bomb(mut s, mut cells, mut back, i),
+        .Drill => fly_drill(mut s, mut cells, mut back, i),
+    }
+}
+
+priv fn fly_bomb(mut s: State, mut cells: [u8], mut back: [u8], i: u32) {
+    let p = s.shots[i]
+    p.age += 1
+    p.vy += BOMB_GRAVITY
+    let own = if p.age < 12 { BODY | (p.owner.to_u8() << 3) } else { AIR }
+    let hit = cast(cells, p.x.to_i32(), p.y.to_i32(), (p.x + p.vx).to_i32(), (p.y + p.vy).to_i32(), own, false)
+    if hit.kind != AIR || p.y > s.magma {
+        s.shots[i].kind = .Spent
+        explode(mut s, mut cells, mut back, hit.free_x, hit.free_y, BLAST_R, p.owner)
+        return
+    }
+    p.x += p.vx
+    p.y += p.vy
+    if p.age % 3 == 0 { puff(mut s, p.x, p.y, 0.0, -0.2, 9, 0xff50b8ff, .Spark) }
+    s.shots[i] = p
+}
+
+/// A drill goes straight, slowly through earth, and bounces off stone and rock. It never hits whoever shot it:
+/// what bounces off a wall comes back the same way.
+priv fn fly_drill(mut s: State, mut cells: [u8], mut back: [u8], i: u32) {
+    let p = s.shots[i]
+    p.age += 1
+    let left = DRILL_SPEED
+    let bored: u32 = 0
+    let own = BODY | (p.owner.to_u8() << 3)
+    while left > 0.0 {
+        let step = std.num.min(left, 1.0)
+        let hit = cast(cells, p.x.to_i32(), p.y.to_i32(), (p.x + p.vx * step).to_i32(), (p.y + p.vy * step).to_i32(), own, false)
+        left -= step
+        if hit.kind == AIR {
+            p.x += p.vx * step
+            p.y += p.vy * step
+        } else if hit.kind == STONE || hit.kind == ROCK {
+            if hit.x != hit.free_x { p.vx = -p.vx } else { p.vy = -p.vy }
+            for _ in 0..5 { spark(mut s, p.x, p.y, 2.2) }
+            sound_ping(mut s, p.x)
+            if p.bounces == 0 { bored = DRILL_BORE + 1 } else { p.bounces -= 1 }
+        } else if hit.kind == BODY {
+            s.shots[i].kind = .Spent
+            let who = (hit.cell >> 3 & 1).to_u32()
+            shove(mut s, who, p.vx * 3.2, p.vy * 2.0 - 1.6)
+            hurt(mut s, mut cells, mut back, who, .Drill, p.owner)
+            explode(mut s, mut cells, mut back, hit.free_x, hit.free_y, POP_R, p.owner)
+            return
+        } else {
+            // Through earth: a hole, and most of the speed is gone.
+            let _ = scoop(mut s, mut cells, hit.x, hit.y, DRILL_R)
+            bored += 1
+            left -= DRILL_SPEED / DRILL_SLOW - 1.0
+        }
+        if bored > p.bore || p.y > s.magma {
+            s.shots[i].kind = .Spent
+            explode(mut s, mut cells, mut back, p.x.to_i32(), p.y.to_i32(), POP_R, p.owner)
+            return
+        }
+    }
+    if bored > 0 {
+        p.bore -= bored
+        dust(mut s, p.x, p.y, 1.4, 12)
+        if p.age % 4 == 0 { let _ = drop_loose(mut s, mut cells) }
+        if p.age % 5 == 0 { sound_bore(mut s, p.x) }
+    }
+    s.shots[i] = p
+}
+
+// ---------------------------------------------------------------------------
+// Blows
+// ---------------------------------------------------------------------------
+
+priv fn explode(mut s: State, mut cells: [u8], mut back: [u8], x: i32, y: i32, r: i32, owner: u32) {
+    s.rng = rng_step(s.rng)
+    let loose = blow(mut s, mut cells, mut back, x, y, r)
+    let is_big = r >= BLAST_R
+    s.flashes[s.flash_next] = Flash { x, y, r, life: if is_big { 14 } else { 7 } }
+    s.flash_next = (s.flash_next + 1) % FLASHES
+    let fx = x.to_f32()
+    let fy = y.to_f32()
+    for _ in 0..(if is_big { 14u32 } else { 5 }) { spark(mut s, fx, fy, 3.4) }
+    for _ in 0..(if is_big { 12u32 } else { 4 }) { dust(mut s, fx, fy, 2.4, 26) }
+    s.shake = std.num.max(s.shake, if is_big { 9 } else { 3 })
+    sound_blast(mut s, fx, is_big, loose)
+    if !is_big { return }
+    for who in 0u32..2 {
+        let m = s.miners[who]
+        if !m.is_alive { continue }
+        // From the nearest point of the body, so that a blast at the feet counts like one at the head.
+        let nx = fx - std.num.clamp(fx, m.x - 4.0, m.x + 4.0)
+        let ny = fy - std.num.clamp(fy, m.y - TALL.to_f32(), m.y)
+        let d = length(nx, ny)
+        if d > BLAST_SHOVE { continue }
+        let away_x = m.x - fx
+        let away_y = m.y - 7.0 - fy
+        let far = std.num.max(length(away_x, away_y), 1.0)
+        let power = 4.6 * (1.0 - d / (BLAST_SHOVE * 1.15))
+        shove(mut s, who, away_x / far * power, away_y / far * power - 1.0)
+        if d < BLAST_HURT { hurt(mut s, mut cells, mut back, who, .Blast, owner) }
+    }
+}
+
+priv fn shove(mut s: State, who: u32, vx: f32, vy: f32) {
+    let m = s.miners[who]
+    m.vx = std.num.clamp(m.vx + vx, -FLING_MOST, FLING_MOST)
+    m.vy = std.num.clamp(m.vy + vy, -FLING_MOST, FLING_MOST)
+    m.on_ground = false
+    m.is_leaping = false
+    m.aloft = 99
+    s.miners[who] = m
+}
+
+/// The first blow takes the helmet, the second one the life. `by` is whose shot it was, or 2.
+priv fn hurt(mut s: State, mut cells: [u8], mut back: [u8], who: u32, cause: Cause, by: u32) {
+    let m = s.miners[who]
+    if !m.is_alive || m.safe > 0 { return }
+    m.cause = cause
+    s.blows[who * 4 + cause.id()] += 1
+    if by == who { s.own_blows[who] += 1 }
+    m.pelt = 0
+    m.charge = 0
+    m.is_digging = false
+    if m.has_helmet {
+        m.has_helmet = false
+        m.safe = SAFE_TICKS
+        m.stun = STUN_TICKS
+        m.flash = 8
+        s.freeze = std.num.max(s.freeze, 4)
+        let vx = (rnd_f(mut s) - 0.5) * 2.0
+        puff(mut s, m.x, m.y - 14.0, vx, -3.4, 90, who, .Helmet)
+        sound_helmet(mut s, m.x)
+        s.miners[who] = m
+        return
+    }
+    m.is_alive = false
+    m.hook.state = .Away
+    s.miners[who] = m
+    s.freeze = std.num.max(s.freeze, 9)
+    s.slow = 50
+    s.shake = 12
+    for _ in 0..46 {
+        let a = rnd_f(mut s) * 6.2831853
+        let v = 0.6 + rnd_f(mut s) * 3.2
+        let life = 40 + rnd(mut s, 50)
+        let color: u32 = if rnd(mut s, 3) == 0 { 0xff4a3cf0 } else { 0xff2614c0 }
+        puff(mut s, m.x, m.y - 7.0, a.cos() * v, a.sin() * v - 1.0, life, color, .Blood)
+    }
+    stain(mut s, mut cells, mut back, m.x.to_i32(), m.y.to_i32() - 5, 15)
+    sound_death(mut s, m.x)
+}
+
+/// Blood on the walls. It stays for the whole match.
+priv fn stain(mut s: State, mut cells: [u8], mut back: [u8], cx: i32, cy: i32, r: i32) {
+    let seed = rng_step(s.rng)
+    for y in cy - r..=cy + r {
+        for x in cx - r..=cx + r {
+            if !on_map(x, y) { continue }
+            let d = (x - cx) * (x - cx) + (y - cy) * (y - cy)
+            if d > r * r || (hash(x >> 1, y >> 1, seed) & 255).to_i32() * r * r < d * 230 { continue }
+            back[at(x, y)] |= BLOODY
+            if is_firm(cells[at(x, y)] & KIND) { cells[at(x, y)] |= BLOODY }
+        }
+    }
+}
+
+/// What falls on a miner's head adds up, and fades within a few ticks.
+priv fn feel_rubble(mut s: State, mut cells: [u8], mut back: [u8], who: u32) {
+    let m = s.miners[who]
+    if !m.is_alive { return }
+    m.pelt = m.pelt * 7 / 8 + s.pelted[who]
+    s.miners[who] = m
+    if m.pelt > PELT_MOST && m.safe == 0 {
+        hurt(mut s, mut cells, mut back, who, .Rubble, 2)
+        s.shake = std.num.max(s.shake, 5)
+        sound_crush(mut s, m.x)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Magma
+// ---------------------------------------------------------------------------
+
+priv fn raise_magma(mut s: State, mut cells: [u8], mut back: [u8]) {
+    if s.phase is .Play | .Over {
+        s.round_tick += 1
+        if s.round_tick == MAGMA_WAIT { sound_alarm(mut s) }
+        if s.round_tick > MAGMA_WAIT {
+            s.magma_speed = MAGMA_SPEED + (s.round_tick - MAGMA_WAIT).to_f32() * MAGMA_GAIN
+            s.magma = std.num.max(s.magma - s.magma_speed, TOP.to_f32())
+        }
+    } else {
+        // Between rounds it goes back to where the next one starts.
+        s.magma = std.num.min(s.magma + MAGMA_SINK, magma_start(s.round))
+    }
+    melt(mut s, mut cells)
+    for who in 0u32..2 {
+        let m = s.miners[who]
+        if !m.is_alive || m.y <= s.magma + 1.0 { continue }
+        m.vy = -MAGMA_THROW
+        m.on_ground = false
+        m.is_leaping = false
+        m.aloft = 99
+        s.miners[who] = m
+        for _ in 0..6 { spark(mut s, m.x, s.magma, 3.0) }
+        if m.safe < SAFE_TICKS - 12 || m.safe == 0 { sound_burn(mut s, m.x) }
+        hurt(mut s, mut cells, mut back, who, .Magma, 2)
+    }
+}
+
+priv fn magma_start(round: u32) -> f32 { MAGMA_LOW - (round - 1).to_f32() * MAGMA_STEP }
+
+/// Below the surface rubble dissolves and earth is slowly eaten away. Each tick looks at every fourth row.
+priv fn melt(mut s: State, mut cells: [u8]) {
+    let top = s.magma.to_i32() + 2
+    let melted: u32 = 0
+    for y in std.num.max(top, TOP)..H - BOTTOM {
+        if (y.to_u32() + s.world_tick) % 4 != 0 { continue }
+        for x in SIDE..W - SIDE {
+            let i = at(x, y)
+            let c = cells[i]
+            if c == AIR { continue }
+            let kind = c & KIND
+            if kind == RUBBLE {
+                cells[i] = AIR
+                wake(mut s, x, y)
+            } else if kind != ROCK && (cells[i - 1] == AIR || cells[i + 1] == AIR || cells[i - 512] == AIR || cells[i + 512] == AIR)
+                && hash(x, y, s.world_tick) % (if kind == STONE { MELT_STONE } else { MELT_EARTH }) == 0 {
+                cells[i] = AIR
+                wake(mut s, x, y)
+                melted += 1
+            }
+        }
+    }
+    s.melted += melted
+    if s.melted > 0 && s.world_tick % 24 == 0 {
+        s.melted = 0
+        let _ = drop_loose(mut s, mut cells)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Specks: sparks, dust, blood and helmets
+// ---------------------------------------------------------------------------
+
+priv fn puff(mut s: State, x: f32, y: f32, vx: f32, vy: f32, life: u32, color: u32, kind: SpeckKind) {
+    s.specks[s.speck_next] = Speck { kind, x, y, vx, vy, life, color }
+    s.speck_next = (s.speck_next + 1) % SPECKS
+}
+
+priv fn spark(mut s: State, x: f32, y: f32, speed: f32) {
+    let a = rnd_f(mut s) * 6.2831853
+    let v = speed * (0.3 + rnd_f(mut s) * 0.7)
+    let life = 6 + rnd(mut s, 14)
+    let color: u32 = if rnd(mut s, 2) == 0 { 0xff8cf0ff } else { 0xff30a0ff }
+    puff(mut s, x, y, a.cos() * v, a.sin() * v - 0.4, life, color, .Spark)
+}
+
+priv fn dust(mut s: State, x: f32, y: f32, speed: f32, life: u32) {
+    let a = rnd_f(mut s) * 6.2831853
+    let v = speed * rnd_f(mut s)
+    let more = rnd(mut s, 12)
+    let color: u32 = if rnd(mut s, 2) == 0 { 0xff7898b4 } else { 0xff607890 }
+    puff(mut s, x, y, a.cos() * v, a.sin() * v, life + more, color, .Dust)
+}
+
+priv fn move_specks(mut s: State, mut cells: [u8]) {
+    for f in mut s.flashes { if f.life > 0 { f.life -= 1 } }
+    for p in mut s.specks {
+        if p.life == 0 { continue }
+        p.life -= 1
+        match p.kind {
+            .Spark => { p.vy += 0.07 },
+            .Dust => {
+                p.vx *= 0.92
+                p.vy = p.vy * 0.92 + 0.02
+            },
+            .Blood | .Helmet => { p.vy += 0.15 },
+        }
+        let x = p.x + p.vx
+        let y = p.y + p.vy
+        let is_hit = is_firm(kind_at(cells, x.to_i32(), y.to_i32()))
+        if !on_map(x.to_i32(), y.to_i32()) {
+            p.life = 0
+            continue
+        }
+        if p.kind is .Blood && is_hit {
+            let i = at(x.to_i32(), y.to_i32())
+            cells[i] |= BLOODY
+            p.life = 0
+        } else if p.kind is .Helmet && is_hit {
+            p.vx *= 0.6
+            p.vy = -p.vy * 0.45
+        } else {
+            p.x = x
+            p.y = y
+        }
+    }
+}
