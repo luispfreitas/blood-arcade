@@ -1,0 +1,9 @@
+/// Night Watch of One: freestanding, zero-import Blood wasm core.
+Package {
+    name: "night_watch_of_one"
+    version: "1.0.0"
+    src: "."
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["nwo_*"] }
+}
