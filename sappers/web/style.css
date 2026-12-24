@@ -1,0 +1,107 @@
+/* Sappers: the frame round the picture. The wasm core draws everything inside #game. */
+:root {
+  color-scheme: dark;
+  --rock: #140c12;
+  --edge: #50404a;
+  --ink: #d8c8d0;
+  --dim: #9a8a92;
+  --amber: #f8b420;
+  --pad: 132px;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--rock);
+  color: var(--ink);
+  font: 13px/1.4 ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+}
+
+#stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; }
+
+#game { display: block; aspect-ratio: 16 / 9; image-rendering: pixelated; cursor: pointer; }
+
+#trouble { position: absolute; max-width: 60ch; margin: 1rem; padding: 1rem; text-align: center; background: var(--rock); border: 1px solid var(--amber); }
+
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; padding: 6px 12px; border-top: 1px solid var(--edge); }
+footer p { margin: 0; color: var(--dim); }
+footer b { color: var(--ink); }
+
+button {
+  font: inherit;
+  color: var(--ink);
+  background: #2a1e26;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.small { padding: 4px 10px; }
+
+/* ── Touch ─────────────────────────────────────────────────────────────────── */
+
+#touch { display: none; }
+
+:root[data-device="touch"] { touch-action: none; }
+:root[data-device="touch"] #game { touch-action: none; }
+:root[data-device="touch"] #touch { display: block; position: absolute; inset: 0; pointer-events: none; }
+:root[data-device="touch"] #touch > * { pointer-events: auto; }
+:root[data-device="touch"] footer { display: none; }
+:root[data-place="below"] #stage { padding-bottom: calc(var(--pad) + 60px); }
+
+#touch .small { position: absolute; top: 8px; min-width: 88px; height: 40px; padding: 0 6px; }
+#touch-pause { left: 6px; }
+#touch-mute { right: 6px; }
+:root[data-place="below"] #touch .small { top: auto; bottom: calc(var(--pad) + 16px); }
+
+.steer {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  width: var(--pad);
+  height: var(--pad);
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  background: #2a1e26;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+.steer i {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 0;
+  height: 0;
+  border: calc(var(--pad) * 0.09) solid transparent;
+  border-bottom-color: var(--dim);
+  translate: 0 calc(var(--pad) * -0.36);
+}
+.steer i:nth-child(2) { rotate: 90deg; translate: calc(var(--pad) * 0.36) 0; }
+.steer i:nth-child(3) { rotate: 180deg; translate: 0 calc(var(--pad) * 0.36); }
+.steer i:nth-child(4) { rotate: 270deg; translate: calc(var(--pad) * -0.36) 0; }
+.steer:is([data-way="1"], [data-way="5"], [data-way="9"]) i:nth-child(1),
+.steer:is([data-way="8"], [data-way="9"], [data-way="10"]) i:nth-child(2),
+.steer:is([data-way="2"], [data-way="6"], [data-way="10"]) i:nth-child(3),
+.steer:is([data-way="4"], [data-way="5"], [data-way="6"]) i:nth-child(4) { border-bottom-color: var(--amber); }
+
+.act { position: absolute; right: 6px; bottom: 6px; width: var(--pad); height: var(--pad); touch-action: none; }
+.act button { position: absolute; width: 56%; height: 56%; border-radius: 50%; font-weight: 700; font-size: 14px; }
+.hop { left: 0; bottom: 0; }
+.fire { right: 0; top: 0; color: var(--rock); background: var(--amber); border-color: #fff4b8; }
+.act .is-down { background: #fff4b8; color: var(--rock); }
+
+/* ── In the arcade page ────────────────────────────────────────────────────── */
+
+:root[data-embed] footer { display: none; }
