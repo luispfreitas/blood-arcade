@@ -68,7 +68,7 @@ priv fn three(mut m: Menu, s: State, acts: [Act; 3]) {
 priv fn label(s: State, act: Act) -> str {
     match act {
         .None => "",
-        .Play => if !s.record.knows_rules { "Play" } else if s.record.beaten == 0 { "Play" } else { "Play on" },
+        .Play => if s.record.beaten == 0 { "Play" } else { "Play on" },
         .Court => "The court",
         .Lesson => "How to play",
         .Sound => if s.muted { "Sound: off" } else { "Sound: on" },

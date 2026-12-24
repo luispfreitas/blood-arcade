@@ -7,7 +7,7 @@ const SAMPLES = 2048; // more than the 547 stereo frames of a tick
 
 export const BTN = { UP: 1, DOWN: 2, LEFT: 4, RIGHT: 8, OK: 16, BACK: 32, PAUSE: 64, UNDO: 128, MUTE: 256 };
 /** What `bc_get` answers, and the numbers it uses. */
-export const GET = { SCREEN: 0, BEAT: 1, FOE: 2, LESSON: 3, MARGIN: 4, SLIPS: 5, JUDGING: 6, MADE: 7, MERCY: 8, TICK: 9, SEEN: 10 };
+export const GET = { SCREEN: 0, BEAT: 1, FOE: 2, LESSON: 3, MARGIN: 4, SLIPS: 5, JUDGING: 6, MADE: 7, MERCY: 8, TICK: 9, SEEN: 10, SAYS: 11 };
 export const SCREEN = { TITLE: 0, COURT: 1, MATCH: 2, RESULT: 3, REVIEW: 4 };
 export const BEAT = { YOURS: 0, FLIGHT: 1, WAVE: 2, MULLING: 3, POINTING: 4, LAST: 5 };
 export const COURT = ['Grubb', 'Lady Morsel', 'Dame Sabre', 'Sir Vane', 'The Huntsman', 'The Old Count', 'The Countess', 'The Count'];
@@ -103,10 +103,20 @@ export class Game {
     return this.get(GET.MARGIN);
   }
 
-  /** The picture as a PNG file. */
+  /** The picture as a PNG file, every pixel twice as large. */
   shot() {
     const [w, h] = this.tall ? [288, 512] : [512, 288];
-    return png(w, h, Buffer.from(this.x.memory.buffer, this.frameAt, PIXELS * 4));
+    const small = new Uint32Array(this.x.memory.buffer, this.frameAt, PIXELS);
+    const large = new Uint32Array(PIXELS * 4);
+    for (let i = 0; i < large.length; i++) large[i] = small[(i / (w * 4) | 0) * w + ((i % (w * 2)) >> 1)];
+    return png(w * 2, h * 2, Buffer.from(large.buffer));
+  }
+
+  /** Puts a record in, as the page does: see `bc_load` in game/main.blood. */
+  restore(words) {
+    const at = this.x.blood_alloc(words.length * 4, 16) >>> 0;
+    new Uint32Array(this.x.memory.buffer, at, words.length).set(words);
+    this.x.bc_load(this.handle, at, words.length);
   }
 }
 

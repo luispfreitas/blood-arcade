@@ -6,10 +6,10 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { BEAT, BTN, COURT, GET, Game, PIXELS, PLAYERS, SCREEN, load } from './core.mjs';
 
 /** The parts do not depend on each other, so three of them run at a time. */
-const PARTS = { same, against, small };
+const PARTS = { same, against, small, wild };
 
 if (isMainThread) {
-  const queue = [['same', 0], ['against', 0], ['against', 4], ['small', 0]];
+  const queue = [['same', 0], ['against', 0], ['against', 4], ['wild', 0], ['small', 0]];
   let failures = 0;
   await Promise.all([1, 2, 3].map(async () => {
     while (queue.length) {
@@ -92,6 +92,40 @@ function against(first) {
   }
   const most = Math.max(...rows.map((r) => r.most));
   check(`${COURT[first]} to ${COURT[first + 3]}: 99% of the ticks take less than a third of their time`, most < 5.6, `${most.toFixed(2)} of 16.67 ms`);
+}
+
+/** Presses anything anywhere. Blood stops the program at a wrong index or a number that does not fit, so this would show. */
+function wild() {
+  const game = new Game(3);
+  const { random, count } = dice(7);
+  const seen = new Set();
+  let buttons = 0;
+  for (let i = 0; i < 12000; i++) {
+    if (i % 3000 === 0) game.x.bc_start(game.handle, i / 1500 + 1);
+    if (random() < 0.02) game.set(0, count(2));
+    if (random() < 0.3) buttons = random() < 0.5 ? 0 : 1 << count(9);
+    if (random() < 0.3) game.pointer = random() < 0.1 ? [-1, -1] : [count(560) - 20, count(560) - 20];
+    // Half of the time it hits something.
+    if (random() < 0.1) {
+      const at = random() < 0.3 ? game.x.bc_button(game.handle, count(8)) : game.x.bc_square(game.handle, count(49));
+      if (at) game.tap(at);
+    }
+    game.step(buttons, random() < 0.2);
+    seen.add(game.get(GET.SCREEN));
+  }
+  check('12,000 ticks of pressing anything do not stop it', game.get(GET.TICK) >= 12000 && seen.size >= 3, `${seen.size} of 5 screens`);
+}
+
+/** Random numbers that are the same every time. */
+function dice(seed) {
+  let x = seed;
+  const random = () => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return (x >>> 0) / 2 ** 32;
+  };
+  return { random, count: (n) => Math.floor(random() * n) };
 }
 
 /** The rules, the sound, what is kept, and playing with the keys alone. */

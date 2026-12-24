@@ -22,8 +22,6 @@ priv const FLIGHT: u32 = 16
 priv const FLIP: u32 = 16
 /// Between one thrall turning and the next.
 priv const WAVE: u32 = 6
-/// A courtier thinks at least this long, and twice as fast after every second of it.
-priv const MULL_MIN: u32 = 50
 /// It points at its move this long before making it.
 priv const POINT: u32 = 22
 priv const LAST_LOOK: u32 = 110

@@ -21,6 +21,8 @@ pub struct Courtier {
     room: u64
     salon: str
     mercy: u32
+    /// It thinks for at least this many ticks, however easy the move.
+    airs: u32
     /// The colour of its thralls, and of the wall behind it.
     color: u32
     wall: u32
@@ -59,6 +61,7 @@ priv const GRUBB: Courtier = Courtier {
     room: HALL
     salon: "The Great Hall"
     mercy: 3
+    airs: 60
     color: rgb(164, 204, 120)
     wall: rgb(52, 58, 44)
     voice: Voice { pitch: 82, swing: 8, pace: 5200, rough: 110 }
@@ -89,6 +92,7 @@ priv const MORSEL: Courtier = Courtier {
     room: DINING
     salon: "The Dining Room"
     mercy: 3
+    airs: 35
     color: rgb(250, 212, 104)
     wall: rgb(88, 44, 40)
     voice: Voice { pitch: 300, swing: 60, pace: 3000, rough: 20 }
@@ -111,10 +115,11 @@ priv const MORSEL: Courtier = Courtier {
 priv const SABRE: Courtier = Courtier {
     name: "Dame Sabre"
     title: "The Leap"
-    mind: Mind { habit: .Leaper, depth: 3, pace: 40 }
+    mind: Mind { habit: .Leaper, depth: 3, pace: 90 }
     room: FENCING
     salon: "The Fencing Room"
     mercy: 3
+    airs: 14
     color: rgb(120, 214, 236)
     wall: rgb(30, 50, 74)
     voice: Voice { pitch: 236, swing: 40, pace: 2300, rough: 50 }
@@ -141,6 +146,7 @@ priv const VANE: Courtier = Courtier {
     room: MIRRORS
     salon: "The Mirror Gallery"
     mercy: 2
+    airs: 45
     color: rgb(176, 196, 255)
     wall: rgb(48, 48, 84)
     voice: Voice { pitch: 158, swing: 34, pace: 3900, rough: 10 }
@@ -167,6 +173,7 @@ priv const HUNTSMAN: Courtier = Courtier {
     room: TROPHIES
     salon: "The Trophy Room"
     mercy: 2
+    airs: 55
     color: rgb(240, 160, 84)
     wall: rgb(40, 56, 44)
     voice: Voice { pitch: 104, swing: 14, pace: 3300, rough: 140 }
@@ -193,6 +200,7 @@ priv const OLD_COUNT: Courtier = Courtier {
     room: CRYPT
     salon: "The Crypt"
     mercy: 1
+    airs: 70
     color: rgb(200, 206, 196)
     wall: rgb(44, 44, 52)
     voice: Voice { pitch: 120, swing: 44, pace: 5000, rough: 180 }
@@ -219,6 +227,7 @@ priv const COUNTESS: Courtier = Courtier {
     room: BOUDOIR
     salon: "The Boudoir"
     mercy: 1
+    airs: 45
     color: rgb(214, 160, 255)
     wall: rgb(60, 40, 92)
     voice: Voice { pitch: 205, swing: 24, pace: 3700, rough: 30 }
@@ -245,6 +254,7 @@ priv const COUNT: Courtier = Courtier {
     room: HALL
     salon: "The Great Hall, at midnight"
     mercy: 0
+    airs: 50
     color: rgb(242, 236, 220)
     wall: rgb(64, 14, 30)
     voice: Voice { pitch: 96, swing: 12, pace: 4300, rough: 70 }

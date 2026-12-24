@@ -11,7 +11,7 @@ import { BEAT, GET, PLAYERS, SCREEN } from './core.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 const SHOTS = process.argv.find((word) => word.startsWith('--shots='))?.slice(8);
-const NEWS = { MATCH: 4, PAUSED: 8, TITLE: 16 };
+const NEWS = { PAUSED: 8, TITLE: 16 };
 
 let failures = 0;
 function check(name, isOk, note = '') {
@@ -227,6 +227,31 @@ async function onPhone(browser) {
   await calm.context.close();
 }
 
+async function withAPad(browser) {
+  const t = await open(browser, { viewport: { width: 1000, height: 640 } });
+  await t.page.evaluate(() => {
+    const pad = { connected: true, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false })) };
+    navigator.getGamepads = () => [pad];
+    window.hold = (i, isDown) => { pad.buttons[i].pressed = isDown; };
+    window.lean = (x, y) => { pad.axes[0] = x; pad.axes[1] = y; };
+  });
+  const push = async (i) => { for (const isDown of [true, false]) { await t.page.evaluate(([n, d]) => window.hold(n, d), [i, isDown]); await t.page.waitForTimeout(60); } };
+  await push(0);
+  check('A plays', (await t.get(GET.LESSON)) === 1);
+  await push(0);
+  await t.page.evaluate(() => window.lean(1, 0));
+  await t.page.waitForTimeout(60);
+  await t.page.evaluate(() => window.lean(0, 0));
+  await push(0);
+  await t.until(GET.LESSON, 2);
+  check('the stick and A make a move', true);
+  await push(9);
+  check('Start pauses', await t.news(NEWS.PAUSED));
+  await push(1);
+  check('B goes on', !(await t.news(NEWS.PAUSED)));
+  await t.context.close();
+}
+
 async function inArcade(browser) {
   const t = await open(browser, { viewport: { width: 1000, height: 640 } }, '/arcade.html');
   await t.page.waitForTimeout(300);
@@ -249,7 +274,7 @@ const browser = await loadPlaywright().chromium.launch({
 });
 try {
   // They do not depend on each other.
-  await Promise.all([onDesktop(browser), aWholeMatch(browser), onPhone(browser), inArcade(browser)]);
+  await Promise.all([onDesktop(browser), aWholeMatch(browser), onPhone(browser), withAPad(browser), inArcade(browser)]);
   check('no errors and nothing from outside', problems.length === 0, problems.join(' | '));
 } finally {
   await browser.close();

@@ -18,7 +18,7 @@ const RECORD_SIZE = 12;
 const BTN = { UP: 1, DOWN: 2, LEFT: 4, RIGHT: 8, OK: 16, BACK: 32, PAUSE: 64, UNDO: 128, MUTE: 256 };
 const SET = { TALL: 0, CALM: 1, MUTED: 2, HANDS: 3, LEAVE: 4 };
 const HANDS = { KEYS: 0, PAD: 1, TOUCH: 2 };
-const NEWS = { SAVED: 1, MUTED: 2, MATCH: 4, PAUSED: 8, TITLE: 16 };
+const NEWS = { SAVED: 1, MUTED: 2, PAUSED: 8, TITLE: 16 };
 
 const KEYS = {
   ArrowUp: BTN.UP, KeyW: BTN.UP, ArrowDown: BTN.DOWN, KeyS: BTN.DOWN,
@@ -195,7 +195,7 @@ for (const name of ['pointerup', 'pointercancel']) {
     sound.unlock(); // on a phone the browser counts the end of a touch as the click
   });
 }
-document.addEventListener('pointerleave', () => { if (pointer.id === null) waiting.push({ x: -1, y: -1, isDown: false }); });
+document.documentElement.addEventListener('pointerleave', () => { if (pointer.id === null) waiting.push({ x: -1, y: -1, isDown: false }); });
 stage.addEventListener('contextmenu', (event) => event.preventDefault());
 
 // ---------------------------------------------------------------------------

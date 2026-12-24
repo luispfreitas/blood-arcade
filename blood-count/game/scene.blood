@@ -144,6 +144,7 @@ priv fn turn_begins(mut s: State) {
         hear(mut s, .Notice)
     }
     if s.m.turn == 0 {
+        if s.picked is .Some(i) { if s.m.side[0] & bit(i) == 0 { s.picked = .None } }
         enter(mut s, .Yours)
     } else {
         begin(mut s.mind, COURT[s.foe].mind, s.m.scene(s.seed))
@@ -162,7 +163,7 @@ priv fn launch(mut s: State, step: Move) {
     s.step = step
     s.m.make(step)
     if step.is_jump() { s.skin[step.from] = NOBODY }
-    s.picked = .None
+    if mover == 0 { s.picked = .None }
     enter(mut s, .Flight)
     hear(mut s, if step.is_jump() { .Jump(step.to) } else { .Split(step.to) })
     if s.lesson > 0 { return }
@@ -212,6 +213,10 @@ priv fn turn_thralls(mut s: State) -> bool {
 priv fn match_tick(mut s: State) {
     s.since += 1
     if s.notice > 0 { s.notice -= 1 }
+    // A thrall can be picked before the turn comes round.
+    if s.tapped && s.lesson == 0 && s.beat is .Flight | .Wave | .Mulling | .Pointing {
+        if pointed(s) is .Some(i) { if s.m.side[0] & bit(i) != 0 { s.picked = .Some(i) } }
+    }
     for g in mut s.glow { if g > 0 { g -= 1 } }
     match s.beat {
         .Yours => your_turn(mut s),
@@ -284,7 +289,7 @@ priv fn mull(mut s: State) {
         }
         look_at(mut s, s.mind.ideas[s.mind.at % s.mind.count].step.to)
     }
-    if s.mind.done && s.since >= MULL_MIN {
+    if s.mind.done && s.since >= COURT[s.foe].airs {
         let .Some(step) = s.mind.best() else { return }
         s.step = step
         s.expects = s.mind.hopes()

@@ -218,7 +218,8 @@ pub fn bc_load(handle: u64, words: [u32]) -> u32 {
 // ---------------------------------------------------------------------------
 
 /// 0: the screen, 1: whose beat it is, 2: the courtier, 3: the lesson's step, 4: the margin, 5: mistakes found, 6: is
-/// the judge at work, 7: moves made, 8: moves that can be taken back, 9: ticks, 10: positions seen in this thought.
+/// the judge at work, 7: moves made, 8: moves that can be taken back, 9: ticks, 10: positions seen in this thought, 11: what
+/// the courtier is saying, in the order of `Say`.
 @export("bc_get")
 pub fn bc_get(handle: u64, what: u32) -> i32 {
     std.hot.with_box<State, i32>(handle, |s: State| -> i32 {
@@ -234,6 +235,7 @@ pub fn bc_get(handle: u64, what: u32) -> i32 {
             8 => s.mercy.to_i32(),
             9 => s.tick.to_i32(),
             10 => s.mind.seen.to_i32(),
+            11 => match s.say { .Hello => 0, .Bites => 1, .Bitten => 2, .Ahead => 3, .Behind => 4, .Waits => 5, .Tell => 6, .Wins => 7, .Loses => 8 },
             _ => 0,
         }
     })

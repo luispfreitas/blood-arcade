@@ -60,16 +60,17 @@ priv fn draw_title(s: State, p: Pen, mut frame: [u32]) {
     }
     let look = Look { smile: 0.5 + sway(s.tick.to_f32() / 60.0, 0.4, 0.4), ..face_now(s) }
     draw_face(mut frame, p.at(cx.to_f32() - 64.0 * k, cy.to_f32() - 62.0 * k, k), COURTIERS - 1, look)
+    let has_won = has_beaten(s, COURTIERS - 1)
     // The floor of the hall, where the menu stands.
     if s.tall {
         p.box(mut frame, 0, 326, w, h - 326, NIGHT)
         p.box(mut frame, 0, 326, w, 1, darker(GOLD, 60))
         logo(s, p.at(22.0, 16.0, 1.0), mut frame)
-        write_mid(mut frame, p, w / 2, 334, "Eight vampires. One floor. Outnumber them.", 1, BONE)
+        write_mid(mut frame, p, w / 2, 334, if has_won { "The castle is yours. Keep counting." } else { "Eight vampires. One floor. Outnumber them." }, 1, BONE)
     } else {
         logo(s, p.at(20.0, 16.0, 0.92), mut frame)
-        let _ = write(mut frame, p, 22, 118, "Eight vampires. One floor.", 1, BONE)
-        let _ = write(mut frame, p, 22, 129, "Outnumber them.", 1, BONE)
+        let _ = write(mut frame, p, 32, 118, if has_won { "The castle is yours." } else { "Eight vampires. One floor." }, 1, BONE)
+        let _ = write(mut frame, p, 32, 129, if has_won { "Keep counting." } else { "Outnumber them." }, 1, BONE)
     }
     let total: i32 = 0
     for b in s.record.best { total += b }
