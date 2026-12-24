@@ -46,7 +46,11 @@ priv const FLEE_TICKS: u32 = 170
 /// How far away a bite is noticed by whoever can see it.
 priv const SCREAM_RANGE: f32 = 95.0
 priv const NEXT_PERSON_TICKS: u32 = 120
-/// Points on top for a bite in the sun.
+/// Shade the vampire needs between two bites for the second one to count in full. Drinking is no rest.
+priv const HIDE_TICKS: u32 = 45
+/// What a bite is worth without that shade. It leaves the chain as it is.
+priv const OPEN_POINTS: u32 = 50
+/// Points on top for a bite in the sun that counts in full.
 priv const DARING_POINTS: u32 = 200
 priv const CHAIN_MOST: u32 = 5
 priv const CHAIN_TICKS: u32 = 420
@@ -164,7 +168,9 @@ pub struct State {
     chain: u32 = 0
     chain_left: u32 = 0
     bites: u32 = 0
-    /// Bites taken in the sun.
+    /// Ticks in the shade since the last bite, up to HIDE_TICKS.
+    hidden: u32 = HIDE_TICKS
+    /// Bites taken in the sun that counted in full.
     daring: u32 = 0
     /// Whether the last of the blood went to the sun rather than to hunger.
     burned: bool = false

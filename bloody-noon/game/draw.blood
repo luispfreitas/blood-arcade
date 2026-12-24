@@ -126,7 +126,8 @@ priv fn draw(s: State, tall: [u8], mat: [u8], shade: [i32], mut frame: [u32]) {
     for u in s.popups {
         if u.life == 0 { continue }
         let y = u.y - (60 - u.life).to_i32() / 4
-        let c = if u.daring { rgb(255, 214, 64) } else { rgb(255, 255, 255) }
+        let plain = if u.points == OPEN_POINTS { rgb(176, 160, 180) } else { rgb(255, 255, 255) }
+        let c = if u.daring { rgb(255, 214, 64) } else { plain }
         number(mut frame, u.x - 11, y + 1, u.points, rgb(30, 8, 24))
         number(mut frame, u.x - 12, y, u.points, c)
     }
@@ -167,7 +168,9 @@ priv fn vampire(s: State, mut frame: [u32]) {
     let x = s.v.x.to_i32()
     let y = s.v.y.to_i32()
     let is_hot = s.exposure > 0.15 && s.tick / 3 % 2 == 0
-    let rim = if is_hot { rgb(255, 170, 40) } else { rgb(226, 24, 52) }
+    // The cloak is red when the next bite counts in full, and white until there has been enough shade.
+    let cloak = if s.hidden >= HIDE_TICKS { rgb(226, 24, 52) } else { rgb(244, 238, 226) }
+    let rim = if is_hot { rgb(255, 170, 40) } else { cloak }
     if s.v.lunge > 0 {
         for k in 1i32..4 {
             let back = k.to_f32() * 5.0

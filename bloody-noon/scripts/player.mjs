@@ -1,11 +1,12 @@
 // Made-up players. They see the town in 8x8 cells and decide six times a second, which is about what a person does.
 //   camper    stays in the shade and bites only who comes close
 //   greedy    goes for the nearest person and does not care about the sun
+//   bold      like greedy, but goes back into the shade after each bite, so that the next one counts in full
 //   careful   weighs the way through the sun against how hungry it is
-//   hunter    like careful, but takes risks to keep a chain of bites going
+//   hunter    like careful, but takes risks to keep a chain of bites going, and rests in the shade for it
 import { W, H, TOP, PEOPLE, BTN, GET, PERSON, PHASE, MOOD, DAY_TICKS } from './core.mjs';
 
-export const PLAYERS = ['camper', 'greedy', 'careful', 'hunter'];
+export const PLAYERS = ['camper', 'greedy', 'bold', 'careful', 'hunter'];
 export const SLICES = 12; // an hour of the day each
 
 const CELL = 8;
@@ -15,6 +16,8 @@ const CELLS = GW * GH;
 const FAR = 1e9;
 const FOOT = [-3, 0, 3];
 const DECIDE_EVERY = 10;
+const IGNORES_SUN = new Set(['greedy', 'bold']);
+const RESTS = new Set(['bold', 'hunter']); // until the next bite counts in full, unless hungry
 
 /** Which cells one can stand in, and which of them the sun reaches. */
 function look(core) {
@@ -118,7 +121,7 @@ function pickPrey(core, player, town, ways, sunCost) {
     const y = core.person(i, PERSON.Y) / 16;
     const cell = nearestFree(town.free, x, y);
     let cost = ways.cost[cell] + (mood === MOOD.FLEE ? 14 : 0);
-    if (player !== 'greedy' && town.sunny[cell]) cost += sunCost * 1.5;
+    if (!IGNORES_SUN.has(player) && town.sunny[cell]) cost += sunCost * 1.5;
     if (player === 'careful' && isNoonish && core.person(i, PERSON.PARASOL)) cost += 15; // worth more as shade
     if (cost < (prey?.cost ?? FAR)) prey = { x, y, cell, cost };
   }
@@ -128,7 +131,8 @@ function pickPrey(core, player, town, ways, sunCost) {
 function isWorthIt(core, player, town, prey, x, y) {
   const blood = core.get(GET.BLOOD);
   switch (player) {
-    case 'greedy': return true;
+    case 'greedy':
+    case 'bold': return true;
     case 'camper': return Math.hypot(prey.x - x, prey.y - y) < 48 && !town.sunny[prey.cell];
     case 'careful': return prey.cost < (blood > 850 ? 14 : blood > 600 ? 34 : blood > 350 ? 70 : FAR);
     default: return prey.cost < Math.max(14, blood > 300 ? (core.get(GET.CHAIN) ? 46 : 30) : 70);
@@ -156,12 +160,13 @@ function decide(core, player, town) {
   const x = core.get(GET.X) / 16;
   const y = core.get(GET.Y) / 16;
   const blood = core.get(GET.BLOOD);
-  const sunCost = player === 'greedy' ? 0 : player === 'camper' ? 40 : blood > 700 ? 9 : blood > 400 ? 5 : 2.5;
+  const sunCost = IGNORES_SUN.has(player) ? 0 : player === 'camper' ? 40 : blood > 700 ? 9 : blood > 400 ? 5 : 2.5;
   const here = nearestFree(town.free, x, y);
   const ways = waysFrom(town, here, sunCost);
   const goTo = (cell) => buttonsToward(x, y, ...middle(firstStep(ways.from, cell)));
   const prey = pickPrey(core, player, town, ways, sunCost);
-  if (prey && isWorthIt(core, player, town, prey, x, y)) {
+  const mustRest = RESTS.has(player) && core.get(GET.HIDE) > 0 && blood > 250;
+  if (!mustRest && prey && isWorthIt(core, player, town, prey, x, y)) {
     const isNear = Math.hypot(prey.x - x, prey.y - y) < 44 && core.get(GET.REST) === 0;
     return isNear ? buttonsToward(x, y, prey.x, prey.y) | BTN.LUNGE : goTo(prey.cell);
   }

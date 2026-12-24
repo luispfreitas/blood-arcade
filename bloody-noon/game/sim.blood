@@ -236,7 +236,9 @@ priv fn lunge(mut s: State, base: [u8]) {
 }
 
 priv fn bite(mut s: State, base: [u8], i: u32) {
-    let is_daring = s.exposure > 0.5
+    let is_full = s.hidden >= HIDE_TICKS
+    let is_daring = is_full && s.exposure > 0.5
+    s.hidden = 0
     s.v.lunge = 0
     s.v.rest = 0
     s.v.drink = DRINK_TICKS
@@ -244,10 +246,14 @@ priv fn bite(mut s: State, base: [u8], i: u32) {
     s.heat = 0.0
     s.v.prey = .Some(i)
     s.people[i].mood = .Bitten
-    s.chain = std.num.min(s.chain + 1, CHAIN_MOST)
-    s.chain_left = CHAIN_TICKS
     s.bites += 1
-    let points = 100 * s.chain + (if is_daring { DARING_POINTS } else { 0 })
+    // Going from bite to bite in the sun feeds the vampire, but the points are for those who use the shade.
+    let points = OPEN_POINTS
+    if is_full {
+        s.chain = std.num.min(s.chain + 1, CHAIN_MOST)
+        s.chain_left = CHAIN_TICKS
+        points = 100 * s.chain + (if is_daring { DARING_POINTS } else { 0 })
+    }
     if is_daring {
         s.daring += 1
         s.events |= EV_DARING
@@ -396,6 +402,7 @@ priv fn feel_the_sun(mut s: State, tall: [u8], shade: [i32]) {
         }
     } else {
         s.heat = std.num.max(s.heat - HEAT_DOWN, 0.0)
+        s.hidden = std.num.min(s.hidden + 1, HIDE_TICKS)
     }
     s.blood -= hunger + burn
     if s.tick == DAY_TICKS / 2 { s.events |= EV_NOON }

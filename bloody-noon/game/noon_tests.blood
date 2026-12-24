@@ -222,6 +222,7 @@ test "a chain is worth more up to its limit, and it runs out" {
     let expected: u32 = 0
     for k in 1u32..9 {
         s.people[0] = stand(s.v.x, s.v.y)
+        s.hidden = HIDE_TICKS
         bite(mut s, q.base, 0)
         expected += 100 * std.num.min(k, CHAIN_MOST)
         assert s.score == expected
@@ -240,6 +241,40 @@ test "a bite in the sun pays extra" {
     s.people[0] = stand(s.v.x, s.v.y)
     bite(mut s, q.base, 0)
     assert s.score == 100 + DARING_POINTS && s.daring == 1
+}
+
+test "a bite with no shade since the last one feeds, but is worth little and leaves the chain alone" {
+    let s = lonely_vampire()
+    let q = empty_square()
+    s.exposure = 1.0
+    s.people[0] = stand(s.v.x, s.v.y)
+    bite(mut s, q.base, 0)
+    run(mut s, mut q, 0, DRINK_TICKS + 60)
+    let (score, chain, left, blood) = (s.score, s.chain, s.chain_left, s.blood)
+    s.people[0] = stand(s.v.x, s.v.y)
+    bite(mut s, q.base, 0)
+    assert s.score == score + OPEN_POINTS
+    assert s.chain == chain && s.chain_left == left && s.daring == 1
+    assert s.bites == 2 && s.heat == 0.0
+    run(mut s, mut q, 0, DRINK_TICKS)
+    assert s.blood > blood + 150.0
+}
+
+test "only shade after the drink makes the next bite count in full" {
+    let s = lonely_vampire()
+    let q = walled_square()
+    s.people[0] = stand(s.v.x, s.v.y)
+    bite(mut s, q.base, 0)
+    run(mut s, mut q, 0, DRINK_TICKS - 1)
+    assert s.hidden == 0
+    run(mut s, mut q, 0, HIDE_TICKS - 1)
+    assert s.hidden == HIDE_TICKS - 1
+    run(mut s, mut q, 0, 1)
+    assert s.hidden == HIDE_TICKS
+    let score = s.score
+    s.people[0] = stand(s.v.x, s.v.y)
+    bite(mut s, q.base, 0)
+    assert s.chain == 2 && s.score == score + 200
 }
 
 test "sunset ends the day and doubles the points" {
