@@ -452,6 +452,29 @@ const tests = {
     await context.close();
   },
 
+  async 'arcade by gamepad'(browser) {
+    const fakePad = () => {
+      window.pressed = [];
+      navigator.getGamepads = () => [{ id: 'fake', index: 0, connected: true, mapping: 'standard', axes: [0, 0],
+        buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: window.pressed.includes(i) })) }];
+    };
+    const { page, game, context } = await open(browser, { at: '/host.html', scripts: [fakePad] });
+    const push = async (button) => {
+      for (const now of [[button], []]) {
+        await game.evaluate((all) => { window.pressed = all; }, now);
+        await page.waitForTimeout(80);
+      }
+    };
+    await push(0);
+    const isStarted = (await noon(game)) === 'play';
+    await push(9);
+    check('a gamepad works in the frame without a click first', isStarted && (await noon(game)) === 'paused');
+    await page.locator('#other').click();
+    await push(0);
+    check('and not while the player is busy elsewhere on the arcade page', (await noon(game)) === 'paused');
+    await context.close();
+  },
+
   async 'arcade by touch'(browser) {
     // iOS does not give a frame the focus for a touch, so here the frame never learns that it has it.
     const refuseFocus = () => {
