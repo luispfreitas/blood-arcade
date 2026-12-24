@@ -13,8 +13,7 @@ function check(name, isOk, note = '') {
 }
 
 /** Plays a match and sums up every 100th picture and all that decides it. */
-function matchSum(seed, names) {
-  const core = load();
+function matchSum(seed, names, core = load()) {
   const sum = crypto.createHash('sha256');
   let ticks = 0;
   const match = playMatch(core, seed, names, () => {
@@ -25,8 +24,12 @@ function matchSum(seed, names) {
   return { sum: sum.digest('hex'), match };
 }
 
-const [first, again, other] = [matchSum(1, ['normal', 'masher']), matchSum(1, ['normal', 'masher']), matchSum(2, ['normal', 'masher'])];
+const PAIR = ['normal', 'masher'];
+const used = load();
+const [first, again, other] = [matchSum(1, PAIR), matchSum(1, PAIR), matchSum(2, PAIR, used)];
+const afterOther = matchSum(1, PAIR, used);
 check('same cavern and same buttons give the same match', first.sum === again.sum, `${first.match.ticks} ticks, ${first.match.wins.join('-')}`);
+check('also after another match', first.sum === afterOther.sum);
 check('another seed gives another match', first.sum !== other.sum);
 
 const core = load();

@@ -345,6 +345,21 @@ test "wins in a row are counted for each level, and a loss ends them" {
     assert s.streaks[1] == 0 && s.bests[1] == 2
 }
 
+test "fire ends the lessons, also with nothing but earth in front" {
+    for wall in [0i32, 60] {
+        let h = empty_hall()
+        let s = duel(mut h, 100.5, 480.5)
+        fill(mut h, 105, 140, wall, 61, DIRT)
+        s.mode = .Learn
+        s.lesson = LESSON_END
+        run_ticks(mut s, mut h, BTN_FIRE, 40)
+        assert s.mode is .Learn
+        run_ticks(mut s, mut h, 0, 1)
+        run_ticks(mut s, mut h, BTN_FIRE, 1)
+        assert s.mode is .Title
+    }
+}
+
 test "every line of the lessons fits on the screen, whatever is in hand" {
     let s = State { mode: .Learn }
     for device in [Device.Keys, Device.Pad, Device.Touch] {

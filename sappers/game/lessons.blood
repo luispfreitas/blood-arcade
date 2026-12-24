@@ -4,6 +4,8 @@ namespace sappers
 priv const LESSON_RIVAL: u32 = 5
 priv const LESSON_MAGMA: u32 = 6
 priv const LESSON_END: u32 = 7
+/// The lessons always have the same cavern: a high ceiling to hook, room to throw, and a floor all the way across.
+priv const LESSON_CAVERN: u32 = 1086
 /// Ticks between doing what a lesson asks and the next one, and ticks the magma has to be survived.
 priv const LESSON_PAUSE: u32 = 70
 priv const MAGMA_LESSON_TICKS: u32 = 420
@@ -24,7 +26,10 @@ priv fn start_lessons(mut s: State, mut cells: [u8], mut back: [u8]) {
     s.mode = .Learn
     s.cpu = [.None; 2]
     s.lesson = 0
+    let luck = s.rng
+    s.rng = first_rng(LESSON_CAVERN)
     start_match(mut s, mut cells, mut back)
+    s.rng = luck
     start_lesson(mut s)
 }
 
@@ -45,7 +50,6 @@ priv fn teach(mut s: State, mut cells: [u8], mut back: [u8]) {
     }
     if s.lesson == LESSON_END {
         s.done_tick += 1
-        if s.done_tick > 30 && s.miners[0].charge > 0 { open_title(mut s, mut cells, mut back) }
         return
     }
     let m = s.miners[0]
@@ -72,6 +76,9 @@ priv fn teach(mut s: State, mut cells: [u8], mut back: [u8]) {
         sound_learnt(mut s)
     }
 }
+
+/// Whether the last page has been up long enough for fire to lead back to the title, wherever the miner stands.
+priv fn is_taught(s: State) -> bool { s.mode is .Learn && s.lesson == LESSON_END && s.done_tick > 30 }
 
 /// Whether the lesson's thing is done. `progress` counts towards it.
 priv fn is_learnt(mut s: State, m: Miner) -> bool {
