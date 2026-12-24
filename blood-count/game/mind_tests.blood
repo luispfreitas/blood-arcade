@@ -1,0 +1,304 @@
+/// The rules of the floor, the search, the habits, and the order of the ladder.
+namespace blood_count
+
+/// A floor from a drawing: `o` is whoever moves, `x` is the other side, `#` is no floor.
+priv fn floor_of(drawing: str) -> (Sides, u64) {
+    let s = Sides {}
+    let room: u64 = 0
+    let i: u32 = 0
+    for k in 0..drawing.len() {
+        let ch = drawing.byte(k)
+        if ch == ' ' { continue }
+        if ch != '#' { room |= bit(i) }
+        if ch == 'o' { s.own |= bit(i) }
+        if ch == 'x' { s.foe |= bit(i) }
+        i += 1
+    }
+    assert i == SQUARES
+    (s, room)
+}
+
+priv fn scene_of(drawing: str) -> Scene {
+    let (sides, room) = floor_of(drawing)
+    Scene { sides, room }
+}
+
+priv fn at(row: u32, column: u32) -> u32 { row * SIDE + column }
+
+priv fn chosen(mind: Mind, scene: Scene) -> Move {
+    let t = Think {}
+    let .Some(step) = decide(mut t, mind, scene) else { return Move { from: 99, to: 99 } }
+    step
+}
+
+priv const CROWDED: str = "oo..... .xx.... ..xo... ....... ...ox.. ....xx. o....x."
+
+// ---------------------------------------------------------------------------
+// Rules
+// ---------------------------------------------------------------------------
+
+test "the open floor has as many lines of play as others have counted" {
+    let start = Sides { own: START_OURS, foe: START_THEIRS }
+    assert perft(start, ALL, 1) == 16
+    assert perft(start, ALL, 2) == 256
+    assert perft(start, ALL, 3) == 6460
+    assert perft(start, ALL, 4) == 155888
+}
+
+test "a split leaves the thrall behind and a jump does not" {
+    let (s, _) = floor_of("o...... ....... ....... ....... ....... ....... .......")
+    let split = play(s, Move { from: 0, to: at(1, 1) })
+    assert count(split.own) == 2 && split.own & 1 != 0
+    let jump = play(s, Move { from: 0, to: at(2, 1) })
+    assert count(jump.own) == 1 && jump.own == bit(at(2, 1))
+}
+
+test "whoever touches the landing square turns, and nobody else" {
+    let (s, _) = floor_of("....... .xxx... .x.x... .xxxx.. ....... o...... .......")
+    let after = play(s, Move { from: at(5, 0), to: at(4, 2) })
+    assert after.own == bit(at(4, 2)) | bit(at(3, 1)) | bit(at(3, 2)) | bit(at(3, 3))
+    assert count(after.foe) == 6
+}
+
+test "moves stop at the walls" {
+    let edge_left: u64 = bit(at(3, 0))
+    let edge_right: u64 = bit(at(3, 6))
+    assert near(edge_left) & COL0 << 6 == 0 && count(near(edge_left)) == 5
+    assert near(edge_right) & COL0 == 0 && count(near(edge_right)) == 5
+    assert count(far(bit(at(3, 3)))) == 16 && count(far(1)) == 5
+}
+
+test "what is not floor cannot be entered, and jumps go over it" {
+    let scene = scene_of("o##.... ###.... ....... ....... ....... ....... ......x")
+    let t = Think {}
+    all_moves(mut t, scene.sides, scene.room)
+    assert t.count == 3
+    for i in 0..t.count { assert t.ideas[i].step.is_jump() }
+}
+
+test "a side that cannot move waits while the other one goes on" {
+    let (s, room) = floor_of("o##.... ###.... ###.... ....... ....... ....... x......")
+    let m = Match { side: [s.own, s.foe], room, turn: 1 }
+    m.make(Move { from: at(6, 0), to: at(5, 1) })
+    assert !can_move(m.side[0], m.empty())
+    assert m.turn == 1 && !m.over
+}
+
+test "the last thrall turned ends the match, and the winner has the whole floor" {
+    let (s, room) = floor_of("o...... ....... ..x.... ....... ....... ....... .......")
+    let m = Match { side: [s.own, s.foe], room }
+    m.make(Move { from: 0, to: at(1, 1) })
+    assert m.over && m.margin() == 49
+}
+
+test "jumping back and forth does not go on for ever" {
+    let m = new_match(ALL)
+    let made: u32 = 0
+    while !m.over && made < 200 {
+        let home = m.side[m.turn]
+        let from = lowest(home)
+        m.make(Move { from: square(from), to: square(lowest(far(from) & m.empty())) })
+        made += 1
+    }
+    assert m.over && made == ENOUGH_JUMPS
+}
+
+test "every room is fair: it looks the same from both sides, and both can start" {
+    for k in 0u32..COURTIERS {
+        let room = COURT[k].room
+        assert START_OURS & ~room == 0 && START_THEIRS & ~room == 0
+        for i in 0..SQUARES { assert (room & bit(i) == 0) == (room & bit(mirrored(i)) == 0) }
+        assert can_move(START_OURS, room & ~(START_OURS | START_THEIRS))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The search
+// ---------------------------------------------------------------------------
+
+/// The value of a floor without any shortcut, to check the search against.
+priv fn plain_value(s: Sides, room: u64, depth: u32, passed: bool, mind: Mind) -> i32 {
+    if depth == 0 { return worth(s.own, s.foe, room, mind) }
+    if s.own == 0 || room & ~(s.own | s.foe) == 0 { return verdict(s.own, s.foe) }
+    let t = Think {}
+    all_moves(mut t, s, room)
+    if t.count == 0 {
+        return if passed { verdict(s.own, s.foe) } else { -plain_value(flip(s), room, depth - 1, true, mind) }
+    }
+    let best = -FAR_OFF
+    for i in 0..t.count {
+        best = std.num.max(best, -plain_value(flip(play(s, t.ideas[i].step)), room, depth - 1, false, mind))
+    }
+    best
+}
+
+test "the search finds what looking at every line finds" {
+    for drawing in [CROWDED, "oxo#xxo xoxoxox o.o.o.x xxxxxxx oxoxoxo x.xxx.o oxoxoxo"] {
+        let scene = scene_of(drawing)
+        for depth in 1u32..=3 {
+            let mind = Mind { depth, open: 12 }
+            let t = Think {}
+            let .Some(step) = decide(mut t, mind, scene) else { continue }
+            assert t.ideas[0].value == plain_value(scene.sides, scene.room, depth, false, mind)
+            assert -plain_value(flip(play(scene.sides, step)), scene.room, depth - 1, false, mind) == t.ideas[0].value
+        }
+    }
+}
+
+test "thinking in small steps gives the same move as thinking at once" {
+    let scene = scene_of(CROWDED)
+    let mind = Mind { depth: 4, open: 18 }
+    let whole = Think {}
+    let step = decide(mut whole, mind, scene)
+    let parts = Think {}
+    begin(mut parts, mind, scene)
+    let ticks: u32 = 0
+    while !parts.go_on(400) { ticks += 1 }
+    assert ticks > 5 && parts.best() == step && parts.seen == whole.seen
+}
+
+test "a mind takes the win it can see" {
+    let scene = scene_of("ooooooo ooooooo ooooooo oooo.x. ooooooo ooooooo ooooooo")
+    let after = play(scene.sides, chosen(Mind { depth: 2 }, scene))
+    assert after.foe == 0
+}
+
+// ---------------------------------------------------------------------------
+// Habits
+// ---------------------------------------------------------------------------
+
+test "Grubb never jumps while he can split" {
+    let scene = scene_of("o...... ....... ..xx... ..xx... ....... ....... .......")
+    assert !chosen(COURT[0].mind, scene).is_jump()
+    let stuck = scene_of("o#..... ##..... ..x.... ....... ....... ....... .......")
+    assert chosen(COURT[0].mind, stuck).is_jump()
+}
+
+test "Lady Morsel takes the bait" {
+    // Three to take at once, and a trap behind them.
+    let scene = scene_of("....... .xxx... ....... ..o.... ....... ....... .......")
+    let step = chosen(COURT[1].mind, scene)
+    assert step.to == at(2, 2)
+}
+
+test "Dame Sabre leaps when a leap can bite" {
+    let scene = scene_of("o...... .x..... ...x... ....... ....... ....... .......")
+    assert chosen(COURT[2].mind, scene).is_jump()
+    let calm = scene_of("o...... ....... ....... ....... ....... ....... ......x")
+    let t = Think {}
+    begin(mut t, COURT[2].mind, calm)
+    assert t.count == 8
+}
+
+test "Sir Vane makes your move in the mirror" {
+    let m = new_match(MIRRORS)
+    m.make(Move { from: at(6, 0), to: at(5, 1) })
+    // Our corner is bottom left, his is bottom right.
+    let step = chosen(COURT[3].mind, m.scene(1))
+    assert step == Move { from: at(6, 6), to: at(5, 5) }
+}
+
+test "the Huntsman does not see his left" {
+    let scene = scene_of("xx..... xx..... ..o.... ....... ....... ....... ......x")
+    let step = chosen(COURT[4].mind, scene)
+    assert bit(step.to) & BLIND_SIDE == 0
+    let open_eyed = chosen(Mind { depth: 1 }, scene)
+    assert bit(open_eyed.to) & near(bit(0) | bit(1) | bit(7) | bit(8)) != 0
+}
+
+test "the Old Count sees less with every move, until you wake him" {
+    let mind = COURT[5].mind
+    let scene = scene_of(CROWDED)
+    assert mind.looks_ahead(scene) == 3
+    assert mind.looks_ahead(Scene { awake: NOD, ..scene }) == 2
+    assert mind.looks_ahead(Scene { awake: 40, ..scene }) == 1
+    let (s, room) = floor_of("....... .xxxxx. .x...x. .xxxxx. o...... ....... .......")
+    let m = Match { side: [s.own, s.foe], room, awake: [0, 9] }
+    let quiet = m
+    quiet.make(Move { from: at(4, 0), to: at(5, 0) })
+    assert quiet.awake[1] == 9
+    let loud = Match { side: [bit(at(2, 1)) | bit(at(4, 1)), s.foe & ~bit(at(2, 1))], ..m }
+    loud.make(Move { from: at(4, 1), to: at(2, 2) })
+    assert count(loud.turned) >= LOUD && loud.awake[1] == 0
+}
+
+test "the Countess answers whoever has just turned hers" {
+    let scene = scene_of("ooo.... ....... ....... ....... ....... ..xx... ..ox...")
+    let insult = bit(at(6, 3))
+    let step = chosen(COURT[6].mind, Scene { turned: insult, ..scene })
+    assert near(bit(step.to)) & insult != 0
+}
+
+test "the Count stops thinking when he trails by three" {
+    let mind = COURT[7].mind
+    let even = scene_of("ooo.... ....... ....... ....... ....... ....... ...xxxx")
+    assert mind.looks_ahead(even) == 4
+    let behind = scene_of("ooo.... ....... ....... ....... ....... ....... .xxxxxx")
+    assert mind.looks_ahead(behind) == 1
+}
+
+// ---------------------------------------------------------------------------
+// The ladder
+// ---------------------------------------------------------------------------
+
+/// How many of `games` matches a made-up player wins against a courtier in its own room.
+priv fn wins_against(player: Mind, who: u32, games: u32) -> u32 {
+    let told: [u32; 7] = [0; 7]
+    let wins: u32 = 0
+    for seed in 1..=games {
+        if duel(player, COURT[who].mind, COURT[who].room, seed, mut told) > 0 { wins += 1 }
+    }
+    wins
+}
+
+/// Out of 40 matches each against a beginner, a careful and a sharp player.
+priv fn resistance(who: u32) -> u32 {
+    let lost = wins_against(Mind { depth: 1, noise: 200 }, who, 40)
+        + wins_against(Mind { depth: 2, noise: 200 }, who, 40)
+        + wins_against(Mind { depth: 3, noise: 200 }, who, 40)
+    120 - lost
+}
+
+test "the lower half of the ladder gets harder step by step" {
+    let last: u32 = 0
+    for who in 0u32..4 {
+        let now = resistance(who)
+        assert now > last
+        last = now
+    }
+}
+
+test "the upper half of the ladder gets harder step by step" {
+    let last = resistance(3)
+    for who in 4u32..6 {
+        let now = resistance(who)
+        assert now > last
+        last = now
+    }
+}
+
+test "the Countess is harder than the Old Count, and the Count is harder still" {
+    let sleeper = resistance(5)
+    let grudge = resistance(6)
+    let lord = resistance(7)
+    assert sleeper < grudge && grudge < lord
+}
+
+/// Matches won by a courtier in the hall against another, out of `games`, taking turns to move first.
+priv fn wins_between(who: u32, other: u32, games: u32) -> u32 {
+    let told: [u32; 7] = [0; 7]
+    let wins: u32 = 0
+    for seed in 1..=games {
+        let is_first = seed % 2 == 1
+        let first = if is_first { who } else { other }
+        let margin = duel(COURT[first].mind, COURT[if is_first { other } else { who }].mind, HALL, seed, mut told)
+        if (margin > 0) == is_first && margin != 0 { wins += 1 }
+    }
+    wins
+}
+
+test "the court plays itself: whoever stands three steps higher wins more often" {
+    for who in 3u32..COURTIERS {
+        for other in 0u32..=(who - 3) { assert wins_between(who, other, 16) > 8 }
+    }
+}

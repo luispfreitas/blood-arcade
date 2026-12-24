@@ -1,0 +1,9 @@
+/// Blood Count: a zero-import Blood wasm core.
+Package {
+    name: "blood_count"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bc_*"] }
+}

@@ -1,0 +1,150 @@
+/// Whole matches between two minds, without a picture: for the tests and for tuning.
+namespace blood_count
+
+/// A match ends when nobody can move, one side is gone, or this many moves in a row were jumps.
+priv const ENOUGH_JUMPS: u32 = 40
+/// A loss this large wakes a drowsy mind.
+priv const LOUD: i32 = 5
+
+/// A match as the rules see it. Side 0 is the player and moves first; side 1 is the opponent.
+@derive(Copy)
+pub struct Match {
+    side: [u64; 2]
+    room: u64
+    turn: u32 = 0
+    last: Option<Move> = .None
+    /// The thralls that the last move turned.
+    turned: u64 = 0
+    /// Moves made, and jumps since the last split.
+    made: u32 = 0
+    jumps: u32 = 0
+    /// Moves since each side was last startled.
+    awake: [u32; 2] = [0; 2]
+    over: bool = false
+}
+
+pub fn Match.empty(m: Match) -> u64 { m.room & ~(m.side[0] | m.side[1]) }
+
+priv fn new_match(room: u64) -> Match { Match { side: [START_OURS & room, START_THEIRS & room], room } }
+
+/// The four corners: ours at the bottom left and top right.
+priv const START_OURS: u64 = 0x0040000000040
+priv const START_THEIRS: u64 = 0x1000000000001
+
+/// Makes a move for whoever's turn it is, and works out who moves next.
+pub fn Match.make(mut m: Match, step: Move) {
+    let me = m.turn
+    let before = Sides { own: m.side[me], foe: m.side[1 - me] }
+    let after = play(before, step)
+    m.turned = before.foe & ~after.foe
+    m.side[me] = after.own
+    m.side[1 - me] = after.foe
+    m.last = .Some(step)
+    m.made += 1
+    m.jumps = if step.is_jump() { m.jumps + 1 } else { 0 }
+    m.awake[me] += 1
+    if count(m.turned) >= LOUD { m.awake[1 - me] = 0 }
+    let empty = m.empty()
+    let is_gone = m.side[0] == 0 || m.side[1] == 0
+    if can_move(m.side[1 - me], empty) {
+        m.turn = 1 - me
+    } else if !can_move(m.side[me], empty) {
+        m.over = true
+    }
+    if is_gone || m.jumps >= ENOUGH_JUMPS { m.over = true }
+}
+
+pub fn Match.scene(m: Match, seed: u32) -> Scene {
+    let me = m.turn
+    Scene {
+        sides: Sides { own: m.side[me], foe: m.side[1 - me] },
+        room: m.room,
+        last: m.last,
+        turned: m.turned,
+        awake: m.awake[me],
+        seed: seed.wrapping_add(m.made.wrapping_mul(7919)),
+    }
+}
+
+/// How far side 0 is ahead at the end. Whoever has the floor to itself has all of it.
+pub fn Match.margin(m: Match) -> i32 {
+    if m.side[0] == 0 { return -count(m.room) }
+    if m.side[1] == 0 { return count(m.room) }
+    count(m.side[0]) - count(m.side[1])
+}
+
+/// How the second side played, in moves: all of them, the jumps, those that turned someone, those in the two columns
+/// on the left, those that touched what had just landed, and how many thralls it turned. Then the positions it saw.
+priv const HABITS_TOLD: u64 = 7
+
+priv fn tell_habits(m: Match, step: Move, seen: u32, mut out: [u32]) {
+    let turned = near(bit(step.to)) & m.side[0]
+    let answers = if m.last is .Some(last) { near(bit(last.to)) & bit(step.to) != 0 } else { false }
+    let told: [bool; 5] = [true, step.is_jump(), turned != 0, bit(step.to) & BLIND_SIDE != 0, answers]
+    for i in 0u32..5 { if told[i] { out[i] += 1 } }
+    out[5] += count(turned).to_u32()
+    out[6] += seen
+}
+
+/// Plays a match out and returns how far the first mind is ahead at the end. What the second one did is added to
+/// `out`.
+priv fn duel(first: Mind, second: Mind, room: u64, seed: u32, mut out: [u32]) -> i32 {
+    let m = new_match(room)
+    let t = Think {}
+    while !m.over {
+        let mind = if m.turn == 0 { first } else { second }
+        let .Some(step) = decide(mut t, mind, m.scene(seed)) else { break }
+        if m.turn == 1 { tell_habits(m, step, t.seen, mut out) }
+        m.make(step)
+    }
+    m.margin()
+}
+
+/// Plays like `decide` one move deeper than `mind`, but knows how the other side will answer instead of fearing the best
+/// answer. It tells how much it is worth to have read an opponent.
+priv fn read_and_decide(mut t: Think, mut other: Think, mind: Mind, foe: Mind, m: Match, seed: u32) -> Option<Move> {
+    begin(mut t, mind, m.scene(seed))
+    let best: Option<Move> = .None
+    let most = -FAR_OFF
+    for i in 0..t.count {
+        let step = t.ideas[i].step
+        let after = m
+        after.make(step)
+        if !after.over && after.turn == 1 {
+            if decide(mut other, foe, after.scene(seed)) is .Some(answer) { after.make(answer) }
+        }
+        let seen: u32 = 0
+        let v = if after.over {
+            verdict(after.side[0], after.side[1])
+        } else if after.turn == 0 {
+            look(after.side[0], after.side[1], mind.depth - 1, -FAR_OFF, FAR_OFF, false, m.room, mind, mut seen)
+        } else {
+            -look(after.side[1], after.side[0], mind.depth - 1, -FAR_OFF, FAR_OFF, false, m.room, mind, mut seen)
+        }
+        // Whoever knows a sleeper takes small bites.
+        if foe.habit is .Drowsy && m.awake[1] >= NOD && count(near(bit(step.to)) & m.side[1]) >= LOUD { v -= 2 * THRALL }
+        if mind.noise > 0 { v += t.roll(mind.noise.to_u32() * 2 + 1).to_i32() - mind.noise }
+        if v > most {
+            most = v
+            best = .Some(step)
+        }
+    }
+    best
+}
+
+/// A match in which the first mind has read the second one.
+priv fn duel_read(reader: Mind, foe: Mind, room: u64, seed: u32) -> i32 {
+    let m = new_match(room)
+    let t = Think {}
+    let other = Think {}
+    while !m.over {
+        let step = if m.turn == 0 {
+            read_and_decide(mut t, mut other, reader, foe, m, seed)
+        } else {
+            decide(mut other, foe, m.scene(seed))
+        }
+        let .Some(chosen) = step else { break }
+        m.make(chosen)
+    }
+    m.margin()
+}

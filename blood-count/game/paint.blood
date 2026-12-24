@@ -1,0 +1,196 @@
+/// The match screen.
+namespace blood_count
+
+priv const NIGHT: u32 = rgb(18, 8, 24)
+priv const GOLD: u32 = rgb(240, 196, 96)
+priv const DUST: u32 = rgb(164, 142, 170)
+priv const BLOOD: u32 = rgb(224, 30, 56)
+priv const BLOOD_DARK: u32 = rgb(116, 10, 36)
+
+priv fn pen(s: State) -> Pen { Pen { wide: s.wide(), x0: 0, y0: 0, x1: s.wide(), y1: s.high() } }
+
+priv fn draw(s: State, mut frame: [u32]) {
+    let p = pen(s)
+    p.box(mut frame, 0, 0, s.wide(), s.high(), NIGHT)
+    draw_match(s, p, mut frame)
+}
+
+priv fn draw_match(s: State, p: Pen, mut frame: [u32]) {
+    let at = place(s)
+    let foe = COURT[s.foe]
+    // Who is across the table.
+    let w = (128.0 * at.face_k).to_i32()
+    let h = (136.0 * at.face_k).to_i32()
+    p.panel(mut frame, at.face_x - 2, at.face_y - 2, w + 4, h + 4, foe.wall, darker(GOLD, 100))
+    let inside = p.inside(at.face_x, at.face_y, w, h)
+    inside.glow(mut frame, at.face_x + w / 2, at.face_y + h, w, foe.color, 90)
+    draw_face(mut frame, inside.at(at.face_x.to_f32(), at.face_y.to_f32() + 4.0, at.face_k), s.foe, face_now(s))
+    let x = write(mut frame, p, at.face_x, 5, foe.name, 1, foe.color)
+    let _ = write(mut frame, p, x + 4, 5, foe.title, 1, DUST)
+    draw_words(s, p, mut frame, at)
+    draw_mind(s, p, mut frame, at)
+    draw_count(s, p, mut frame, at)
+    draw_floor(s, p, mut frame, at)
+}
+
+priv fn draw_words(s: State, p: Pen, mut frame: [u32], at: Place) {
+    p.panel(mut frame, at.say_x, at.say_y, at.say_w, at.say_h, BONE, INK)
+    // The tail of the bubble points at the mouth.
+    if s.tall {
+        p.shape(mut frame, [at.say_x.to_f32() + 2.0, at.say_y.to_f32() + 30.0, at.say_x.to_f32() - 7.0, at.say_y.to_f32() + 44.0, at.say_x.to_f32() + 2.0, at.say_y.to_f32() + 42.0], BONE)
+    } else {
+        let y = (at.say_y + at.say_h).to_f32()
+        p.shape(mut frame, [70.0, y - 2.0, 84.0, y - 2.0, 74.0, y + 8.0], BONE)
+    }
+    let line = COURT[s.foe].line(s.say, s.pick)
+    let _ = write_lines(mut frame, p, at.say_x + 7, at.say_y + 7, at.say_w - 14, 11, line, spoken(s), 1, INK)
+}
+
+/// What the courtier is thinking: how far it looks, how much it has seen and what it expects.
+priv fn draw_mind(s: State, p: Pen, mut frame: [u32], at: Place) {
+    let c = COURT[s.foe].color
+    let x = at.mind_x
+    let y = at.mind_y
+    let is_on = s.beat is .Mulling | .Pointing
+    let _ = write(mut frame, p, x, y, if is_on { "Thinking" } else { "Thought" }, 1, if is_on { c } else { DUST })
+    let to = write(mut frame, p, x, y + 13, "Looked ", 1, DUST)
+    let end = write_number(mut frame, p, to, y + 13, s.mind.depth.to_i32(), 1, BONE)
+    let _ = write(mut frame, p, end, y + 13, " ahead", 1, DUST)
+    let end = write_number(mut frame, p, x, y + 26, s.mind.seen.to_i32(), 1, BONE)
+    let _ = write(mut frame, p, end + 3, y + 26, "floors", 1, DUST)
+}
+
+/// How many thralls each side has, and the same as a tube of two colours.
+priv fn draw_count(s: State, p: Pen, mut frame: [u32], at: Place) {
+    let ours: i32 = 0
+    let theirs: i32 = 0
+    for k in s.skin {
+        if k == OURS { ours += 1 }
+        if k == THEIRS { theirs += 1 }
+    }
+    let c = COURT[s.foe].color
+    let x = at.count_x
+    let y = at.count_y
+    let _ = write_number(mut frame, p, x, y, theirs, 2, c)
+    let _ = write_number(mut frame, p, x + at.count_w - number_width(ours, 2), y, ours, 2, BLOOD)
+    let tube = at.count_w - 68
+    p.plate(mut frame, x + 34, y + 1, tube, 12, 3, darker(DUST, 160))
+    let all = count(s.m.room)
+    let inner = tube - 4
+    p.box(mut frame, x + 36, y + 3, inner * theirs / all, 8, c)
+    let w = inner * ours / all
+    p.box(mut frame, x + 36 + inner - w, y + 3, w, 8, BLOOD)
+    p.box(mut frame, x + 36 + inner / 2, y - 1, 1, 16, GOLD)
+}
+
+priv fn draw_floor(s: State, p: Pen, mut frame: [u32], at: Place) {
+    let c = at.cell
+    let side = c * SIDE.to_i32()
+    p.panel(mut frame, at.x - 5, at.y - 5, side + 10, side + 10, darker(GOLD, 150), darker(GOLD, 60))
+    p.box(mut frame, at.x - 2, at.y - 2, side + 4, side + 4, INK)
+    let foe = COURT[s.foe].color
+    let targets = if s.beat is .Yours { reach(s) } else { 0 }
+    for i in 0..SQUARES {
+        if s.m.room & bit(i) == 0 { continue }
+        let x = at.x + (i % SIDE).to_i32() * c
+        let y = at.y + (i / SIDE).to_i32() * c
+        let tile = if (i % 2) == 0 { rgb(74, 50, 82) } else { rgb(60, 38, 70) }
+        p.box(mut frame, x, y, c, c, tile)
+        p.box(mut frame, x, y, c, 1, lighter(tile, 26))
+        p.box(mut frame, x, y + c - 1, c, 1, darker(tile, 70))
+        if s.glow[i] > 0 { p.tint(mut frame, x + 1, y + 1, c - 2, c - 2, foe, s.glow[i] * 5) }
+        if s.beat is .Pointing && s.step.to == i { p.tint(mut frame, x + 1, y + 1, c - 2, c - 2, foe, 130) }
+    }
+    for i in 0..SQUARES {
+        let (x, y) = middle(at, i)
+        if targets & bit(i) != 0 && s.picked is .Some(from) { draw_target(s, p, mut frame, x, y, from, i) }
+        if s.skin[i] != NOBODY { draw_thrall(s, p, mut frame, x, y, i) }
+    }
+    if s.beat is .Flight {
+        let (ax, ay) = middle(at, s.step.from)
+        let (bx, by) = middle(at, s.step.to)
+        let f = s.since.to_f32() / FLIGHT.to_f32()
+        let ease = f * f * (3.0 - 2.0 * f)
+        let x = ax.to_f32() + (bx - ax).to_f32() * ease
+        let y = ay.to_f32() + (by - ay).to_f32() * ease
+        let hop = if s.step.is_jump() { 4.0 * f * (1.0 - f) * 16.0 } else { 0.0 }
+        thrall(mut frame, p.at(x, y - hop, 1.0 + hop * 0.01), mover(s), foe, 1.0, 0.0, 0.0, 1.0)
+    }
+    if s.has_cursor && s.beat is .Yours {
+        let (x, y) = middle(at, s.cursor)
+        frame_square(mut frame, p, x, y, c, BONE)
+    }
+}
+
+priv fn frame_square(mut frame: [u32], p: Pen, x: i32, y: i32, c: i32, color: u32) {
+    let r = c / 2
+    p.box(mut frame, x - r, y - r, c, 2, color)
+    p.box(mut frame, x - r, y + r - 2, c, 2, color)
+    p.box(mut frame, x - r, y - r, 2, c, color)
+    p.box(mut frame, x + r - 2, y - r, 2, c, color)
+}
+
+/// A square the picked thrall can go to: a ring to split to, a diamond to jump to, and how many it would turn.
+priv fn draw_target(s: State, p: Pen, mut frame: [u32], x: i32, y: i32, from: u32, to: u32) {
+    let turns = count(near(bit(to)) & s.m.side[1])
+    let is_split = near(bit(from)) & bit(to) != 0
+    let q = p.at(x.to_f32(), y.to_f32(), 1.0)
+    if is_split {
+        q.oval(mut frame, 0.0, 0.0, 11.0, 11.0, GOLD)
+        q.oval(mut frame, 0.0, 0.0, 9.0, 9.0, rgb(86, 56, 60))
+    } else {
+        q.shape(mut frame, [0.0, -11.5, 11.5, 0.0, 0.0, 11.5, -11.5, 0.0], darker(GOLD, 60))
+        q.shape(mut frame, [0.0, -9.0, 9.0, 0.0, 0.0, 9.0, -9.0, 0.0], rgb(60, 36, 62))
+    }
+    if turns > 0 { write_number_mid(mut frame, p, x + 1, y - 3, turns, 1, BONE) }
+}
+
+priv fn draw_thrall(s: State, p: Pen, mut frame: [u32], x: i32, y: i32, i: u32) {
+    let foe = COURT[s.foe].color
+    // Turning, it is as wide as a coin on its edge halfway.
+    let flat: f32 = if s.flip[i] > 0 && s.flip[i] <= FLIP {
+        (s.flip[i].to_f32() - FLIP.to_f32() / 2.0).abs() / (FLIP.to_f32() / 2.0)
+    } else {
+        1.0
+    }
+    let is_picked = s.picked == .Some(i)
+    if is_picked { frame_square(mut frame, p, x, y, 34, GOLD) }
+    let at = place(s)
+    // Everyone watches the pointer, or whatever is moving.
+    let to = if s.beat is .Yours { if pointed(s) is .Some(k) { k } else { s.cursor } } else { s.step.to }
+    let (tx, ty) = middle(at, to)
+    let dx = (tx - x).to_f32()
+    let dy = (ty - y).to_f32()
+    let long = std.num.max((dx * dx + dy * dy).sqrt(), 1.0)
+    thrall(mut frame, p.at(x.to_f32(), y.to_f32(), 1.0), s.skin[i], foe, std.num.max(flat, 0.12), dx / long, dy / long, if is_picked { 1.0 } else { 0.0 })
+}
+
+/// One thrall: ours are red with fangs, theirs are pale with a mask, so that shape tells them apart as well as colour.
+priv fn thrall(mut frame: [u32], p: Pen, who: u8, foe: u32, flat: f32, gx: f32, gy: f32, joy: f32) {
+    p.oval(mut frame, 1.0, 12.0, 13.0 * flat, 4.0, INK)
+    if who == OURS {
+        p.oval(mut frame, 0.0, 0.5, 14.0 * flat, 14.0, BLOOD_DARK)
+        p.oval(mut frame, 0.0, -1.0, 13.0 * flat, 12.5, BLOOD)
+        // Two points on the hood.
+        p.shape(mut frame, [-11.0 * flat, -6.0, -10.0 * flat, -15.0, -3.0 * flat, -11.0], BLOOD)
+        p.shape(mut frame, [11.0 * flat, -6.0, 10.0 * flat, -15.0, 3.0 * flat, -11.0], BLOOD)
+        p.oval(mut frame, -5.0 * flat, -7.0, 4.0 * flat, 2.4, rgb(255, 104, 112))
+        for side in [-1.0f32, 1.0] {
+            p.oval(mut frame, side * 5.0 * flat, -1.5, 3.4 * flat, 3.8, BONE)
+            p.oval(mut frame, (side * 5.0 + gx * 1.4) * flat, -1.5 + gy * 1.6, 1.7 * flat, 1.9, INK)
+            p.shape(mut frame, [side * 4.6 * flat, 5.0, side * 1.6 * flat, 5.0, side * 3.0 * flat, 9.5], BONE)
+        }
+        p.shape(mut frame, [-6.0 * flat, 4.4, 6.0 * flat, 4.4, 6.0 * flat, 5.6, -6.0 * flat, 5.6], INK)
+    } else {
+        p.oval(mut frame, 0.0, 0.5, 14.0 * flat, 14.0, darker(foe, 130))
+        p.oval(mut frame, 0.0, -1.0, 13.0 * flat, 12.5, foe)
+        p.oval(mut frame, -5.0 * flat, -8.0, 4.0 * flat, 2.2, lighter(foe, 170))
+        // The mask.
+        p.shape(mut frame, [-12.0 * flat, -5.0, 0.0, -3.5, 12.0 * flat, -5.0, 9.0 * flat, 3.0, 2.0 * flat, 2.0, -2.0 * flat, 2.0, -9.0 * flat, 3.0], INK)
+        for side in [-1.0f32, 1.0] {
+            p.oval(mut frame, side * 5.5 * flat, -1.2, 2.8 * flat, 2.2, BONE)
+            p.oval(mut frame, (side * 5.5 + gx * 1.1) * flat, -1.2 + gy * 0.8, 1.4 * flat, 1.4, INK)
+        }
+        p.shape(mut frame, [-3.0 * flat, 6.6, 3.0 * flat, 6.6, 3.0 * flat, 7.8, -3.0 * flat, 7.8], darker(foe, 170))
+    }
+}

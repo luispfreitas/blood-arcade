@@ -1,0 +1,10 @@
+# Blood build store / caches
+.blood/
+
+# Logs, temp files and editor backups
+*.log
+*.tmp
+*.swp
+*~
+
+# Tracked on purpose: web/bloody-noon.wasm and docs/screenshots/*.png

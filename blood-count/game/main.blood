@@ -1,0 +1,120 @@
+/// Blood Count: what the page and the scripts may call.
+namespace blood_count
+
+/// A mind as eight bytes, lowest first: habit, depth, nothing, rim, open, noise.
+priv fn mind_from(bits: u64) -> Mind {
+    Mind {
+        habit: HABITS[octet(bits, 0) % 8],
+        depth: std.num.max(octet(bits, 1), 1),
+        rim: octet(bits, 3).to_i32(),
+        open: octet(bits, 4).to_i32(),
+        noise: octet(bits, 5).to_i32() * 10,
+    }
+}
+
+pub fn Mind.bits(m: Mind) -> u64 {
+    let habit: u64 = 0
+    for i in 0u32..8 { if HABITS[i] == m.habit { habit = i.to_u64() } }
+    habit | m.depth.to_u64() << 8 | m.rim.to_u64() << 24 | m.open.to_u64() << 32
+        | (m.noise / 10).to_u64() << 40
+}
+
+priv fn octet(bits: u64, at: u64) -> u32 { ((bits >> (at * 8)) & 255).to_u32() }
+
+@export("bc_perft")
+pub fn bc_perft(depth: u32) -> u64 { perft(Sides { own: START_OURS, foe: START_THEIRS }, ALL, depth) }
+
+/// Plays two minds against each other and returns how far the first one is ahead at the end. Adds what the second one
+/// did to `out`: see `tell_habits`.
+@export("bc_duel")
+pub fn bc_duel(first: u64, second: u64, room: u64, seed: u32, mut out: [u32]) -> i32 {
+    if out.len() < HABITS_TOLD { return 0 }
+    duel(mind_from(first), mind_from(second), room, seed, mut out)
+}
+
+@export("bc_duel_read")
+pub fn bc_duel_read(reader: u64, foe: u64, room: u64, seed: u32) -> i32 {
+    duel_read(mind_from(reader), mind_from(foe), room, seed)
+}
+
+/// A courtier's mind and room, for `bc_duel`.
+@export("bc_mind")
+pub fn bc_mind(who: u32) -> u64 { COURT[who % COURTIERS].mind.bits() }
+
+@export("bc_room")
+pub fn bc_room(who: u32) -> u64 { COURT[who % COURTIERS].room }
+
+/// How many positions a mind sees before its first move.
+@export("bc_first")
+pub fn bc_first(first: u64) -> u32 {
+    let t = Think {}
+    let _ = decide(mut t, mind_from(first), new_match(ALL).scene(1))
+    t.seen
+}
+
+/// Keep-alive root for the cdylib export set.
+@export("bc_root")
+pub fn bc_root(x: u64) -> u64 { x }
+
+@export("bc_create")
+pub fn bc_create(seed: u32) -> u64 { std.hot.box_new(new_state(seed)) }
+
+@export("bc_start")
+pub fn bc_start(handle: u64, foe: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        start_match(mut s, foe)
+        1
+    })
+}
+
+@export("bc_step")
+pub fn bc_step(handle: u64, buttons: u32, px: i32, py: i32, touching: u32, mut frame: [u32]) -> u32 {
+    if frame.len() != PIXELS { return 0 }
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        let pixels: [u32] = frame
+        s.tick += 1
+        s.pressed = buttons & ~s.held
+        s.held = buttons
+        s.tapped = touching != 0 && !s.touching
+        s.let_go = touching == 0 && s.touching
+        s.touching = touching != 0
+        s.px = px
+        s.py = py
+        if s.screen is .Match { match_tick(mut s) }
+        face_tick(mut s)
+        draw(s, mut pixels)
+        1
+    })
+}
+
+@export("bc_tall")
+pub fn bc_tall(handle: u64, tall: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        s.tall = tall != 0
+        1
+    })
+}
+
+/// Both sides' squares, for the scripts: 0 is ours, 1 is theirs.
+@export("bc_side")
+pub fn bc_side(handle: u64, side: u32) -> u64 {
+    std.hot.with_box<State, u64>(handle, |s: State| -> u64 { s.m.side[side & 1] })
+}
+
+/// 1 when it is the player's turn to press something, and more than that when the match is over.
+@export("bc_beat")
+pub fn bc_beat(handle: u64) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        if s.screen is .Result { 2 } else if s.beat is .Yours { 1 } else { 0 }
+    })
+}
+
+/// The move a mind would make in the player's place: from in the low byte, to in the next.
+@export("bc_advice")
+pub fn bc_advice(handle: u64, mind: u64) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        let t = Think {}
+        let .Some(step) = decide(mut t, mind_from(mind), s.m.scene(7)) else { return 0xffff }
+        step.from | step.to << 8
+    })
+}

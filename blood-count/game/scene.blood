@@ -1,0 +1,349 @@
+/// The match on the screen: the player's hand, the courtier's turn, and what it has to say about it.
+namespace blood_count
+
+/// Where the parts of the match screen are.
+pub struct Place {
+    /// The top left corner of the floor, and the size of a square.
+    x: i32
+    y: i32
+    cell: i32
+    face_x: i32
+    face_y: i32
+    face_k: f32
+    /// The words, the view into the courtier's mind, and the count.
+    say_x: i32
+    say_y: i32
+    say_w: i32
+    say_h: i32
+    mind_x: i32
+    mind_y: i32
+    mind_w: i32
+    count_x: i32
+    count_y: i32
+    count_w: i32
+    /// The first of the two buttons, how large they are and how far apart.
+    key_x: i32
+    key_y: i32
+    key_w: i32
+    key_h: i32
+    key_gap: i32
+}
+
+priv const LYING: Place = Place {
+    x: 251, y: 18, cell: 36,
+    face_x: 8, face_y: 66, face_k: 1.0,
+    say_x: 8, say_y: 22, say_w: 230, say_h: 38,
+    mind_x: 142, mind_y: 66, mind_w: 96,
+    count_x: 8, count_y: 208, count_w: 230,
+    key_x: 8, key_y: 244, key_w: 112, key_h: 34, key_gap: 6,
+}
+
+priv const STANDING: Place = Place {
+    x: 18, y: 166, cell: 36,
+    face_x: 6, face_y: 18, face_k: 0.84,
+    say_x: 118, say_y: 18, say_w: 164, say_h: 60,
+    mind_x: 118, mind_y: 82, mind_w: 164,
+    count_x: 6, count_y: 136, count_w: 276,
+    key_x: 15, key_y: 432, key_w: 126, key_h: 38, key_gap: 6,
+}
+
+priv fn place(s: State) -> Place { if s.tall { STANDING.clone() } else { LYING.clone() } }
+
+priv fn in_box(px: i32, py: i32, x: i32, y: i32, w: i32, h: i32) -> bool { px >= x && py >= y && px < x + w && py < y + h }
+
+/// The middle of a square in the picture.
+priv fn middle(p: Place, i: u32) -> (i32, i32) {
+    (p.x + (i % SIDE).to_i32() * p.cell + p.cell / 2, p.y + (i / SIDE).to_i32() * p.cell + p.cell / 2)
+}
+
+/// The square under the pointer.
+priv fn pointed(s: State) -> Option<u32> {
+    let p = place(s)
+    let side = SIDE.to_i32() * p.cell
+    if !in_box(s.px, s.py, p.x, p.y, side, side) { return .None }
+    let i = ((s.py - p.y) / p.cell * SIDE.to_i32() + (s.px - p.x) / p.cell).to_u32()
+    if s.m.room & bit(i) == 0 { .None } else { .Some(i) }
+}
+
+/// Where the picked thrall can go, or where any of ours can split to when none is picked.
+priv fn reach(s: State) -> u64 {
+    let empty = s.m.empty()
+    match s.picked {
+        .Some(from) => (near(bit(from)) | far(bit(from))) & empty,
+        .None => near(s.m.side[0]) & empty,
+    }
+}
+
+/// The move that a press on a square would make.
+priv fn move_to(s: State, to: u32) -> Option<Move> {
+    if reach(s) & bit(to) == 0 { return .None }
+    match s.picked {
+        .Some(from) => .Some(Move { from, to }),
+        .None => .Some(Move { from: square(near(bit(to)) & s.m.side[0]), to }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The match
+// ---------------------------------------------------------------------------
+
+priv fn start_match(mut s: State, foe: u32) {
+    s.foe = foe
+    s.m = new_match(COURT[foe].room)
+    s.screen = .Match
+    s.paused = false
+    s.mercy = COURT[foe].mercy
+    s.page = 0
+    s.quiet = 0
+    s.smile = 0.0
+    s.brow = 0.0
+    s.seed = rng_step(s.seed)
+    set_floor(mut s)
+    turn_begins(mut s)
+    speak(mut s, .Hello)
+}
+
+/// Puts what the eye sees back in step with the match.
+priv fn set_floor(mut s: State) {
+    for i in 0..SQUARES {
+        s.skin[i] = if s.m.side[0] & bit(i) != 0 { OURS } else if s.m.side[1] & bit(i) != 0 { THEIRS } else { NOBODY }
+        s.flip[i] = 0
+        s.glow[i] = 0
+    }
+    s.picked = .None
+}
+
+priv fn enter(mut s: State, beat: Beat) {
+    s.beat = beat
+    s.since = 0
+}
+
+priv fn turn_begins(mut s: State) {
+    if s.m.over {
+        enter(mut s, .Last)
+        speak(mut s, if s.m.margin() > 0 { .Loses } else { .Wins })
+        feel(mut s, if s.m.margin() > 0 { -1.0 } else { 1.0 }, if s.m.margin() > 0 { 1.0 } else { -0.4 })
+    } else if s.m.turn == 0 {
+        enter(mut s, .Yours)
+    } else {
+        begin(mut s.mind, COURT[s.foe].mind, s.m.scene(s.seed))
+        enter(mut s, .Mulling)
+    }
+}
+
+/// Sends a thrall on its way. The match itself is already past the move; the eye follows.
+priv fn launch(mut s: State, step: Move) {
+    let mover = s.m.turn
+    if mover == 0 && s.page < PAGES {
+        s.pages[s.page] = Page { m: s.m, step }
+        s.page += 1
+    }
+    s.step = step
+    s.m.make(step)
+    if step.is_jump() { s.skin[step.from] = NOBODY }
+    s.picked = .None
+    enter(mut s, .Flight)
+    if mover == 1 { remark(mut s) } else { flinch(mut s) }
+}
+
+/// Whose thrall is moving, or has just moved.
+priv fn mover(s: State) -> u8 { if s.m.side[0] & bit(s.step.to) != 0 { OURS } else { THEIRS } }
+
+/// It has landed. Whoever it touches turns, one after the other round the square.
+priv fn land(mut s: State) {
+    s.skin[s.step.to] = mover(s)
+    let n: u32 = 0
+    for k in 0u32..8 {
+        let (dx, dy) = ROUND[k]
+        let x = (s.step.to % SIDE).to_i32() + dx
+        let y = (s.step.to / SIDE).to_i32() + dy
+        if x < 0 || y < 0 || x >= SIDE.to_i32() || y >= SIDE.to_i32() { continue }
+        let i = (y * SIDE.to_i32() + x).to_u32()
+        if s.m.turned & bit(i) == 0 { continue }
+        s.flip[i] = FLIP + n * WAVE
+        n += 1
+    }
+    enter(mut s, .Wave)
+}
+
+priv const ROUND: [(i32, i32); 8] = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]
+
+priv fn turn_thralls(mut s: State) -> bool {
+    let is_busy = false
+    for i in 0..SQUARES {
+        if s.flip[i] == 0 { continue }
+        s.flip[i] -= 1
+        if s.flip[i] == FLIP / 2 { s.skin[i] = mover(s) }
+        is_busy = true
+    }
+    is_busy
+}
+
+priv fn match_tick(mut s: State) {
+    s.since += 1
+    for g in mut s.glow { if g > 0 { g -= 1 } }
+    match s.beat {
+        .Yours => your_turn(mut s),
+        .Flight => if s.since >= FLIGHT { land(mut s) },
+        .Wave => if !turn_thralls(mut s) && s.since > 8 { turn_begins(mut s) },
+        .Mulling => mull(mut s),
+        .Pointing => {
+            if s.since >= POINT {
+                let step = s.step
+                launch(mut s, step)
+            }
+        },
+        .Last => if s.since >= LAST_LOOK { s.screen = .Result },
+    }
+}
+
+/// The courtier thinks. Every square it looks at lights up for a moment.
+priv fn mull(mut s: State) {
+    let pace = COURT[s.foe].mind.pace << std.num.min(s.since / 60, 10)
+    if !s.mind.done {
+        // A slow mind goes over its few moves one at a time, for everyone to see.
+        if pace > 1 || s.since % 2 == 0 {
+            s.mind.go_on(pace)
+            let at = if s.mind.done { 0 } else { s.mind.at }
+            s.glow[s.mind.ideas[at].step.to] = 24
+        }
+        look_at(mut s, s.mind.ideas[s.mind.at % s.mind.count].step.to)
+    }
+    if s.mind.done && s.since >= MULL_MIN {
+        let .Some(step) = s.mind.best() else { return }
+        s.step = step
+        look_at(mut s, step.to)
+        enter(mut s, .Pointing)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The player's hand
+// ---------------------------------------------------------------------------
+
+priv fn your_turn(mut s: State) {
+    if s.pressed & (UP | DOWN | LEFT | RIGHT) != 0 { move_cursor(mut s) }
+    let chosen: Option<u32> = .None
+    if s.pressed & OK != 0 {
+        if s.has_cursor { chosen = .Some(s.cursor) }
+        s.has_cursor = true
+    }
+    if s.pressed & BACK != 0 { s.picked = .None }
+    if s.tapped {
+        s.has_cursor = false
+        chosen = pointed(s)
+        if chosen is .None { s.picked = .None }
+    } else if s.let_go && s.picked is .Some(from) {
+        // Dragged to where it should go.
+        if pointed(s) is .Some(to) {
+            if to != from && s.m.side[0] & bit(to) == 0 { chosen = .Some(to) }
+        }
+    }
+    let .Some(i) = chosen else { return }
+    s.cursor = i
+    if s.m.side[0] & bit(i) != 0 {
+        s.picked = if s.picked == .Some(i) { .None } else { .Some(i) }
+    } else if move_to(s, i) is .Some(step) {
+        launch(mut s, step)
+    } else {
+        s.picked = .None
+    }
+}
+
+priv fn move_cursor(mut s: State) {
+    if !s.has_cursor {
+        s.has_cursor = true
+        return
+    }
+    let x = (s.cursor % SIDE).to_i32()
+    let y = (s.cursor / SIDE).to_i32()
+    let most = SIDE.to_i32() - 1
+    if s.pressed & LEFT != 0 { x -= 1 }
+    if s.pressed & RIGHT != 0 { x += 1 }
+    if s.pressed & UP != 0 { y -= 1 }
+    if s.pressed & DOWN != 0 { y += 1 }
+    s.cursor = (std.num.clamp(y, 0, most) * (most + 1) + std.num.clamp(x, 0, most)).to_u32()
+}
+
+/// Back to before the player's last move.
+priv fn take_back(mut s: State) {
+    if s.mercy == 0 || s.page == 0 || !(s.beat is .Yours) { return }
+    s.mercy -= 1
+    s.page -= 1
+    s.m = s.pages[s.page].m
+    set_floor(mut s)
+    enter(mut s, .Yours)
+}
+
+// ---------------------------------------------------------------------------
+// Manners
+// ---------------------------------------------------------------------------
+
+priv fn speak(mut s: State, say: Say) {
+    s.say = say
+    s.pick = rnd(mut s, 6)
+    s.said = 0
+    s.quiet = 0
+}
+
+priv fn feel(mut s: State, smile: f32, brow: f32) {
+    s.to_smile = smile
+    s.to_brow = brow
+}
+
+priv fn look_at(mut s: State, i: u32) {
+    let p = place(s)
+    let (x, y) = middle(p, i)
+    let dx = (x - p.face_x - 64).to_f32()
+    let dy = (y - p.face_y - 60).to_f32()
+    let far_off = std.num.max((dx * dx + dy * dy).sqrt(), 1.0)
+    s.gaze_x += (dx / far_off - s.gaze_x) * 0.3
+    s.gaze_y += (dy / far_off - s.gaze_y) * 0.3
+}
+
+/// What the courtier says and shows about its own move.
+priv fn remark(mut s: State) {
+    let took = count(s.m.turned)
+    let ahead = count(s.m.side[1]) - count(s.m.side[0])
+    s.quiet += 1
+    feel(mut s, if took >= 2 { 1.0 } else { 0.2 }, if took >= 3 { 0.7 } else { 0.0 })
+    if took >= 4 || (took >= 2 && s.quiet >= 2) {
+        speak(mut s, .Bites)
+    } else if s.quiet >= 3 {
+        speak(mut s, if ahead > 2 { .Ahead } else if ahead < -2 { .Behind } else { .Tell })
+    }
+}
+
+/// And about the player's.
+priv fn flinch(mut s: State) {
+    let lost = count(s.m.turned)
+    feel(mut s, if lost >= 2 { -1.0 } else { 0.0 }, if lost >= 4 { 1.0 } else if lost >= 2 { -1.0 } else { 0.0 })
+    if lost >= 3 { speak(mut s, .Bitten) }
+}
+
+priv fn face_tick(mut s: State) {
+    s.said += 1
+    s.smile += (s.to_smile - s.smile) * 0.15
+    s.brow += (s.to_brow - s.brow) * 0.15
+    if s.blink > 0 { s.blink -= 1 } else if rnd(mut s, 200) == 0 { s.blink = 10 }
+    if s.beat is .Yours {
+        if pointed(s) is .Some(i) {
+            look_at(mut s, i)
+        } else if s.has_cursor {
+            look_at(mut s, s.cursor)
+        }
+    }
+}
+
+/// How many letters of the line have been spoken so far: about 40 a second.
+priv fn spoken(s: State) -> u64 { (s.said * 2 / 3).to_u64() }
+
+priv fn face_now(s: State) -> Look {
+    let line = COURT[s.foe].line(s.say, s.pick)
+    let is_talking = spoken(s) < line.len()
+    let mouth = if is_talking { 0.25 + ((s.said * 7919 >> 2) % 5).to_f32() * 0.15 } else { 0.0 }
+    let lids = if s.blink > 0 { (s.blink.to_i32() - 5).abs().to_f32() / 5.0 } else { 1.0 }
+    let time = if s.calm { 0.0 } else { s.tick.to_f32() / 60.0 }
+    let bob = if is_talking && !s.calm { mouth * 2.0 } else { sway(time, 1.6, 0.8) }
+    Look { lids, gaze_x: s.gaze_x, gaze_y: s.gaze_y, brow: s.brow, smile: s.smile, mouth, bob, time }
+}

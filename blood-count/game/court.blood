@@ -1,0 +1,268 @@
+/// The Count and his court: who they are, how each one thinks, and what they say. A new opponent is one entry here and
+/// one face in face.blood.
+namespace blood_count
+
+priv const COURTIERS: u32 = 8
+
+/// When a courtier has something to say. `Tell` is the line that gives the habit away.
+@derive(Copy, Eq)
+pub enum Say { Hello, Bites, Bitten, Ahead, Behind, Waits, Tell, Wins, Loses }
+
+/// How a courtier sounds: the pitch of the voice in Hz, how much it swings, the length of a syllable in samples, and
+/// how rough it is out of 256.
+@derive(Copy)
+pub struct Voice { pitch: u32, swing: u32, pace: u32, rough: u32 }
+
+pub struct Courtier {
+    name: str
+    title: str
+    mind: Mind
+    /// The room it receives in, and how many moves it lets you take back.
+    room: u64
+    salon: str
+    mercy: u32
+    /// The colour of its thralls, and of the wall behind it.
+    color: u32
+    wall: u32
+    voice: Voice
+    /// What the butler whispers after the first, the second and the third defeat. The last one says it outright.
+    whispers: [str; 3]
+    hello: str
+    bites: [str; 3]
+    bitten: [str; 3]
+    ahead: [str; 2]
+    behind: [str; 2]
+    waits: [str; 2]
+    tells: [str; 3]
+    wins: str
+    loses: str
+}
+
+pub fn Courtier.line(c: Courtier, say: Say, pick: u32) -> str {
+    match say {
+        .Hello => c.hello.clone(),
+        .Bites => c.bites[pick % 3].clone(),
+        .Bitten => c.bitten[pick % 3].clone(),
+        .Ahead => c.ahead[pick % 2].clone(),
+        .Behind => c.behind[pick % 2].clone(),
+        .Waits => c.waits[pick % 2].clone(),
+        .Tell => c.tells[pick % 3].clone(),
+        .Wins => c.wins.clone(),
+        .Loses => c.loses.clone(),
+    }
+}
+
+priv const GRUBB: Courtier = Courtier {
+    name: "Grubb"
+    title: "The Footman"
+    mind: Mind { habit: .Grounded, depth: 1, pace: 1, open: 120 }
+    room: HALL
+    salon: "The Great Hall"
+    mercy: 3
+    color: rgb(164, 204, 120)
+    wall: rgb(52, 58, 44)
+    voice: Voice { pitch: 82, swing: 8, pace: 5200, rough: 110 }
+    whispers: [
+        "He walks as if the floor were made of glass.",
+        "Look at his knees when you are two squares away.",
+        "He never jumps, and he likes a wall at his back. Keep two squares away and take the middle.",
+    ]
+    hello: "Evening. Wipe your feet. Then we play."
+    bites: ["Got you. Slowly.", "That one is with me now.", "Mind the step."]
+    bitten: ["Oi.", "I had just polished those.", "Fair enough."]
+    ahead: ["Am I winning? Do not tell the master.", "Still standing."]
+    behind: ["The master will not like this.", "I only open the door here."]
+    waits: ["No rush. I never do.", "The clock is only for show."]
+    tells: [
+        "Too far for me. My knees.",
+        "I saw it. My knees did not.",
+        "I do not jump, sir. Not since the stairs.",
+    ]
+    wins: "Nobody told me I could win."
+    loses: "Up the stairs, then. They are waiting for you."
+}
+
+priv const MORSEL: Courtier = Courtier {
+    name: "Lady Morsel"
+    title: "The Appetite"
+    mind: Mind { depth: 1, pace: 1 }
+    room: DINING
+    salon: "The Dining Room"
+    mercy: 3
+    color: rgb(250, 212, 104)
+    wall: rgb(88, 44, 40)
+    voice: Voice { pitch: 300, swing: 60, pace: 3000, rough: 20 }
+    whispers: [
+        "She never leaves food on the table.",
+        "Her eyes are on the plate, never on you.",
+        "She takes the most she can get now. Leave bait where you can take back more.",
+    ]
+    hello: "Is that all you brought? I had better start at once."
+    bites: ["Mmm. Seconds!", "All of them? Do not mind if I do.", "One bite each."]
+    bitten: ["I was not finished with those!", "My plate!", "Rude."]
+    ahead: ["I may need a bigger table.", "You look thin, dear."]
+    behind: ["Who is eating all my thralls?", "This is a very small portion."]
+    waits: ["Do hurry. It is getting cold.", "I could eat while you think."]
+    tells: ["The big plate first. Always.", "Next course? What next course?", "Worth it, whatever it was."]
+    wins: "Delicious. Is there more of you?"
+    loses: "I should have looked past my plate."
+}
+
+priv const SABRE: Courtier = Courtier {
+    name: "Dame Sabre"
+    title: "The Leap"
+    mind: Mind { habit: .Leaper, depth: 3, pace: 40 }
+    room: FENCING
+    salon: "The Fencing Room"
+    mercy: 3
+    color: rgb(120, 214, 236)
+    wall: rgb(30, 50, 74)
+    voice: Voice { pitch: 236, swing: 40, pace: 2300, rough: 50 }
+    whispers: [
+        "She would rather die than stand still.",
+        "Count what she leaves behind when she lands.",
+        "She always leaps when a leap can bite. Every leap leaves a hole. Walk in through it.",
+    ]
+    hello: "On guard! No, higher. You will not last."
+    bites: ["Touch!", "Two steps, one lunge.", "You blinked."]
+    bitten: ["A scratch.", "You fight like a cook.", "Lucky."]
+    ahead: ["Shall I use the other hand?", "Yield. It suits you."]
+    behind: ["Good. I was getting bored.", "Now it is a duel."]
+    waits: ["Move! My blade is falling asleep.", "Hesitation is a kind of answer."]
+    tells: ["Why walk when you can fly?", "Hup!", "I never look behind me."]
+    wins: "Pick up your sword. And your pride."
+    loses: "I left the door open, did I?"
+}
+
+priv const VANE: Courtier = Courtier {
+    name: "Sir Vane"
+    title: "The Reflection"
+    mind: Mind { habit: .Mirror, depth: 2, pace: 4 }
+    room: MIRRORS
+    salon: "The Mirror Gallery"
+    mercy: 2
+    color: rgb(176, 196, 255)
+    wall: rgb(48, 48, 84)
+    voice: Voice { pitch: 158, swing: 34, pace: 3900, rough: 10 }
+    whispers: [
+        "A vampire has no reflection. He is still looking for his.",
+        "Move on the left and watch the right.",
+        "He copies you across the middle column. Play beside it, where the copy costs him.",
+    ]
+    hello: "At last, somebody who will show me what I look like."
+    bites: ["I wear them better.", "They match my eyes.", "Reflected glory."]
+    bitten: ["You have ruined the picture.", "Not the face!", "That was not in the mirror."]
+    ahead: ["One of us is beautiful tonight.", "I would watch me too."]
+    behind: ["This is not my good side.", "Is that how I look?"]
+    waits: ["Go on. I shall do the same.", "I am listening to my cheekbones."]
+    tells: ["Snap.", "As you do, so do I.", "That is just what I would have done."]
+    wins: "You were a fine mirror. A little cracked."
+    loses: "Then I must look dreadful."
+}
+
+priv const HUNTSMAN: Courtier = Courtier {
+    name: "The Huntsman"
+    title: "The One Eye"
+    mind: Mind { habit: .OneEyed, depth: 3, pace: 40 }
+    room: TROPHIES
+    salon: "The Trophy Room"
+    mercy: 2
+    color: rgb(240, 160, 84)
+    wall: rgb(40, 56, 44)
+    voice: Voice { pitch: 104, swing: 14, pace: 3300, rough: 140 }
+    whispers: [
+        "He keeps his head turned to one side.",
+        "The patch is on your left.",
+        "He does not see the two columns on the left. Whatever stands there is safe.",
+    ]
+    hello: "I track by smell. You smell nervous."
+    bites: ["Bagged.", "Clean shot.", "One more for the wall."]
+    bitten: ["Where did that come from?", "Something bit me.", "Hm. Wind."]
+    ahead: ["You run well. In circles.", "I can hear your heart."]
+    behind: ["The game is up to something.", "I have lost the trail."]
+    waits: ["I once waited nine winters for a hare.", "Breathe. I shall hear it."]
+    tells: ["Did something move over there?", "My good eye says all is well.", "Quiet on that side. Too quiet."]
+    wins: "You will look well over the fireplace."
+    loses: "Came from my blind side. They always do."
+}
+
+priv const OLD_COUNT: Courtier = Courtier {
+    name: "The Old Count"
+    title: "The Sleeper"
+    mind: Mind { habit: .Drowsy, depth: 3, pace: 30, open: 12 }
+    room: CRYPT
+    salon: "The Crypt"
+    mercy: 1
+    color: rgb(200, 206, 196)
+    wall: rgb(44, 44, 52)
+    voice: Voice { pitch: 120, swing: 44, pace: 5000, rough: 180 }
+    whispers: [
+        "He was the Count before the Count. It tired him.",
+        "Watch his eyelids. They get heavier with every move.",
+        "He sees less with every move, until you turn five at once and wake him. Take small bites.",
+    ]
+    hello: "Eh? Is it night already? Sit. I shall beat you and go back to bed."
+    bites: ["Heh. Still got teeth. Somewhere.", "In my day we took ten.", "Mine. Where are my glasses?"]
+    bitten: ["Eh? Who?", "Get off my lawn!", "That tickled."]
+    ahead: ["I won this castle in a game. Or a war.", "You remind me of a turnip."]
+    behind: ["Wake me when I am winning.", "I am only resting my eyes."]
+    waits: ["Zzz. Eh? Your move.", "Is it still your turn, or have I died?"]
+    tells: ["Zzz...", "Just five more centuries...", "Mm. Yes. Very good. Zzz."]
+    wins: "There. Now put out the candle."
+    loses: "Did I lose? I dreamt I was winning."
+}
+
+priv const COUNTESS: Courtier = Courtier {
+    name: "The Countess"
+    title: "The Grudge"
+    mind: Mind { habit: .Grudge, depth: 3, pace: 40 }
+    room: BOUDOIR
+    salon: "The Boudoir"
+    mercy: 1
+    color: rgb(214, 160, 255)
+    wall: rgb(60, 40, 92)
+    voice: Voice { pitch: 205, swing: 24, pace: 3700, rough: 30 }
+    whispers: [
+        "She has never forgiven anyone.",
+        "Take something from her and she forgets the rest of the room.",
+        "She must strike back where you last bit. Bite somewhere cheap, then play where it matters.",
+    ]
+    hello: "You may bow. Then you may lose."
+    bites: ["I believe those were yours.", "Kneel. All of you.", "Consider us even. Almost."]
+    bitten: ["You will regret that one.", "I never forget a face.", "How dare you."]
+    ahead: ["You are boring me.", "Is this your best dress?"]
+    behind: ["I am making a list.", "Enjoy it while it lasts."]
+    waits: ["I have centuries. You do not.", "Take your time. I shall take the rest."]
+    tells: ["That was mine. It is mine again.", "Nobody takes from me.", "First, my revenge."]
+    wins: "Remember this. I certainly will."
+    loses: "I looked back once too often."
+}
+
+priv const COUNT: Courtier = Courtier {
+    name: "The Count"
+    title: "Lord of the House"
+    mind: Mind { habit: .Proud, depth: 4, pace: 1000, open: 18 }
+    room: HALL
+    salon: "The Great Hall, at midnight"
+    mercy: 0
+    color: rgb(242, 236, 220)
+    wall: rgb(64, 14, 30)
+    voice: Voice { pitch: 96, swing: 12, pace: 4300, rough: 70 }
+    whispers: [
+        "He cannot sleep unless the numbers are his.",
+        "Watch what he does when he is three behind.",
+        "When he trails by three or more he stops thinking and grabs. Get ahead, and leave him something to grab.",
+    ]
+    hello: "Welcome. I have already counted you."
+    bites: ["That makes them mine.", "I counted them before you moved.", "Every drop is accounted for."]
+    bitten: ["A rounding error.", "Give those back.", "I shall remember the sum."]
+    ahead: ["The count is in my favour. It usually is.", "You are becoming a small number."]
+    behind: ["I do not come second.", "The number is wrong. Correct it."]
+    waits: ["I know what you will do. I am waiting for you to know it.", "Dawn is hours away."]
+    tells: ["I do not trail. Not for one move.", "Give me those. All of them. Now!", "The lead is mine!"]
+    wins: "And that is the final count."
+    loses: "Count again. Count again!"
+}
+
+/// From the front door to the top of the stairs.
+priv const COURT: [Courtier; 8] = [GRUBB, MORSEL, SABRE, VANE, HUNTSMAN, OLD_COUNT, COUNTESS, COUNT]

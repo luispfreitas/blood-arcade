@@ -1,0 +1,280 @@
+/// The faces. Each is drawn on a field 128 wide and 136 high, at any size, from flat shapes: first the shape, then
+/// its shadow, which only falls on the shape's own colour.
+namespace blood_count
+
+/// What a face is doing.
+@derive(Copy)
+pub struct Look {
+    /// How open the eyes are, 0 to 1.
+    lids: f32 = 1.0
+    /// Where they look, -1 to 1 each way.
+    gaze_x: f32 = 0.0
+    gaze_y: f32 = 0.0
+    /// -1 is a frown, 1 is raised.
+    brow: f32 = 0.0
+    /// -1 is a sulk, 1 is a grin.
+    smile: f32 = 0.0
+    /// How far the mouth is open, 0 to 1.
+    mouth: f32 = 0.0
+    /// How far the head has sunk or risen, in units.
+    bob: f32 = 0.0
+    /// Slow time, for what moves by itself. It stands still with reduced motion.
+    time: f32 = 0.0
+}
+
+priv const INK: u32 = rgb(22, 10, 28)
+priv const BONE: u32 = rgb(246, 238, 220)
+priv const EYE: u32 = rgb(255, 250, 236)
+
+/// One eye: white, iris, pupil and lid. The lid has the colour of the skin around it.
+priv fn eye(mut frame: [u32], p: Pen, x: f32, y: f32, r: f32, iris: u32, lid: u32, look: Look) {
+    let h = r * 0.78
+    p.oval(mut frame, x, y, r + 1.6, h + 1.6, INK)
+    p.oval(mut frame, x, y, r, h, EYE)
+    let gx = x + look.gaze_x * r * 0.42
+    let gy = y + look.gaze_y * h * 0.34
+    let white = p.only(EYE)
+    white.oval(mut frame, gx, gy, r * 0.52, r * 0.52, iris)
+    p.only(iris).oval(mut frame, gx, gy, r * 0.27, r * 0.3, INK)
+    white.oval(mut frame, x, y - h * 1.2, r, h * 0.5, rgb(206, 196, 190))
+    p.oval(mut frame, gx - r * 0.2, gy - r * 0.22, r * 0.13, r * 0.13, EYE)
+    if look.lids < 0.98 {
+        // The lid comes down over the eye from above; the line under it is its edge.
+        let down = h * 2.0 * (1.0 - look.lids)
+        let cut = p.inside(0, 0, 100000, edge(p.y + (y - h + down) * p.k))
+        cut.oval(mut frame, x, y, r + 1.6, h + 1.6, lid)
+        let low = y - h + down
+        let d = std.num.clamp((low - y) / (h + 1.6), -1.0, 1.0)
+        let half = (r + 1.6) * (1.0 - d * d).sqrt()
+        p.line(mut frame, x - half, low, x + half, low, 2.0, INK)
+    }
+}
+
+/// An eyebrow over an eye: `side` is -1 for the one on the left, and the inner end drops with a frown.
+priv fn brow(mut frame: [u32], p: Pen, x: f32, y: f32, w: f32, t: f32, side: f32, look: Look, c: u32) {
+    let lift = -look.brow * 3.0
+    let inner = x - side * w
+    let outer = x + side * w
+    let drop = if look.brow < 0.0 { -look.brow * 5.0 } else { -look.brow * 2.0 }
+    p.shape(mut frame, [
+        inner, y + lift + drop - t * 0.5,
+        x, y + lift - t,
+        outer, y + lift + 1.0,
+        x, y + lift + t * 0.35,
+        inner, y + lift + drop + t * 0.6,
+    ], c)
+}
+
+/// A mouth `w` wide to each side. Open, it shows what is inside and two fangs.
+priv fn mouth(mut frame: [u32], p: Pen, x: f32, y: f32, w: f32, fang: f32, look: Look, lips: u32) {
+    let bow = look.smile * w * 0.34
+    let gap = look.mouth * w * 0.85
+    if gap < 1.0 {
+        p.curve(mut frame, x - w, y - bow * 0.6, x + w, y - bow * 0.6, bow, 2.4, INK)
+        p.curve(mut frame, x - w * 0.5, y + 4.0, x + w * 0.5, y + 4.0, bow * 0.3, 1.8, lips)
+        if look.smile > 0.1 {
+            p.shape(mut frame, [x - w * 0.6, y, x - w * 0.36, y + bow * 0.3, x - w * 0.46, y + fang], BONE)
+            p.shape(mut frame, [x + w * 0.6, y, x + w * 0.36, y + bow * 0.3, x + w * 0.46, y + fang], BONE)
+        }
+        return
+    }
+    let side = y - bow * 0.6
+    p.shape(mut frame, [
+        x - w - 2.0, side - 1.0, x - w * 0.5, y + bow * 0.2 - 2.4, x, y + bow * 0.4 - 1.0, x + w * 0.5, y + bow * 0.2 - 2.4,
+        x + w + 2.0, side - 1.0, x + w * 0.6, y + bow * 0.7 + gap * 0.85, x, y + bow + gap + 3.0, x - w * 0.6, y + bow * 0.7 + gap * 0.85,
+    ], lips)
+    let inside = rgb(74, 10, 26)
+    p.shape(mut frame, [
+        x - w, side, x - w * 0.5, y + bow * 0.2, x, y + bow * 0.4 + 0.6, x + w * 0.5, y + bow * 0.2,
+        x + w, side, x + w * 0.56, y + bow * 0.7 + gap * 0.7, x, y + bow + gap, x - w * 0.56, y + bow * 0.7 + gap * 0.7,
+    ], inside)
+    p.only(inside).oval(mut frame, x, y + bow + gap + 2.0, w * 0.5, gap * 0.45, rgb(206, 70, 86))
+    let t = std.num.min(fang, gap + 2.0)
+    p.shape(mut frame, [x - w * 0.62, y + bow * 0.1, x - w * 0.34, y + bow * 0.26, x - w * 0.46, y + bow * 0.2 + t], BONE)
+    p.shape(mut frame, [x + w * 0.62, y + bow * 0.1, x + w * 0.34, y + bow * 0.26, x + w * 0.46, y + bow * 0.2 + t], BONE)
+}
+
+/// The nearest a few sine waves get to breathing.
+priv fn sway(time: f32, speed: f32, size: f32) -> f32 { (time * speed).sin() * size }
+
+priv fn draw_face(mut frame: [u32], p: Pen, who: u32, look: Look) {
+    match who {
+        1 => lady_morsel(mut frame, p, look),
+        6 => the_countess(mut frame, p, look),
+        _ => the_count(mut frame, p, look),
+    }
+}
+
+/// Round as a pudding, under a wig as tall as a cake with a cherry on top.
+priv fn lady_morsel(mut frame: [u32], p: Pen, look: Look) {
+    let skin = rgb(244, 196, 176)
+    let shade = rgb(216, 150, 142)
+    let wig = rgb(250, 232, 236)
+    let curl = rgb(222, 190, 206)
+    let gown = rgb(190, 60, 88)
+    // Shoulders and a lace collar.
+    p.oval(mut frame, 64.0, 146.0, 62.0, 34.0, gown)
+    p.only(gown).oval(mut frame, 84.0, 156.0, 50.0, 34.0, darker(gown, 90))
+    for i in 0u32..9 {
+        let x = 16.0 + i.to_f32() * 12.0
+        let y = 122.0 - (x - 64.0) * (x - 64.0) * 0.004
+        p.oval(mut frame, x, y + 2.0, 8.0, 8.0, curl)
+        p.oval(mut frame, x, y, 7.0, 7.0, BONE)
+    }
+    let h = p.at(0.0, look.bob, 1.0)
+    // The wig, three layers.
+    let wobble = sway(look.time, 1.3, 1.2)
+    h.oval(mut frame, 64.0, 58.0, 50.0, 46.0, curl)
+    h.oval(mut frame, 62.0, 56.0, 48.0, 44.0, wig)
+    h.oval(mut frame, 64.0 + wobble * 0.5, 25.0, 34.0, 18.0, curl)
+    h.oval(mut frame, 62.0 + wobble * 0.5, 23.0, 33.0, 17.0, wig)
+    h.oval(mut frame, 64.0 + wobble, 9.0, 20.0, 11.0, curl)
+    h.oval(mut frame, 62.5 + wobble, 7.5, 19.0, 10.0, wig)
+    for i in 0u32..5 {
+        let x = 34.0 + i.to_f32() * 15.0
+        h.only(wig).curve(mut frame, x - 6.0, 30.0, x + 6.0, 27.0, -5.0, 2.0, curl)
+    }
+    h.oval(mut frame, 64.0 + wobble * 1.4, -4.0, 6.5, 6.5, rgb(196, 20, 50))
+    h.oval(mut frame, 62.0 + wobble * 1.4, -6.0, 2.0, 2.0, rgb(255, 170, 180))
+    // Curls beside the face.
+    for i in 0u32..3 {
+        let y = 66.0 + i.to_f32() * 15.0
+        for x in [15.0f32, 113.0] {
+            h.oval(mut frame, x + 1.5, y + 1.5, 10.5, 9.0, curl)
+            h.oval(mut frame, x, y, 10.0, 8.5, wig)
+            h.oval(mut frame, x, y, 4.0, 3.0, curl)
+        }
+    }
+    // A face, and the chin under it.
+    h.oval(mut frame, 64.0, 104.0, 34.0, 20.0, shade)
+    h.oval(mut frame, 64.0, 74.0, 42.0, 40.0, skin)
+    h.only(skin).oval(mut frame, 64.0, 34.0, 44.0, 12.0, shade)
+    h.oval(mut frame, 64.0, 111.0, 18.0, 5.0, skin)
+    h.oval(mut frame, 34.0, 86.0, 10.0, 7.0, rgb(238, 128, 132))
+    h.oval(mut frame, 94.0, 86.0, 10.0, 7.0, rgb(238, 128, 132))
+    eye(mut frame, h, 46.0, 68.0, 9.0, rgb(150, 86, 30), rgb(206, 150, 190), look)
+    eye(mut frame, h, 82.0, 68.0, 9.0, rgb(150, 86, 30), rgb(206, 150, 190), look)
+    brow(mut frame, h, 46.0, 52.0, 9.0, 3.0, -1.0, look, rgb(120, 70, 74))
+    brow(mut frame, h, 82.0, 52.0, 9.0, 3.0, 1.0, look, rgb(120, 70, 74))
+    h.oval(mut frame, 64.0, 82.0, 5.0, 4.0, shade)
+    h.oval(mut frame, 63.0, 80.5, 4.0, 3.4, lighter(skin, 90))
+    h.oval(mut frame, 88.0, 98.0, 1.6, 1.6, INK)
+    mouth(mut frame, h, 64.0, 94.0, 13.0, 6.0, look, rgb(206, 30, 60))
+}
+
+/// Nothing out of place: hair like a black flame, a tiara, half-closed eyes and a ruby at the throat.
+priv fn the_countess(mut frame: [u32], p: Pen, look: Look) {
+    let skin = rgb(232, 220, 236)
+    let shade = rgb(184, 164, 204)
+    let hair = rgb(36, 20, 52)
+    let sheen = rgb(84, 58, 116)
+    let gown = rgb(82, 34, 116)
+    p.shape(mut frame, [4.0, 140.0, 14.0, 122.0, 48.0, 114.0, 80.0, 114.0, 114.0, 122.0, 124.0, 140.0], gown)
+    p.only(gown).shape(mut frame, [80.0, 110.0, 128.0, 110.0, 128.0, 140.0, 92.0, 140.0], darker(gown, 90))
+    // Bare shoulders and a long neck.
+    p.shape(mut frame, [26.0, 126.0, 52.0, 112.0, 76.0, 112.0, 102.0, 126.0, 64.0, 138.0], skin)
+    p.shape(mut frame, [53.0, 86.0, 75.0, 86.0, 78.0, 118.0, 50.0, 118.0], skin)
+    p.only(skin).shape(mut frame, [66.0, 92.0, 80.0, 86.0, 80.0, 122.0, 70.0, 120.0], shade)
+    p.box_at(mut frame, 50.5, 108.0, 27.0, 5.0, INK)
+    p.oval(mut frame, 64.0, 114.0, 5.0, 6.0, rgb(150, 8, 34))
+    p.oval(mut frame, 62.8, 112.4, 1.8, 2.2, rgb(255, 120, 130))
+    let h = p.at(0.0, look.bob, 1.0)
+    // Hair swept up high.
+    h.shape(mut frame, [
+        22.0, 66.0, 18.0, 40.0, 26.0, 16.0, 46.0, -2.0, 60.0, -10.0, 78.0, -8.0, 96.0, 4.0, 108.0, 24.0,
+        110.0, 48.0, 104.0, 70.0, 92.0, 82.0, 36.0, 82.0,
+    ], hair)
+    let shine = h.only(hair)
+    shine.curve(mut frame, 28.0, 56.0, 58.0, 4.0, -10.0, 5.0, sheen)
+    shine.curve(mut frame, 100.0, 56.0, 76.0, 4.0, -8.0, 4.0, sheen)
+    // One white streak.
+    shine.curve(mut frame, 44.0, 44.0, 66.0, -6.0, -8.0, 5.0, rgb(226, 220, 240))
+    // The face, narrow, with a small chin.
+    h.shape(mut frame, [
+        36.0, 46.0, 44.0, 32.0, 64.0, 26.0, 84.0, 32.0, 92.0, 46.0, 91.0, 66.0, 84.0, 82.0, 72.0, 96.0,
+        64.0, 99.0, 56.0, 96.0, 44.0, 82.0, 37.0, 66.0,
+    ], skin)
+    h.only(skin).shape(mut frame, [92.0, 40.0, 92.0, 80.0, 70.0, 100.0, 78.0, 82.0, 84.0, 62.0], shade)
+    h.only(skin).shape(mut frame, [36.0, 60.0, 46.0, 80.0, 40.0, 82.0], shade)
+    // The hairline comes to a point.
+    h.shape(mut frame, [34.0, 50.0, 40.0, 30.0, 64.0, 20.0, 88.0, 30.0, 94.0, 50.0, 82.0, 38.0, 64.0, 42.0, 46.0, 38.0], hair)
+    // A tiara with three stones.
+    let gold = rgb(240, 200, 110)
+    h.shape(mut frame, [
+        34.0, 32.0, 42.0, 12.0, 50.0, 24.0, 64.0, 2.0, 78.0, 24.0, 86.0, 12.0, 94.0, 32.0, 78.0, 29.0, 64.0, 28.0, 50.0, 29.0,
+    ], gold)
+    h.only(gold).shape(mut frame, [64.0, 28.0, 94.0, 32.0, 86.0, 12.0, 78.0, 24.0], rgb(196, 146, 70))
+    h.oval(mut frame, 64.0, 17.0, 3.4, 4.6, rgb(210, 20, 60))
+    h.oval(mut frame, 42.0, 23.0, 2.2, 3.0, rgb(190, 130, 255))
+    h.oval(mut frame, 86.0, 23.0, 2.2, 3.0, rgb(190, 130, 255))
+    // Her eyes never open all the way.
+    let heavy = Look { lids: look.lids * 0.74, ..look }
+    let lid = rgb(150, 104, 178)
+    eye(mut frame, h, 50.0, 60.0, 8.0, rgb(160, 40, 200), lid, heavy)
+    eye(mut frame, h, 78.0, 60.0, 8.0, rgb(160, 40, 200), lid, heavy)
+    h.line(mut frame, 42.0, 60.0, 37.0, 55.0, 2.0, INK)
+    h.line(mut frame, 86.0, 60.0, 91.0, 55.0, 2.0, INK)
+    brow(mut frame, h, 49.0, 47.0, 10.0, 2.4, -1.0, look, hair)
+    brow(mut frame, h, 79.0, 47.0, 10.0, 2.4, 1.0, look, hair)
+    h.line(mut frame, 65.0, 64.0, 67.0, 74.0, 1.6, shade)
+    h.line(mut frame, 67.0, 75.0, 62.0, 76.0, 1.6, darker(shade, 60))
+    mouth(mut frame, h, 64.0, 84.0, 9.0, 6.0, look, rgb(170, 10, 50))
+    // Earrings.
+    let swing = sway(look.time, 1.1, 1.5)
+    for x in [35.0f32, 93.0] {
+        h.line(mut frame, x, 70.0, x + swing, 80.0, 1.2, gold)
+        h.oval(mut frame, x + swing, 82.0, 2.6, 3.6, rgb(210, 20, 60))
+    }
+}
+
+/// A long white face between the wings of a collar, lit from below as if by one candle.
+priv fn the_count(mut frame: [u32], p: Pen, look: Look) {
+    let skin = rgb(226, 224, 214)
+    let shade = rgb(164, 158, 168)
+    let hair = rgb(24, 16, 30)
+    let cloak = rgb(30, 14, 32)
+    let lining = rgb(176, 18, 42)
+    // The collar stands higher than his ears.
+    p.shape(mut frame, [-4.0, 140.0, 0.0, 116.0, 10.0, 84.0, 4.0, 34.0, 34.0, 70.0, 46.0, 120.0, 64.0, 140.0], cloak)
+    p.shape(mut frame, [132.0, 140.0, 128.0, 116.0, 118.0, 84.0, 124.0, 34.0, 94.0, 70.0, 82.0, 120.0, 64.0, 140.0], cloak)
+    p.shape(mut frame, [12.0, 112.0, 16.0, 84.0, 9.0, 46.0, 34.0, 76.0, 48.0, 124.0, 40.0, 132.0], lining)
+    p.shape(mut frame, [116.0, 112.0, 112.0, 84.0, 119.0, 46.0, 94.0, 76.0, 80.0, 124.0, 88.0, 132.0], lining)
+    p.only(lining).shape(mut frame, [30.0, 70.0, 36.0, 76.0, 50.0, 126.0, 42.0, 126.0], darker(lining, 110))
+    p.only(lining).shape(mut frame, [98.0, 70.0, 92.0, 76.0, 78.0, 126.0, 86.0, 126.0], darker(lining, 110))
+    p.shape(mut frame, [44.0, 140.0, 52.0, 108.0, 76.0, 108.0, 84.0, 140.0], rgb(244, 240, 232))
+    p.shape(mut frame, [54.0, 116.0, 64.0, 121.0, 74.0, 116.0, 74.0, 128.0, 64.0, 123.0, 54.0, 128.0], INK)
+    // The order he gave himself.
+    p.oval(mut frame, 64.0, 134.0, 6.0, 6.0, rgb(236, 190, 90))
+    p.oval(mut frame, 64.0, 134.0, 3.4, 3.4, rgb(180, 14, 40))
+    let h = p.at(0.0, look.bob, 1.0)
+    // Pointed ears.
+    for side in [-1.0f32, 1.0] {
+        let x = 64.0 + side * 34.0
+        h.shape(mut frame, [x, 54.0, x + side * 13.0, 38.0, x + side * 9.0, 62.0, x - side * 2.0, 76.0], shade)
+        h.shape(mut frame, [x + side * 2.0, 56.0, x + side * 9.0, 46.0, x + side * 6.0, 62.0], rgb(206, 150, 160))
+    }
+    h.shape(mut frame, [
+        28.0, 52.0, 30.0, 24.0, 44.0, 6.0, 64.0, 0.0, 84.0, 6.0, 98.0, 24.0, 100.0, 52.0, 94.0, 66.0, 34.0, 66.0,
+    ], hair)
+    h.only(hair).curve(mut frame, 34.0, 40.0, 62.0, 4.0, -8.0, 4.0, rgb(78, 66, 100))
+    h.only(hair).curve(mut frame, 94.0, 40.0, 70.0, 4.0, -7.0, 3.0, rgb(78, 66, 100))
+    h.shape(mut frame, [
+        32.0, 48.0, 36.0, 30.0, 64.0, 22.0, 92.0, 30.0, 96.0, 48.0, 93.0, 72.0, 84.0, 92.0, 74.0, 110.0,
+        64.0, 115.0, 54.0, 110.0, 44.0, 92.0, 35.0, 72.0,
+    ], skin)
+    // Hollow cheeks and the dark round his eyes.
+    let face = h.only(skin)
+    face.shape(mut frame, [34.0, 66.0, 46.0, 80.0, 50.0, 100.0, 40.0, 88.0], shade)
+    face.shape(mut frame, [94.0, 66.0, 82.0, 80.0, 78.0, 100.0, 88.0, 88.0], shade)
+    face.oval(mut frame, 49.0, 58.0, 13.0, 11.0, shade)
+    face.oval(mut frame, 79.0, 58.0, 13.0, 11.0, shade)
+    // The widow's peak.
+    h.shape(mut frame, [30.0, 54.0, 32.0, 28.0, 64.0, 12.0, 96.0, 28.0, 98.0, 54.0, 90.0, 38.0, 74.0, 30.0, 64.0, 46.0, 54.0, 30.0, 38.0, 38.0], hair)
+    eye(mut frame, h, 49.0, 59.0, 8.0, rgb(214, 16, 36), shade, Look { lids: look.lids * 0.86, ..look })
+    eye(mut frame, h, 79.0, 59.0, 8.0, rgb(214, 16, 36), shade, Look { lids: look.lids * 0.86, ..look })
+    brow(mut frame, h, 48.0, 47.0, 12.0, 4.0, -1.0, Look { brow: look.brow - 0.35, ..look }, hair)
+    brow(mut frame, h, 80.0, 47.0, 12.0, 4.0, 1.0, Look { brow: look.brow - 0.35, ..look }, hair)
+    h.shape(mut frame, [62.0, 58.0, 66.0, 58.0, 71.0, 80.0, 64.0, 84.0, 60.0, 80.0], shade)
+    h.shape(mut frame, [61.0, 58.0, 64.0, 58.0, 65.0, 80.0, 59.0, 79.0], lighter(skin, 120))
+    mouth(mut frame, h, 64.0, 94.0, 12.0, 9.0, look, rgb(140, 20, 44))
+}

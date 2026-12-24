@@ -1,0 +1,129 @@
+/// Everything the game remembers between two ticks, and the numbers that set its rhythm.
+namespace blood_count
+
+/// The picture is 512x288 lying down and 288x512 standing up: the same number of pixels.
+priv const LONG: i32 = 512
+priv const SHORT: i32 = 288
+priv const PIXELS: u64 = 147456
+/// The most sound a tick can make: 547 frames of two channels.
+priv const SAMPLES: u64 = 2048
+
+// Buttons, one bit each. They act when they go down.
+priv const UP: u32 = 1
+priv const DOWN: u32 = 2
+priv const LEFT: u32 = 4
+priv const RIGHT: u32 = 8
+priv const OK: u32 = 16
+priv const BACK: u32 = 32
+priv const PAUSE: u32 = 64
+priv const UNDO: u32 = 128
+priv const MUTE: u32 = 256
+
+// How long things take, in ticks of a sixtieth of a second.
+priv const FLIGHT: u32 = 16
+priv const FLIP: u32 = 16
+/// Between one thrall turning and the next.
+priv const WAVE: u32 = 6
+/// A courtier thinks at least this long, and twice as fast after every second of it.
+priv const MULL_MIN: u32 = 50
+/// It points at its move this long before making it.
+priv const POINT: u32 = 22
+priv const LAST_LOOK: u32 = 80
+
+/// The mover, or nobody.
+priv const NOBODY: u8 = 0
+priv const OURS: u8 = 1
+priv const THEIRS: u8 = 2
+
+/// Moves of the player that can be taken back and gone over afterwards.
+priv const PAGES: u32 = 96
+
+@derive(Copy, Eq)
+pub enum Screen { Title, Match, Result }
+
+@derive(Copy, Eq)
+pub enum Beat { Yours, Flight, Wave, Mulling, Pointing, Last }
+
+/// Who is playing with what, so that the words on the screen name the right buttons.
+@derive(Copy, Eq)
+pub enum Hands { Keys, Pad, Touch }
+
+/// One of the player's moves, with the floor as it was before.
+@derive(Copy)
+pub struct Page { m: Match, step: Move }
+
+pub struct State {
+    seed: u32
+    rng: u32
+    tick: u32 = 0
+    /// Standing up, reduced motion, what the player holds, and silence.
+    tall: bool = false
+    calm: bool = false
+    hands: Hands = .Keys
+    muted: bool = false
+
+    held: u32 = 0
+    pressed: u32 = 0
+    /// The pointer, in pixels of the picture; -1 when there is none. `tapped` is true in the tick it goes down, and
+    /// `let_go` in the tick it comes up.
+    px: i32 = -1
+    py: i32 = -1
+    touching: bool = false
+    tapped: bool = false
+    let_go: bool = false
+
+    screen: Screen = .Title
+    paused: bool = false
+    choice: u32 = 0
+
+    foe: u32 = 0
+    m: Match
+    beat: Beat = .Yours
+    /// Ticks since the beat began.
+    since: u32 = 0
+    step: Move = Move {}
+    mind: Think = Think {}
+    /// What stands on each square to the eye. It lags behind `m` while things move.
+    skin: [u8; 49] = [0; 49]
+    /// Ticks until a thrall has finished turning; it waits while this is more than FLIP.
+    flip: [u32; 49] = [0; 49]
+    /// How recently the courtier looked at each square.
+    glow: [u32; 49] = [0; 49]
+    picked: Option<u32> = .None
+    /// The square under the keyboard's or the gamepad's cursor, and whether it shows.
+    cursor: u32 = 24
+    has_cursor: bool = false
+    mercy: u32 = 0
+    pages: [Page; 96]
+    page: u32 = 0
+
+    // The courtier's face and tongue.
+    say: Say = .Hello
+    pick: u32 = 0
+    said: u32 = 0
+    /// Moves since it last spoke up.
+    quiet: u32 = 0
+    smile: f32 = 0.0
+    brow: f32 = 0.0
+    gaze_x: f32 = 0.0
+    gaze_y: f32 = 0.0
+    /// What the face is moving towards.
+    to_smile: f32 = 0.0
+    to_brow: f32 = 0.0
+    blink: u32 = 0
+}
+
+priv fn new_state(seed: u32) -> State {
+    let m = new_match(ALL)
+    State { seed, rng: stir(seed), m, pages: [Page { m, step: Move {} }; 96] }
+}
+
+pub fn State.wide(s: State) -> i32 { if s.tall { SHORT } else { LONG } }
+
+pub fn State.high(s: State) -> i32 { if s.tall { LONG } else { SHORT } }
+
+/// Random numbers for everything but the match itself, which has its own.
+priv fn rnd(mut s: State, n: u32) -> u32 {
+    s.rng = rng_step(s.rng)
+    (s.rng >> 7) % n
+}

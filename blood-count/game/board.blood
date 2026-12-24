@@ -1,0 +1,108 @@
+/// The floor of a room as bits, one per square, row by row from the top left. Everything the rules say is here.
+namespace blood_count
+
+priv const SIDE: u32 = 7
+priv const SQUARES: u32 = 49
+priv const ALL: u64 = 0x1FFFFFFFFFFFF
+priv const COL0: u64 = 0x0040810204081
+priv const NOT_LEFT: u64 = 0x1FBF7EFDFBF7E
+priv const NOT_RIGHT: u64 = 0x0FDFBF7EFDFBF
+/// The 24 squares along the walls.
+priv const RIM: u64 = 0x1FE0C183060FF
+
+/// The squares touching any of these.
+@inline
+priv fn near(b: u64) -> u64 {
+    let row = b | ((b << 1) & NOT_LEFT) | ((b >> 1) & NOT_RIGHT)
+    (row | (row << 7) | (row >> 7)) & ALL & ~b
+}
+
+/// The squares exactly two away from any of these, and not next to one.
+@inline
+priv fn far(b: u64) -> u64 {
+    let one = near(b) | b
+    near(one)
+}
+
+@inline
+priv fn count(b: u64) -> i32 { b.popcount().to_i32() }
+
+@inline
+priv fn lowest(b: u64) -> u64 { b & ~(b - 1) }
+
+@inline
+priv fn square(b: u64) -> u32 { b.trailing_zeros().to_u32() }
+
+@inline
+priv fn bit(i: u32) -> u64 { 1u64 << i.to_u64() }
+
+/// One move. A split leaves the thrall where it was; a jump does not. A split says which thrall made it, although
+/// the result is the same from any neighbour.
+@derive(Copy, Eq)
+pub struct Move { from: u32 = 0, to: u32 = 0 }
+
+pub fn Move.is_jump(m: Move) -> bool { bit(m.to) & near(bit(m.from)) == 0 }
+
+/// Both sides of the floor, seen by whoever moves next.
+@derive(Copy, Eq)
+pub struct Sides { own: u64 = 0, foe: u64 = 0 }
+
+/// The squares a side can still split to and jump to.
+priv fn splits(own: u64, empty: u64) -> u64 { near(own) & empty }
+
+priv fn can_move(own: u64, empty: u64) -> bool { near(near(own) | own) & empty != 0 || near(own) & empty != 0 }
+
+/// What the floor looks like after a move, still seen by the side that made it.
+priv fn play(s: Sides, m: Move) -> Sides {
+    let to = bit(m.to)
+    let turned = near(to) & s.foe
+    let left = if m.is_jump() { s.own ^ bit(m.from) } else { s.own }
+    Sides { own: left | to | turned, foe: s.foe ^ turned }
+}
+
+priv fn flip(s: Sides) -> Sides { Sides { own: s.foe, foe: s.own } }
+
+/// Counts every line of play `depth` moves deep. Known results for the open floor check the move rules.
+priv fn perft(s: Sides, room: u64, depth: u32) -> u64 {
+    if depth == 0 { return 1 }
+    let empty = room & ~(s.own | s.foe)
+    let n: u64 = 0
+    let to_do = near(s.own) & empty
+    while to_do != 0 {
+        let to = lowest(to_do)
+        to_do ^= to
+        let turned = near(to) & s.foe
+        n += perft(Sides { own: s.foe ^ turned, foe: s.own | to | turned }, room, depth - 1)
+    }
+    let froms = s.own
+    while froms != 0 {
+        let from = lowest(froms)
+        froms ^= from
+        let jumps = far(from) & empty
+        while jumps != 0 {
+            let to = lowest(jumps)
+            jumps ^= to
+            let turned = near(to) & s.foe
+            n += perft(Sides { own: s.foe ^ turned, foe: (s.own ^ from) | to | turned }, room, depth - 1)
+        }
+    }
+    n
+}
+
+// ---------------------------------------------------------------------------
+// Rooms: which squares are floor. What is not floor cannot be entered, and jumps go over it.
+// ---------------------------------------------------------------------------
+
+priv const HALL: u64 = ALL
+/// A long table in the middle.
+priv const DINING: u64 = 0x1FFFFFC7FFFFF
+/// Four pillars.
+priv const FENCING: u64 = 0x1FFFEBFFAFFFF
+/// Three mirrors down the middle.
+priv const MIRRORS: u64 = 0x1FFBFFEFFFBFF
+/// A niche in each wall.
+priv const TROPHIES: u64 = 0x1DFFFF7DFFFF7
+/// A ring of screens.
+priv const BOUDOIR: u64 = 0x1FFBFFBBFFBFF
+/// A tomb.
+priv const CRYPT: u64 = 0x1FFFF7EFDFFFF
