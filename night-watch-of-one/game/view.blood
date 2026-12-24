@@ -1,0 +1,214 @@
+/// What is only there to be seen: sparks, trails, stains and shaking. It follows the watch and never touches it.
+namespace night_watch_of_one
+
+// Pool sizes. They match the array lengths in View.
+priv const PUFFS: u32 = 120
+priv const STAINS: u32 = 48
+/// How many places of each fighter are remembered for its trail, one per tick.
+priv const TRAIL: u32 = 32
+/// Ticks a swing can be seen.
+priv const SWING_SEEN: u32 = 9
+
+@derive(Copy)
+pub struct Puff {
+    x: i32 = 0
+    y: i32 = 0
+    vx: i32 = 0
+    vy: i32 = 0
+    life: u32 = 0
+    color: u32 = 0
+}
+
+@derive(Copy)
+pub struct Stain { x: i32 = 0, y: i32 = 0, r: i32 = 0 }
+
+pub struct View {
+    rng: u32 = 7
+    /// Reduced motion: no shaking, flashing or pulsing.
+    is_still: bool = false
+    puffs: [Puff; 120] = [Puff {}; 120]
+    next_puff: u32 = 0
+    stains: [Stain; 48] = [Stain {}; 48]
+    next_stain: u32 = 0
+    /// The last places of each fighter in pixels, x and y in one word: fighter * TRAIL + tick % TRAIL.
+    trail: [u32; 192] = [0; 192]
+    trail_at: u32 = 0
+    shake: u32 = 0
+    /// Ticks since the heart beat, and ticks for which it still winces from a bite.
+    beat: u32 = 0
+    wince: u32 = 0
+    /// Whether the player has moved, struck and dashed in the lesson.
+    has_moved: bool = false
+    has_struck: bool = false
+    has_dashed: bool = false
+    /// The bare ground, and the same in the light of the hour it was last lit for.
+    ground: Vec<u32>
+    lit: Vec<u32>
+    lit_for: u32 = 0xffffffff
+}
+
+pub fn View.new() -> View {
+    let v = View { ground: Vec.filled<u32>(PIXELS, 0), lit: Vec.filled<u32>(PIXELS, 0) }
+    lay_ground(mut v.ground)
+    v
+}
+
+priv fn clear_view(mut s: State) {
+    s.view.puffs = [Puff {}; 120]
+    s.view.stains = [Stain {}; 48]
+    s.view.shake = 0
+    s.view.wince = 0
+    for i in 0..WATCHES {
+        let f = s.w.fighters[i]
+        for k in 0..TRAIL { s.view.trail[i * TRAIL + k] = trail_word(f.x, f.y) }
+    }
+}
+
+priv fn trail_word(x: i32, y: i32) -> u32 { (x / ONE).to_u32() | (y / ONE).to_u32() << 16 }
+
+/// Lets everything on the screen get a tick older.
+priv fn age_view(mut s: State) {
+    for p in mut s.view.puffs {
+        if p.life == 0 { continue }
+        p.life -= 1
+        p.x += p.vx
+        p.y += p.vy
+        p.vx -= p.vx / 12
+        p.vy -= p.vy / 12
+    }
+    fall_to_zero(mut s.view.shake)
+    fall_to_zero(mut s.view.wince)
+    s.view.beat += 1
+    if s.view.beat >= s.beat_ticks() { s.view.beat = 0 }
+    s.view.trail_at = (s.view.trail_at + 1) % TRAIL
+    for i in 0..=s.w.watch {
+        s.view.trail[i * TRAIL + s.view.trail_at] = trail_word(s.w.fighters[i].x, s.w.fighters[i].y)
+    }
+}
+
+/// Ticks between two heartbeats: it races as its blood runs out.
+pub fn State.beat_ticks(s: State) -> u32 { if s.w.blood * 3 < BLOOD_MAX { 28 } else if s.w.blood * 3 < BLOOD_MAX * 2 { 42 } else { 56 } }
+
+priv fn puff(mut v: View, x: i32, y: i32, count: u32, speed: i32, life: u32, color: u32) {
+    for _ in 0..count {
+        let k = roll(mut v.rng, 16)
+        let fast = speed / 3 + roll(mut v.rng, speed.to_u32()).to_i32()
+        v.puffs[v.next_puff] = Puff {
+            x,
+            y,
+            vx: DIR_X[k] * fast / 256,
+            vy: DIR_Y[k] * fast / 256,
+            life: life / 2 + roll(mut v.rng, life),
+            color,
+        }
+        v.next_puff = (v.next_puff + 1) % PUFFS
+    }
+}
+
+priv fn stain(mut v: View, x: i32, y: i32, r: i32) {
+    v.stains[v.next_stain] = Stain { x: x / ONE, y: y / ONE, r }
+    v.next_stain = (v.next_stain + 1) % STAINS
+}
+
+/// Turns what happened in the last tick into sparks and sounds.
+priv fn see(mut s: State) {
+    let me = s.w.watch
+    for i in 0..s.w.event_count {
+        let e = s.w.events[i]
+        let is_mine = e.who == me
+        match e.what {
+            .Kill => {
+                let is_big = e.kind is .Ghoul
+                puff(mut s.view, e.x, e.y, if is_big { 30 } else { 7 }, if is_big { 700 } else { 420 }, 16, COL_GORE)
+                puff(mut s.view, e.x, e.y, if is_mine { 5 } else { 2 }, 520, 12, FIGHTER_COLORS[e.who])
+                stain(mut s.view, e.x, e.y, if is_big { 9 } else if e.kind is .Hound { 5 } else { 3 })
+                if is_mine { s.view.has_struck = true }
+                if is_big { s.view.shake = 12 }
+            }
+            .Hit => puff(mut s.view, e.x, e.y, 6, 460, 10, COL_BONE),
+            .Latch => {
+                s.view.wince = 14
+                puff(mut s.view, e.x, e.y, 4, 300, 12, COL_HEART)
+            }
+            .Fall => {
+                puff(mut s.view, e.x, e.y, 12, 500, 16, FIGHTER_COLORS[e.who])
+                if is_mine { s.view.shake = 10 }
+            }
+            .Lift | .Rise => puff(mut s.view, e.x, e.y, 10, 380, 18, COL_BONE),
+            .Dash => {
+                puff(mut s.view, e.x, e.y, 5, 200, 12, COL_DUST)
+                if is_mine { s.view.has_dashed = true }
+            }
+            .Stopped => {
+                s.view.shake = 20
+                puff(mut s.view, e.x, e.y, 40, 900, 30, COL_HEART)
+            }
+            .Dawn => {}
+            _ => {}
+        }
+    }
+    if s.buttons & (BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT) != 0 && s.w.tick > 50 { s.view.has_moved = true }
+    hear(mut s)
+}
+
+// ---------------------------------------------------------------------------
+// The ground
+// ---------------------------------------------------------------------------
+
+/// Old flagstones round the heart, and grass with a few sunken graves beyond them. Drawn once.
+priv fn lay_ground(mut ground: Vec<u32>) {
+    let rng: u32 = 0x2545f491
+    for y in 0..H {
+        for x in 0..W {
+            let dx = x - HEART_X
+            // The square is round, seen from above and a little from the side.
+            let dy = (y - HEART_Y) * 5 / 4
+            let d = isqrt((dx * dx + dy * dy).to_u32()).to_i32()
+            let grain = roll(mut rng, 7).to_i32()
+            let at = (y * W + x).to_u64()
+            ground[at] = if d < 74 + (x * 7 + y * 13) % 5 { flagstone(x, y, d, grain) } else { grass(x, y, grain) }
+        }
+    }
+    for (x, y) in GRAVES { lay_grave(mut ground, x, y) }
+}
+
+priv const GRAVES: [(i32, i32); 8] = [(40, 50), (86, 164), (30, 128), (330, 58), (352, 150), (292, 176), (106, 40), (276, 36)]
+
+priv fn flagstone(x: i32, y: i32, d: i32, grain: i32) -> u32 {
+    let row = y / 9
+    let is_joint = y % 9 == 0 || (x + row % 2 * 8) % 17 == 0 || d % 37 == 36
+    let tone = (x / 17 * 5 + row * 3) % 4 * 3
+    if is_joint { rgb_of(50, 46, 70) } else { rgb_of(74 + tone + grain, 70 + tone + grain, 96 + tone + grain) }
+}
+
+priv fn grass(x: i32, y: i32, grain: i32) -> u32 {
+    let clump = ((x * 3 + y * 5) / 23 + (x * 2 - y * 3 + 900) / 31) % 4 * 3
+    let is_blade = (x * 31 + y * 17 + x * y) % 29 == 0
+    if is_blade { rgb_of(60, 92, 84) } else { rgb_of(34 + clump + grain, 54 + clump + grain, 60 + clump + grain) }
+}
+
+priv fn lay_grave(mut ground: Vec<u32>, x: i32, y: i32) {
+    for dy in 0i32..15 {
+        for dx in 0i32..11 {
+            let is_corner = (dx < 2 || dx > 8) && dy < 2 && (dx == 0 || dx == 10 || dy == 0)
+            if is_corner { continue }
+            let is_edge = dx == 0 || dx == 10 || dy == 14
+            let is_cross = (dx == 5 && dy > 2 && dy < 10) || (dy == 5 && dx > 2 && dx < 8)
+            let c = if is_edge || is_cross { rgb_of(46, 48, 66) } else { rgb_of(78, 80, 98) }
+            ground[((y + dy) * W + x + dx).to_u64()] = c
+        }
+    }
+}
+
+/// The first light turns whatever is still there to smoke, one creature after the other.
+priv fn burn(mut s: State) {
+    if s.since < 12 || s.since % 3 != 0 { return }
+    for i in 0..BEASTS {
+        let b = s.w.beasts[i]
+        if b.mood is .Gone { continue }
+        s.w.beasts[i].mood = .Gone
+        puff(mut s.view, b.x, b.y, 8, 300, 26, COL_DUST)
+        puff(mut s.view, b.x, b.y, 4, 260, 20, COL_EMBER)
+        return
+    }
+}

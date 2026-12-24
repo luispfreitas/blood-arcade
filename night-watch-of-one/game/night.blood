@@ -1,28 +1,478 @@
-/// A night: up to six watches over the same creatures, each with all the earlier selves.
+/// A night: up to six watches over the same creatures, each with all the earlier selves. This file decides what
+/// happens between the watches, and what the buttons do outside them.
 namespace night_watch_of_one
+
+/// Not nights of the calendar: the lesson, and the night behind the title.
+priv const LESSON: u32 = 0xffffffff
+priv const SHOW: u32 = 0xfffffffe
+priv const LESSON_WATCHES: u32 = 2
+priv const LESSON_TICKS: u32 = 960
+/// How many watches a relay hands over.
+priv const RELAY_WATCHES: u32 = 3
+
+/// How long the player reads before a watch begins, and how long the ends of a watch last.
+priv const READY_TICKS: u32 = 80
+priv const REWIND_TICKS: u32 = 110
+priv const DAWN_TICKS: u32 = 170
+priv const LOST_TICKS: u32 = 80
+/// Screens ignore presses for this long: they were meant for the fight.
+priv const DEAF_TICKS: u32 = 40
+/// Ticks fought per tick shown, once the player has left a lost watch.
+priv const HURRY: u32 = 16
+
+/// Every how many ticks the creatures are written down for the way back, and how much room that takes.
+priv const PAST_EVERY: u32 = 4
+priv const PAST_WORDS: u64 = 43200
+
+/// The page's buttons besides those of a fighter.
+priv const BTN_START: u32 = 64
+priv const BTN_BACK: u32 = 128
+priv const BTN_CONFIRM: u32 = 80
+
+@derive(Copy, Eq)
+pub enum Phase { Title, Ready, Watch, Lost, Rewind, Dawn, Result, Paused, Welcome }
+
+pub fn Phase.id(p: Phase) -> u32 {
+    match p {
+        .Title => 0,
+        .Ready => 1,
+        .Watch => 2,
+        .Lost => 3,
+        .Rewind => 4,
+        .Dawn => 5,
+        .Result => 6,
+        .Paused => 7,
+        .Welcome => 8,
+    }
+}
+
+/// Whose night it is: the player's own, one with a friend's first watches, one to look at, or the lesson.
+@derive(Copy, Eq)
+pub enum Mode { Own, Relay, Replay, Lesson }
+
+pub fn Mode.id(m: Mode) -> u32 {
+    match m {
+        .Own => 0,
+        .Relay => 1,
+        .Replay => 2,
+        .Lesson => 3,
+    }
+}
+
+/// What the player has in hand, for the texts that name buttons.
+@derive(Copy, Eq)
+pub enum Hand { Keys, Pad, Touch }
+
+/// How a watch ended: the tick in which the heart stopped, or 0, and the blood it had left.
+@derive(Copy)
+pub struct End {
+    stopped: u32 = 0
+    blood: u32 = 0
+}
 
 /// Everything the core keeps between two calls.
 pub struct State {
+    phase: Phase = .Title
+    paused_from: Phase = .Watch
+    mode: Mode = .Own
+    /// Ticks since this phase began, and since the core did.
+    since: u32 = 0
+    clock: u32 = 0
+    today: u32 = 0
     night: u32 = 0
+    /// Watches that came with a link, and watches that are on the tape.
+    first: u32 = 0
+    count: u32 = 0
+    ends: [End; 6] = [End {}; 6]
+    /// What each pack drank in each watch.
+    drunk: [[u32; 40]; 6] = [[0; 40]; 6]
     w: World = World {}
     tape: Tape
-    /// What each pack drank in the watch before this one.
-    drunk: [u32; 40] = [0; 40]
+    /// The creatures of the watch under way, every PAST_EVERY ticks, for the way back.
+    past: Vec<u32>
+    menu: u32 = 0
+    buttons: u32 = 0
+    /// Buttons held since before the watch: they count once they have been let go.
+    stale: u32 = 0
+    /// The link's answer, for the title: see `link.blood`.
+    link_said: u32 = 0
+    /// The best score of this night so far, which the page remembers, and whether the last one beat it.
+    best: u32 = 0
+    is_best: bool = false
+    has_learned: bool = false
+    hand: Hand = .Keys
     bot: Bot = Bot {}
+    view: View
+    /// The picture, W * H pixels. The page gets a copy.
+    screen: Vec<u32>
+    sound: Sound = Sound {}
+    muted: bool = false
 }
 
-priv fn new_state() -> State { State { tape: Tape.new() } }
+priv fn new_state() -> State {
+    let s = State { tape: Tape.new(), past: Vec.filled<u32>(PAST_WORDS, 0), view: View.new(), screen: Vec.filled<u32>(PIXELS, 0) }
+    open_title(mut s)
+    s
+}
+
+priv fn go_to(mut s: State, phase: Phase) {
+    s.phase = phase
+    s.since = 0
+}
+
+/// What each pack drank in the watch before this one, or nothing before the first.
+pub fn State.last_drunk(s: State) -> [u32; 40] { if s.w.watch == 0 { [0; 40] } else { s.drunk[s.w.watch - 1] } }
+
+/// How many watches this night can have.
+pub fn State.watches(s: State) -> u32 {
+    match s.mode {
+        .Lesson => LESSON_WATCHES,
+        .Replay => s.count,
+        _ => WATCHES,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Watches
+// ---------------------------------------------------------------------------
 
 priv fn open_watch(mut s: State, watch: u32) {
-    if watch > 0 { s.drunk = s.w.drunk }
     begin_watch(mut s.w, s.night, watch)
+    clear_view(mut s)
+}
+
+priv fn close_watch(mut s: State) {
+    let k = s.w.watch
+    s.ends[k] = End { stopped: s.w.stopped, blood: s.w.blood }
+    s.drunk[k] = s.w.drunk
+    s.count = std.num.max(s.count, k + 1)
+}
+
+/// Fights a watch that is already on the tape once more, without showing it.
+priv fn repeat_watch(mut s: State, watch: u32) {
+    begin_watch(mut s.w, s.night, watch)
+    while s.w.tick < s.w.length {
+        let buttons = s.tape.buttons[spot(watch, s.w.tick)].to_u32()
+        tick(mut s.w, mut s.tape, buttons)
+    }
+    close_watch(mut s)
+}
+
+/// Fights every watch on the tape again and sums the whole night up in one number.
+priv fn night_sum(mut s: State) -> u64 {
+    let sum: u64 = 0
+    for watch in 0..s.count {
+        repeat_watch(mut s, watch)
+        sum = mix_in(sum, (world_hash(s.w) >> 32).to_u32() ^ (world_hash(s.w) & 0xffffffff).to_u32())
+    }
+    sum
 }
 
 /// Lets a made-up player fight one watch to the end.
 priv fn bot_watch(mut s: State, player: Player, seed: u32) {
-    s.bot = Bot { player, rng: rng_step(seed + 77) }
-    while s.w.tick < WATCH_TICKS {
-        let buttons = think(mut s.bot, s.w, s.drunk)
+    s.bot = Bot { player, rng: rng_step(seed.wrapping_add(77)) }
+    let drunk = s.last_drunk()
+    while s.w.tick < s.w.length {
+        let buttons = think(mut s.bot, s.w, drunk)
         tick(mut s.w, mut s.tape, buttons)
+    }
+    close_watch(mut s)
+}
+
+/// The night behind the title: made-up players at work, seen from the third watch on.
+priv fn open_title(mut s: State) {
+    s.mode = .Own
+    s.night = SHOW
+    s.first = 0
+    s.count = 0
+    for k in 0u32..3 {
+        begin_watch(mut s.w, s.night, k)
+        bot_watch(mut s, .Steady, 11 + k)
+    }
+    show_watch(mut s)
+    s.night = s.today
+    s.count = 0
+    go_to(mut s, .Title)
+}
+
+/// The show night's last watch, whichever night the title is on.
+priv fn show_watch(mut s: State) {
+    begin_watch(mut s.w, SHOW, 3)
+    clear_view(mut s)
+    s.bot = Bot { player: .Expert, rng: 5 }
+}
+
+// ---------------------------------------------------------------------------
+// The buttons and the clock
+// ---------------------------------------------------------------------------
+
+/// Moves everything on by one tick with these buttons held.
+priv fn step(mut s: State, buttons: u32) {
+    let fresh = buttons & ~s.buttons
+    s.buttons = buttons
+    s.stale &= buttons
+    s.clock = s.clock.wrapping_add(1)
+    s.since = s.since.wrapping_add(1)
+    if !(s.phase is .Paused) { age_view(mut s) }
+    match s.phase {
+        .Title => title(mut s, fresh),
+        .Ready => {
+            if fresh & BTN_BACK != 0 { return pause(mut s) }
+            if s.since >= READY_TICKS { go_to(mut s, .Watch) }
+        }
+        .Watch => watch(mut s, buttons, fresh),
+        .Lost => {
+            if s.since < LOST_TICKS { return }
+            if s.w.watch + 1 < s.watches() { go_to(mut s, .Rewind) } else { finish(mut s) }
+        }
+        .Rewind => rewind(mut s, fresh),
+        .Dawn => {
+            burn(mut s)
+            if s.since >= DAWN_TICKS { finish(mut s) }
+        }
+        .Result => result(mut s, fresh),
+        .Paused => paused(mut s, fresh),
+        .Welcome => welcome(mut s, fresh),
+    }
+}
+
+/// Somebody else's night has come in with a link. It begins when the player is ready.
+priv fn welcome(mut s: State, fresh: u32) {
+    if fresh & BTN_BACK != 0 { return open_title(mut s) }
+    if fresh & BTN_CONFIRM == 0 { return }
+    ui_sound(mut s, .Confirm)
+    if s.mode is .Relay { start_night(mut s, .Relay, RELAY_WATCHES) } else { begin(mut s, s.count - 1) }
+}
+
+priv fn title(mut s: State, fresh: u32) {
+    // The made-up players go on behind the menu, and start over when their night is through.
+    if s.w.tick < s.w.length {
+        let drunk = s.drunk[2]
+        let buttons = think(mut s.bot, s.w, drunk)
+        fight(mut s, buttons)
+    } else {
+        show_watch(mut s)
+    }
+    if s.since < 8 { return }
+    if fresh & (BTN_UP | BTN_DOWN) != 0 {
+        s.menu = 1 - s.menu
+        ui_sound(mut s, .Move)
+    }
+    if s.menu == 0 && fresh & BTN_LEFT != 0 && s.night > 0 { turn_to(mut s, s.night - 1) }
+    if s.menu == 0 && fresh & BTN_RIGHT != 0 && s.night < s.today { turn_to(mut s, s.night + 1) }
+    if fresh & BTN_CONFIRM == 0 { return }
+    ui_sound(mut s, .Confirm)
+    s.link_said = 0
+    if s.menu == 0 { start_night(mut s, .Own, 0) } else { start_night(mut s, .Lesson, 0) }
+}
+
+/// Another night on the title. The page then says what its best score is.
+priv fn turn_to(mut s: State, night: u32) {
+    s.night = night
+    s.best = 0
+    s.link_said = 0
+    ui_sound(mut s, .Move)
+}
+
+/// Starts a night after the `first` watches that are already on the tape.
+priv fn start_night(mut s: State, mode: Mode, first: u32) {
+    s.mode = mode
+    if mode is .Lesson {
+        s.night = LESSON
+        s.view.has_moved = false
+        s.view.has_struck = false
+        s.view.has_dashed = false
+    }
+    s.first = first
+    s.count = first
+    s.is_best = false
+    begin(mut s, first)
+}
+
+priv fn begin(mut s: State, watch: u32) {
+    open_watch(mut s, watch)
+    s.stale = s.buttons
+    go_to(mut s, .Ready)
+}
+
+/// One tick of the fight and everything that shows it.
+priv fn fight(mut s: State, buttons: u32) {
+    if s.w.tick % PAST_EVERY == 0 { write_past(mut s) }
+    tick(mut s.w, mut s.tape, buttons)
+    see(mut s)
+}
+
+priv fn watch(mut s: State, buttons: u32, fresh: u32) {
+    if fresh & BTN_BACK != 0 { return pause(mut s) }
+    if s.mode is .Replay {
+        if fresh & BTN_LEFT != 0 && s.w.watch > 0 { return begin(mut s, s.w.watch - 1) }
+        if fresh & BTN_RIGHT != 0 && s.w.watch + 1 < s.count { return begin(mut s, s.w.watch + 1) }
+        if fresh & BTN_CONFIRM != 0 { return start_night(mut s, .Own, 0) }
+        fight(mut s, s.tape.buttons[spot(s.w.watch, s.w.tick)].to_u32())
+    } else {
+        // Directions count from the first tick. Anything else held from before has to be let go first.
+        fight(mut s, buttons & ~(s.stale & ~(BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT)) & (PLAY_BUTTONS | BTN_LEAVE))
+    }
+    // Nobody waits for the end of a watch that has been given up.
+    if s.w.is_gone { for _ in 1..HURRY { if s.w.tick < s.w.length { fight(mut s, BTN_LEAVE) } } }
+    if s.w.tick < s.w.length { return }
+    close_watch(mut s)
+    if s.mode is .Lesson {
+        go_to(mut s, if s.w.watch + 1 < LESSON_WATCHES { .Rewind } else if s.w.stopped == 0 { .Dawn } else { .Lost })
+    } else if s.w.stopped == 0 {
+        go_to(mut s, .Dawn)
+    } else {
+        go_to(mut s, .Lost)
+    }
+}
+
+priv fn rewind(mut s: State, fresh: u32) {
+    if fresh & BTN_BACK != 0 { return pause(mut s) }
+    if s.since < REWIND_TICKS {
+        read_past(mut s)
+        return
+    }
+    begin(mut s, s.w.watch + 1)
+}
+
+priv fn finish(mut s: State) {
+    go_to(mut s, .Result)
+    let score = s.score()
+    if s.mode is .Own {
+        s.is_best = score > s.best
+        s.best = std.num.max(s.best, score)
+    }
+    if s.mode is .Lesson { s.has_learned = true }
+}
+
+/// What a night is worth: a held one 100 for each self that was not needed plus one and the share of blood left, a
+/// lost one the seconds the heart lasted.
+pub fn State.score(s: State) -> u32 {
+    if s.count == 0 { return 0 }
+    let end = s.ends[s.count - 1]
+    if end.stopped == 0 { (WATCHES + 1 - s.count) * 100 + end.blood * 99 / BLOOD_MAX } else { end.stopped / 60 }
+}
+
+priv fn result(mut s: State, fresh: u32) {
+    if s.since < DEAF_TICKS { return }
+    if fresh & BTN_BACK != 0 {
+        s.menu = 0
+        open_title(mut s)
+        return
+    }
+    if s.mode is .Replay {
+        if fresh & BTN_LEFT != 0 && s.w.watch > 0 { return begin(mut s, s.w.watch - 1) }
+        if fresh & BTN_RIGHT != 0 && s.w.watch + 1 < s.count { return begin(mut s, s.w.watch + 1) }
+    }
+    if fresh & BTN_CONFIRM == 0 { return }
+    ui_sound(mut s, .Confirm)
+    match s.mode {
+        .Own | .Replay => start_night(mut s, .Own, 0),
+        .Relay => {
+            // The friend's watches are still on the tape.
+            start_night(mut s, .Relay, RELAY_WATCHES)
+        }
+        .Lesson => {
+            s.night = s.today
+            start_night(mut s, .Own, 0)
+        }
+    }
+}
+
+priv fn pause(mut s: State) {
+    s.paused_from = s.phase
+    s.phase = .Paused
+    s.menu = 0
+}
+
+/// Go on, begin the night again, or back to the title.
+priv fn paused(mut s: State, fresh: u32) {
+    if fresh & BTN_UP != 0 { s.menu = (s.menu + 2) % 3 }
+    if fresh & BTN_DOWN != 0 { s.menu = (s.menu + 1) % 3 }
+    if fresh & (BTN_UP | BTN_DOWN) != 0 { ui_sound(mut s, .Move) }
+    if fresh & BTN_BACK != 0 { return resume(mut s) }
+    if fresh & BTN_CONFIRM == 0 { return }
+    ui_sound(mut s, .Confirm)
+    match s.menu {
+        0 => resume(mut s),
+        1 => {
+            let mode = s.mode
+            let first = s.first
+            if mode is .Replay { begin(mut s, 0) } else { start_night(mut s, mode, first) }
+        }
+        _ => {
+            s.menu = 0
+            open_title(mut s)
+        }
+    }
+}
+
+priv fn resume(mut s: State) {
+    s.phase = s.paused_from
+    s.stale = s.buttons
+}
+
+// ---------------------------------------------------------------------------
+// The way back
+// ---------------------------------------------------------------------------
+
+/// Writes down where every creature is, one word each: place, kind and mood.
+priv fn write_past(mut s: State) {
+    let at = (s.w.tick / PAST_EVERY * BEASTS).to_u64()
+    for i in 0..BEASTS {
+        let b = s.w.beasts[i]
+        let x = std.num.clamp(b.x / ONE + 32, 0, 511).to_u32()
+        let y = std.num.clamp(b.y / ONE + 32, 0, 511).to_u32()
+        s.past[at + i.to_u64()] = if b.mood is .Gone { 0 } else {
+            x | y << 9 | b.kind.id() << 18 | (if b.mood is .Drink { 1u32 << 20 } else { 0 }) | b.hp << 21 | b.pack << 25
+        }
+    }
+}
+
+/// The tick that the rewind shows now: fast in the middle and gentle at both ends.
+pub fn State.rewound(s: State) -> u32 {
+    let left = REWIND_TICKS - std.num.min(s.since, REWIND_TICKS)
+    let t = left * 256 / REWIND_TICKS
+    let eased = t * t * (768 - 2 * t) / 65536
+    (s.w.length - 1) * eased / 256
+}
+
+/// Puts everybody back where they were.
+priv fn read_past(mut s: State) {
+    let now = s.rewound()
+    s.w.tick = now
+    s.w.is_gone = false
+    let at = (now / PAST_EVERY * BEASTS).to_u64()
+    for i in 0..BEASTS {
+        let word = s.past[at + i.to_u64()]
+        if word == 0 {
+            s.w.beasts[i].mood = .Gone
+            continue
+        }
+        let kind: Kind = match (word >> 18) & 3 {
+            1 => .Leech,
+            2 => .Hound,
+            _ => .Ghoul,
+        }
+        s.w.beasts[i] = Beast {
+            kind,
+            mood: if (word >> 20) & 1 != 0 { .Drink } else { .Walk },
+            x: ((word & 511).to_i32() - 32) * ONE,
+            y: (((word >> 9) & 511).to_i32() - 32) * ONE,
+            hp: (word >> 21) & 15,
+            pack: word >> 25,
+        }
+    }
+    for i in 0..=s.w.watch {
+        let f = s.w.fighters[i]
+        let spot_now = spot(i, now)
+        let act = s.tape.acts[spot_now]
+        s.w.fighters[i] = Fighter {
+            x: s.tape.x[spot_now],
+            y: s.tape.y[spot_now],
+            face_x: f.face_x,
+            face_y: f.face_y,
+            down: if act & ACT_DOWN != 0 { 1 } else { 0 },
+        }
     }
 }

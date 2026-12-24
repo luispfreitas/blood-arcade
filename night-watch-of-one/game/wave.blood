@@ -84,3 +84,38 @@ priv fn make_night(mut w: World, night: u32) {
     let lands = GHOUL_LANDS + roll(mut rng, 80)
     add_pack(mut w, Pack { enters: lands - ticks_from(gate, GHOUL), lands, gate, kind: .Ghoul, count: 1 })
 }
+
+/// A short night with nothing in it but the rules: a pack to learn on, then three sides at once and a hound.
+priv fn make_lesson(mut w: World) {
+    w.pack_count = 0
+    w.length = LESSON_TICKS
+    for (gate, lands, count) in [(4u32, 400u32, 3u32), (0, 690, 6), (4, 690, 6), (2, 690, 6)] {
+        add_pack(mut w, Pack { enters: lands - ticks_from(gate, LEECH), lands, gate, kind: .Leech, count })
+    }
+    add_pack(mut w, Pack { enters: 700, lands: 700, gate: 2, kind: .Hound, count: 1 })
+}
+
+// ---------------------------------------------------------------------------
+// Dates. A night is a day counted from 1 January 2000.
+// ---------------------------------------------------------------------------
+
+/// The last night there is: some time in the year 2099.
+priv const NIGHT_MOST: u32 = 36500
+
+priv fn night_of(year: u32, month: u32, day: u32) -> u32 {
+    let early = if month < 3 { 1 } else { 0 }
+    let y = year + 4800 - early
+    let m = month + 12 * early - 3
+    day + (153 * m + 2) / 5 + 365 * y + y / 4 - y / 100 + y / 400 - 32045 - 2451545
+}
+
+/// The year, the month and the day of a night.
+priv fn date_of(night: u32) -> (u32, u32, u32) {
+    let a = night + 2451545 + 32044
+    let b = (4 * a + 3) / 146097
+    let c = a - 146097 * b / 4
+    let d = (4 * c + 3) / 1461
+    let e = c - 1461 * d / 4
+    let m = (5 * e + 2) / 153
+    (100 * b + d - 4800 + m / 10, m + 3 - 12 * (m / 10), e - (153 * m + 2) / 5 + 1)
+}

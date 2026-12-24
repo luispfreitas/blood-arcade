@@ -1,0 +1,77 @@
+/// Saved nights, written by `scripts/save-nights.mjs`: real links and what has to come out of them.
+///
+/// If a test here fails, the same buttons lead to another night than before, so every link out there would show
+/// something that never happened. Raise RULES in `link.blood`, so that old links are refused, and only then run the
+/// script again.
+namespace night_watch_of_one
+
+priv fn joined(lines: [str]) -> Vec<u8> {
+    let all = Vec.with_capacity<u8>(LINK_MOST)
+    for line in lines { for i in 0..line.len() { all.push(line.byte(i)) } }
+    all
+}
+
+priv const NOVICE_LINK: [str; 8] = [
+    "replay=AVB-JgCjVdzQ5pYha3k2DYJLoRU6Dgq0Z6HAot-zfjZHmlPrjHKVDWDX3_6Y3OEAfS4-6oatRyBd1wKZ17l8JgU2QsXjK",
+    "VuV9MXay1Y4RigcKW8n51y25ms-dadG0D6_811PVtICirdzVKjdb1Y9WfsbVZ44gN1fuBHJDOtttvLEhk-ffD19MH-InbdLumRl1",
+    "LzOsnZKtHL7t-uxvv_bqujwWnU5Gcjt-cfBXPWaXwfw11Rudm4zMpB0JsRgHNiYhZMxv5OERQcN8F1u5km-Vb3jkKyH2Rs0gaiei",
+    "wHfHGbjwVVXiO7CFVfl-vMZKAsFfZ-v3FTeiKKdxthzKUzegVMJs867-W8ys3gtmSG6axI9UFITE0SnjCK85D6Y0P8r2GhkXz1oj",
+    "NFtfFRNTdD_sfI8l4HFVq3avKACzTOEjARo_5CQtXQ79aRDMA7QM1lyRZrFRMe6lfR5X_aE-Wh7A1hsWf01SjnMF3w5H9JI0YMnT",
+    "n1y0jqh1NqejWC4iAvKmRhk8wR43mZmMsHdA_IhcT4jncoGbjaGSKKyvQvJsYHdZwPd_hZEY-BLJd9xH-8iqhIRJQIp_f0WA-rOu",
+    "KqOxVEtfDxi9lcER2X5VhRchRpeJGqBqiaxVqHeCm-ZTaNuBJqZduntZulTMGFJJsj8THH1-zRhP0E778MFUIfayBJU_V78JmkQ_",
+    "AWLA7n_MU_l3T1jWJxQc9cR0t5OJtHzKWHYkw7SuF_snuKerMyeu7g",
+]
+
+test "the saved night NOVICE comes out as it did" {
+    let s = new_state()
+    assert open_link(mut s, joined(NOVICE_LINK)) == LINK_OPEN
+    let stopped: [u32; 5] = [600, 984, 1406, 1452, 0]
+    assert s.count == 5 && s.score() == 235
+    for watch in 0..s.count { assert s.ends[watch].stopped == stopped[watch] }
+    assert night_sum(mut s) == 11185465792765581910
+}
+
+priv const EXPERT_LINK: [str; 13] = [
+    "replay=ATDAJgDtI54d5pYhbGeJejnknAmu3ntcrfFvJ0RSZt1IJfI5HPu6TK2XfNL6Mlzmfp1vUu0k1qecygSJ6utKpZ1NgVjIv",
+    "ta_VI_oDnntDYSPD83iWHKujdQJmIheWOCl6c_rWbk80WbZYZdudH23lFKYwbEastKBFnwBGHiMT-iwMLQsZ5fjsaoQY7lhoOHsJ",
+    "4RReeJTHOGP0iUv1es5WZb3TAfhIrr8HrgNm6WJrgalyWMUyVFA_8e06zk3mVaP1lXjW-u798ckQGH-goRrP_8_JxMRr1qAE3HPa",
+    "XQAh6lijdjJNsU03lvXPdaJtBmXUymMQ7WtoaOg7ufhfduK2H3iljgps3s9C2giL6pxy9Sn-gcQw0ayQeQKrfMwbHbG4KaaLOen8",
+    "fd8QiV04FRHPH3ZHgoe_NEq2uXWrVu4HxH5efc4ereGLkAKXwxGwUroyHRkjldyn9EBLfk3TMqNGbBldmNqB8oekiGqPTC3RQtXp",
+    "-GrCmiqIG2aixp8DkxIQ9WYJtdDWiki5UNbi0uAj8HlOYViUpWXgWaO8_qNY81bgJP5n98bxmeYq6UtogfR0H9otTNpP56DjYpVX",
+    "qJx1Wg0-otjjVCuet8ltXCU_N3MKxvnuAGG0k7O-GJWN8TTt_ahjE8pow2h-P2dEMeafKmCPqVjK2s39weK-nipncPXlqV2PHbVT",
+    "1VcZRIfyCP2k-ylWw4JJQYdTseJRRjahR9VWJobtm1o1Rhr7o4rZ7XomrItoOBMOrGM2uIjat1HwCVkOe30kZi3STgoeV84Dx8Un",
+    "LSevvXv12FNWKWnSs5Es7Zc7ruW30VMCfD57Bgo6hgici-1MXVPOMzh_19G7yOmVirdA-aL84ZAid0-XOHnr74qDY0tCU7_hGak6",
+    "JM4S2IcDy8jP4AqWVe7MtoDXK7lIBTmE34eJtVW_GcHSvOBwfT845yPdsnSdzESAYVVf-2omUSc526pZREiul1MOOC0nU4-yyPxz",
+    "Z0W2QYqaeMewQ2cgPuOqfocdF9YmmhY0pz-_dPrYhd-KfzQF8mzIMACNv5H85krxC4Y_C05zLixB1WIPf8c-FJ6QppOVxuaVBCQJ",
+    "pjkalJSpx_Z084OUn-_zlDoQ36lL3h0iHZrUVsI8OvMeGcQw8DFNb0FajjUkGX_oF443y-WI4L_f4Uz0nurdYBN7iVeuvZ_Rb5fU",
+    "Xgx5NXn_6TAVdiMunTGp18GFwrl0zUmBPyGcFD0eU6sa2ojIQ52xiOSXbrkkUY",
+]
+
+test "the saved night EXPERT comes out as it did" {
+    let s = new_state()
+    assert open_link(mut s, joined(EXPERT_LINK)) == LINK_OPEN
+    let stopped: [u32; 3] = [962, 1437, 0]
+    assert s.count == 3 && s.score() == 461
+    for watch in 0..s.count { assert s.ends[watch].stopped == stopped[watch] }
+    assert night_sum(mut s) == 17491567495437125116
+}
+
+priv const RELAY_LINK: [str; 8] = [
+    "relay=ATGDKwCk8-0f5ppMYinY6Ti6S9rTP59SVZsg7a_PNTadibPAZellIY0Xlt6npGGn5cQBRD2r7UEq92Yo-wXAVgdnecqxig",
+    "k5_OHnePqxfKs_0AvwgQ7zdBIBbCyZT9U2exkoMpiffNt3JL_Fdjhj26fIgrExWwmeaQ4VXUHDShzUqmbCrQ-u-hOwgyj379AFLQ",
+    "wXS7Dz232q9Ksu1IWcxLeTdFz2KCPlrrjnra1qvx_n_38ILdNpGNKmQoqHKxgX6nSWTnHiVZLSJox_iGhZcJZ7TeJ5Gjhc3E0s-Z",
+    "TTnL2gA4c7ptlZ8uxa6sOOU8WVBybCXhH7Y024Cd7O-xzgToCfaedtse_YfRheAb6MEDWAuAX1lBbSAUtmei1TVZTvT8Edw_85Fp",
+    "HTPnKNYMFx-bi-WHU1aJRCbfRIYkvSV-Bf7PtBBLO5tynH2hq2OJfyhbdnI7yCju5kK8aJTnKT1ft176JozY2K8q5IDHrEvrda96",
+    "muuD7viHNPoN7aKErF3P82rV1k_5NA892sG0XN_jJ0Aa9I5ajx7aWsgYVYW54NZtrNufEu-kwbI_KrE-hTWh0kb87q8I1vibueRc",
+    "7MmvG4eXdgadqW32-LbG7CAPPKD11RRUDElIhN-9M4wV0nvTGWJWiXiBM5JYIF6e028RyJeJ_obBrtto64KfwvJHrVK89mCCKriw",
+    "y0XekgZ1Pt4GfkfuxN_lIUhFcfmPZGd1f_9XcKGVmVGydnOMp6b2brc2fThZZb3hvVBzXa3DQnCti25kHF",
+]
+
+test "the saved night RELAY comes out as it did" {
+    let s = new_state()
+    assert open_link(mut s, joined(RELAY_LINK)) == LINK_OPEN
+    let stopped: [u32; 3] = [500, 529, 544]
+    assert s.count == 3 && s.score() == 9
+    for watch in 0..s.count { assert s.ends[watch].stopped == stopped[watch] }
+    assert night_sum(mut s) == 18430654007006804358
+}

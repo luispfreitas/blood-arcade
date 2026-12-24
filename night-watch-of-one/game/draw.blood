@@ -1,0 +1,555 @@
+/// The watch as a picture: the ground, the heart, creatures and fighters.
+namespace night_watch_of_one
+
+priv const COL_INK: u32 = 0xff180c0e
+priv const COL_BONE: u32 = 0xffd8ecf4
+priv const COL_GORE: u32 = 0xff321ec8
+priv const COL_HEART: u32 = 0xff5046ff
+priv const COL_DUST: u32 = 0xffaa9696
+priv const COL_GREY: u32 = 0xff9c8480
+priv const COL_SLATE: u32 = 0xff4e3c38
+priv const COL_EMBER: u32 = 0xff5ac8ff
+
+/// The watches' colours: amber, cyan, green, pink, silver and violet.
+priv const FIGHTER_COLORS: [u32; 6] = [0xff3cb4ff, 0xffffd250, 0xff6ee678, 0xffc88cff, 0xfff0e6e6, 0xffff82aa]
+
+// Art: `.` is clear, `o` the outline, `c` the body, `d` its shade, `h` its light, `f` the dark in a hood, `e` eyes.
+priv const HOOD_FRONT: [str; 11] = [
+    "....ooo....",
+    "...ohcco...",
+    "..ohcccco..",
+    "..ocfffco..",
+    "..ofefefo..",
+    "..ocfffco..",
+    ".occcccdco.",
+    ".ocdcccdco.",
+    ".ocdccddco.",
+    "..ocdcddo..",
+    "..ooooooo..",
+]
+priv const HOOD_BACK: [str; 11] = [
+    "....ooo....",
+    "...ohcco...",
+    "..ohcccco..",
+    "..occccdo..",
+    "..occccdo..",
+    "..occcddo..",
+    ".occccddco.",
+    ".ocdcccdco.",
+    ".ocdccddco.",
+    "..ocdcddo..",
+    "..ooooooo..",
+]
+priv const HOOD_SIDE: [str; 11] = [
+    "....ooo....",
+    "...ohccoo..",
+    "..ohccccco.",
+    "..occcfffo.",
+    "..occcffeo.",
+    "..occccffo.",
+    "..occccco..",
+    ".occdcccco.",
+    ".occddcdco.",
+    ".occddcdo..",
+    "..ooooooo..",
+]
+priv const HOOD_DOWN: [str; 7] = [
+    "..oooooooooo..",
+    ".occcccccdcco.",
+    "ohccfcccddcdco",
+    "ocffecccdcddco",
+    "occffcccddcdco",
+    ".occcccdccddo.",
+    "..oooooooooo..",
+]
+priv const LEECH_ART: [str; 6] = [
+    "..oooo..",
+    ".ohccco.",
+    "ohcccddo",
+    "oecceddo",
+    ".ocdddo.",
+    "..oooo..",
+]
+priv const HOUND_ART: [str; 9] = [
+    "...........oo..",
+    "oo........ohho.",
+    "oco.oooooohecoo",
+    ".ocohhcccccccco",
+    ".ooccccccccdoo.",
+    "..occccccddo...",
+    "..ocdooodcdo...",
+    "..odo...ooco...",
+    "..oo......oo...",
+]
+priv const GHOUL_ART: [str; 18] = [
+    "......oooooo......",
+    "....oohhccccoo....",
+    "...ohhccccccddo...",
+    "...ohcffccffcdo...",
+    "...occfecefccdo...",
+    "...occcccccccdo...",
+    "..oococfcfcocdoo..",
+    ".ohhcooooooooccdo.",
+    "ohhcccccccccccccdo",
+    "ohcocccccccccodcdo",
+    "occocccccccdcodcdo",
+    "occoccccccddco.oco",
+    "ocdoccccccdddo.oco",
+    "odo.occccdddo.oddo",
+    "oeo.ocdooocdo.oeeo",
+    ".o..ocdo.ocdo..oo.",
+    "...occdo.occdo....",
+    "...ooooo.ooooo....",
+]
+
+/// What the letters of the art stand for: outline, body, shade, light, dark and eyes.
+@derive(Copy)
+priv struct Paint {
+    o: u32 = COL_INK
+    c: u32 = 0
+    d: u32 = 0
+    h: u32 = 0
+    f: u32 = COL_INK
+    e: u32 = COL_BONE
+}
+
+priv fn Paint.of(p: Paint, letter: u8) -> u32 {
+    match letter {
+        'o' => p.o,
+        'c' => p.c,
+        'd' => p.d,
+        'h' => p.h,
+        'f' => p.f,
+        'e' => p.e,
+        _ => 0,
+    }
+}
+
+/// A body colour with its shade and its light.
+priv fn paint(c: u32) -> Paint { Paint { c, d: mix(c, COL_INK, 110), h: mix(c, COL_BONE, 90) } }
+
+/// One row of art. `turned` mirrors it.
+priv fn art_row(mut frame: [u32], row: str, x: i32, y: i32, turned: bool, p: Paint) {
+    let n = row.len()
+    for i in 0..n {
+        let c = p.of(row.byte(if turned { n - 1 - i } else { i }))
+        if c != 0 { dot(mut frame, x + i.to_i32(), y, c) }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Light
+// ---------------------------------------------------------------------------
+
+/// How far the light has got: 32 steps through the watch and 16 more at dawn.
+pub fn State.hour(s: State) -> u32 {
+    if s.phase is .Dawn { return 32 + std.num.min(s.since / 6, 16) }
+    if s.phase is .Result && s.w.stopped == 0 { return 48 }
+    std.num.min(s.w.tick * 32 / s.w.length, 32)
+}
+
+/// Lights the ground for the hour and for the blood that is left. Only done when either has changed.
+priv fn light_ground(mut v: View, hour: u32, glow: u32) {
+    let key = hour * 256 + glow
+    if v.lit_for == key { return }
+    v.lit_for = key
+    let night = std.num.min(hour, 32).to_i32()
+    let dawn = std.num.max(hour, 32).to_i32() - 32
+    let ar = 138 + night + dawn * 21
+    let ag = 132 + night / 3 + dawn * 9
+    let ab = 190 - night / 2 + dawn * 2
+    for y in 0..H {
+        for x in 0..W {
+            let dx = x - HEART_X
+            let dy = (y - HEART_Y) * 5 / 4
+            let d = dx * dx + dy * dy
+            let near = std.num.max(14400 - d, 0) / 57 * glow.to_i32() / 8
+            let edge = 256 - std.num.min(d / 420, 110) * (16 - dawn) / 16
+            let at = (y * W + x).to_u64()
+            let c = v.ground[at]
+            let r = ((c & 255).to_i32() * (ar * edge / 256 + near)) >> 8
+            let g = (((c >> 8) & 255).to_i32() * (ag * edge / 256 + near / 5)) >> 8
+            let b = (((c >> 16) & 255).to_i32() * (ab * edge / 256 + near / 4)) >> 8
+            v.lit[at] = rgb_of(std.num.min(r, 255), std.num.min(g, 255), std.num.min(b, 255))
+        }
+    }
+}
+
+/// How hard the heart beats at this moment, from 0 to 8.
+pub fn State.pulse(s: State) -> u32 {
+    if s.w.stopped > 0 || s.view.is_still { return 0 }
+    let t = s.view.beat
+    if t < 8 { 8 - t } else if t >= 11 && t < 17 { 17 - t } else { 0 }
+}
+
+/// Throws the light of a heartbeat on the ground.
+priv fn draw_pulse(mut frame: [u32], strength: i32) {
+    if strength == 0 { return }
+    for y in HEART_Y - 48..HEART_Y + 48 {
+        for x in HEART_X - 72..HEART_X + 72 {
+            let dx = (x - HEART_X) * 2 / 3
+            let dy = y - HEART_Y
+            let light = (2304 - dx * dx - dy * dy) * strength / 384
+            if light <= 0 { continue }
+            let at = (y * W + x).to_u64()
+            let c = frame[at]
+            frame[at] = (c & 0xffffff00) | std.num.min((c & 255) + light.to_u32(), 255)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The heart
+// ---------------------------------------------------------------------------
+
+/// Whether a pixel is inside a heart `r` pixels in radius.
+priv fn in_heart(x: i32, y: i32, r: i32) -> bool {
+    let u = (x * 116 / r).to_i64()
+    let v = (14 - y * 116 / r).to_i64()
+    let a = u * u + v * v - 10000
+    a * a * a <= u * u * v * v * v * 100
+}
+
+priv fn draw_heart(mut frame: [u32], s: State) {
+    let pulse = s.pulse().to_i32()
+    let r = 11 + (if pulse > 4 { 2 } else if pulse > 1 { 1 } else { 0 })
+    let y = HEART_Y - 6
+    flat(mut frame, HEART_X, HEART_Y + 5, 15, mix(COL_INK, COL_SLATE, 90))
+    flat_ring(mut frame, HEART_X, HEART_Y + 5, 15, COL_SLATE)
+    let shake: i32 = if s.view.wince > 0 && !s.view.is_still && s.view.wince % 4 < 2 { 1 } else { 0 }
+    let full = r - (s.w.blood * 2 * r.to_u32() / BLOOD_MAX).to_i32()
+    let is_low = s.w.blood * 3 < BLOOD_MAX
+    for dy in -r - 2..=r + 2 {
+        for dx in -r - 2..=r + 2 {
+            if !in_heart(dx, dy, r + 1) { continue }
+            let c = if !in_heart(dx, dy, r) {
+                if s.view.wince > 8 { COL_BONE } else { COL_INK }
+            } else if dy < full {
+                if dy + 1 == full { rgb(150, 40, 62) } else { rgb(74, 26, 48) }
+            } else if (dx + 5) * (dx + 5) + (dy + 5) * (dy + 5) < 7 {
+                rgb(255, 214, 200)
+            } else if dx + dy > r - 3 {
+                rgb(176, 22, 50)
+            } else {
+                if is_low { rgb(255, 60, 52) } else { rgb(232, 40, 66) }
+            }
+            dot(mut frame, HEART_X + dx + shake, y + dy, c)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Creatures
+// ---------------------------------------------------------------------------
+
+/// Whether a pack is trouble: in the first watch all are, later those that got in the last time. Hounds always are.
+pub fn State.is_trouble(s: State, pack: u32) -> bool {
+    s.w.watch == 0 || s.w.packs[pack].kind is .Hound || s.drunk[s.w.watch - 1][pack] > SPILL
+}
+
+/// Creatures that somebody already takes care of are darker than those that got in the last time.
+priv fn beast_paint(kind: Kind, is_trouble: bool) -> Paint {
+    let c = match kind {
+        .Leech => rgb(232, 44, 70),
+        .Hound => rgb(196, 40, 92),
+        .Ghoul => rgb(176, 46, 74),
+    }
+    let p = paint(if is_trouble { c } else { mix(c, rgb(52, 44, 78), 120) })
+    p.e = if kind is .Leech { COL_BONE } else { rgb(255, 220, 90) }
+    p
+}
+
+priv fn draw_beast(mut frame: [u32], s: State, i: u32) {
+    let b = s.w.beasts[i]
+    let x = b.x / ONE
+    let y = b.y / ONE
+    let p = beast_paint(b.kind, s.is_trouble(b.pack))
+    let clock = s.w.tick + i * 5
+    match b.kind {
+        .Leech => {
+            // It humps along, and swells as it drinks.
+            let is_up = clock / 7 % 2 == 0
+            if b.mood is .Drink && b.timer < 80 { p.c = rgb(255, 70, 80) }
+            flat(mut frame, x, y + 1, 4, mix(COL_INK, COL_SLATE, 60))
+            for row in 0u32..6 {
+                let lift: i32 = if is_up && row < 4 { 1 } else { 0 }
+                art_row(mut frame, LEECH_ART[row], x - 4, y - 4 + row.to_i32() - lift, b.to_x > b.x, p)
+            }
+        }
+        .Hound => draw_hound(mut frame, s, b, p, clock),
+        .Ghoul => {
+            let sway: i32 = if clock / 16 % 2 == 0 { 0 } else { 1 }
+            flat(mut frame, x, y + 1, 9, mix(COL_INK, COL_SLATE, 60))
+            if b.struck_by != 0 && s.w.tick % 4 < 2 { p.o = COL_BONE }
+            for row in 0u32..18 {
+                let lean = if row < 13 { sway } else { 0 }
+                art_row(mut frame, GHOUL_ART[row], x - 9, y - 16 + row.to_i32() + lean, false, p)
+            }
+            // How much of it is left.
+            rect(mut frame, x - 9, y - 21, 18, 4, COL_INK)
+            rect(mut frame, x - 8, y - 20, b.hp.to_i32() * 2, 2, COL_HEART)
+        }
+    }
+}
+
+priv fn draw_hound(mut frame: [u32], s: State, b: Beast, base: Paint, clock: u32) {
+    let p = base
+    let x = b.x / ONE
+    let y = b.y / ONE
+    let aims = b.mood is .Crouch | .Leap | .Stagger
+    let to_x = if aims { b.to_x } else {
+        match nearest_fighter(s.w, b.x, b.y) {
+            .Some(k) => s.w.fighters[k].x - b.x,
+            .None => HEART_X * ONE - b.x,
+        }
+    }
+    let turned = to_x < 0
+    flat(mut frame, x, y + 1, 7, mix(COL_INK, COL_SLATE, 60))
+    let is_locked = b.mood is .Crouch && b.timer <= LOCKED_TICKS
+    if is_locked { p.o = COL_BONE }
+    if b.mood is .Rest { p.e = COL_INK }
+    let low: i32 = if b.mood is .Crouch { 2 } else if b.mood is .Leap { -4 } else if b.mood is .Walk && clock / 5 % 2 == 0 {
+        -1
+    } else { 0 }
+    for row in 0u32..9 {
+        // Its legs go under it when it crouches.
+        if low > 0 && row == 6 { continue }
+        let sink = if row < 6 { low } else if low < 0 { low } else { 0 }
+        art_row(mut frame, HOUND_ART[row], x - 7, y - 7 + row.to_i32() + sink, turned, p)
+    }
+    if b.mood is .Crouch {
+        // Where it is about to leap.
+        if is_locked {
+            for k in 1i32..8 {
+                dot(mut frame, x + b.to_x * k * 6 / 256, y - 2 + b.to_y * k * 6 / 256, COL_EMBER)
+            }
+        }
+        words(mut frame, x + 1, y - 18, "!", if is_locked { COL_BONE } else { COL_EMBER }, 1)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fighters
+// ---------------------------------------------------------------------------
+
+priv fn draw_trail(mut frame: [u32], s: State, i: u32) {
+    let color = FIGHTER_COLORS[i]
+    for back in 1..TRAIL {
+        let word = s.view.trail[i * TRAIL + (s.view.trail_at + TRAIL - back) % TRAIL]
+        let x = (word & 0xffff).to_i32()
+        let y = (word >> 16).to_i32()
+        if x <= 0 || y <= 0 || x >= W || y >= H { continue }
+        let strength = (TRAIL - back) * 200 / TRAIL
+        let wide: i32 = if back < TRAIL / 2 { 1 } else { 0 }
+        for dx in -wide..=wide {
+            if x + dx < 0 || x + dx >= W { continue }
+            let at = (y * W + x + dx).to_u64()
+            frame[at] = mix(frame[at], color, strength)
+        }
+    }
+}
+
+/// The ring at the feet of the one that the player leads.
+priv fn draw_ring(mut frame: [u32], s: State) {
+    let f = s.w.fighters[s.w.watch]
+    if s.w.is_gone { return }
+    let x = f.x / ONE
+    let y = f.y / ONE
+    flat_ring(mut frame, x, y, 10, COL_BONE)
+    flat_ring(mut frame, x, y, 9, FIGHTER_COLORS[s.w.watch])
+}
+
+priv fn draw_fighter(mut frame: [u32], s: State, i: u32) {
+    let f = s.w.fighters[i]
+    let is_me = i == s.w.watch
+    if is_me && s.w.is_gone { return }
+    let x = f.x / ONE
+    let y = f.y / ONE
+    // Earlier selves are a little of the night's colour already.
+    let base = FIGHTER_COLORS[i]
+    let p = paint(if is_me { base } else { mix(base, rgb(60, 60, 100), 50) })
+    p.o = if is_me { COL_BONE } else { COL_INK }
+    p.e = if is_me { COL_BONE } else { mix(base, COL_BONE, 160) }
+    if f.down > 0 {
+        flat(mut frame, x, y + 1, 7, mix(COL_INK, COL_SLATE, 60))
+        for row in 0u32..7 { art_row(mut frame, HOOD_DOWN[row], x - 7, y - 5 + row.to_i32(), f.face_x < 0, p) }
+        draw_wait(mut frame, x, y - 9, f.down, base)
+        return
+    }
+    if f.safe > 0 && f.safe / 4 % 2 == 0 && !s.view.is_still { p.c = mix(p.c, COL_BONE, 130) }
+    flat(mut frame, x, y, 5, mix(COL_INK, COL_SLATE, 60))
+    let is_walking = trail_word(f.x, f.y) != s.view.trail[i * TRAIL + (s.view.trail_at + TRAIL - 2) % TRAIL]
+    let stride: i32 = if is_walking { ((s.w.tick + i * 3) / 5 % 4).to_i32() } else { 1 }
+    let is_side = (if f.face_x < 0 { -f.face_x } else { f.face_x }) > 100
+    let is_back = f.face_y < -100 && !is_side
+    if is_back { draw_blade(mut frame, s, i, x, y) }
+    // Feet: one forward, both down, the other forward, both down.
+    let left: i32 = if stride == 0 { 1 } else { 0 }
+    let right: i32 = if stride == 2 { 1 } else { 0 }
+    rect(mut frame, x - 3, y - 1 - left, 2, 2, p.o)
+    rect(mut frame, x + 1, y - 1 - right, 2, 2, p.o)
+    let bob: i32 = if stride % 2 == 0 { 1 } else { 0 }
+    for row in 0u32..11 {
+        let art = if is_side { HOOD_SIDE[row] } else if is_back { HOOD_BACK[row] } else { HOOD_FRONT[row] }
+        art_row(mut frame, art, x - 5, y - 12 + row.to_i32() - bob, is_side && f.face_x < 0, p)
+    }
+    if !is_back { draw_blade(mut frame, s, i, x, y) }
+}
+
+/// How long until a fallen fighter gets up without help.
+priv fn draw_wait(mut frame: [u32], x: i32, y: i32, down: u32, c: u32) {
+    rect(mut frame, x - 8, y, 16, 3, COL_INK)
+    rect(mut frame, x - 7, y + 1, 14 - (down * 14 / DOWN_TICKS).to_i32(), 1, c)
+}
+
+/// A short blade at rest, or the crescent it cuts while the strike can be seen.
+priv fn draw_blade(mut frame: [u32], s: State, i: u32, x: i32, y: i32) {
+    let f = s.w.fighters[i]
+    let age = STRIKE_REST - f.rest
+    if f.rest == 0 || age >= SWING_SEEN {
+        for k in 5i32..11 { dot(mut frame, x + f.face_x * k / 256, y - 4 + f.face_y * k / 256, COL_BONE) }
+        return
+    }
+    let is_me = i == s.w.watch
+    let reach = REACH + (if is_me { 1 } else { 3 })
+    let bright = if is_me { COL_BONE } else { mix(FIGHTER_COLORS[i], COL_BONE, 110) }
+    // From one side to the other within five ticks, then the crescent thins out.
+    let swept = std.num.min((age.to_i32() + 2) * 12, 48)
+    let thin = if age > 4 { (age.to_i32() - 4) * 2 } else { 0 }
+    for k in 0..=swept {
+        let side = k * 13 - 312
+        let (ux, uy) = toward(f.face_x * 256 - f.face_y * side, f.face_y * 256 + f.face_x * side)
+        let hollow = 9 + thin + (if side < 0 { -side } else { side }) / 60
+        for r in hollow..=reach {
+            let c = if r >= reach - 2 { bright } else { FIGHTER_COLORS[i] }
+            dot(mut frame, x + ux * r / 256, y - 4 + uy * r / 256, c)
+        }
+    }
+}
+
+/// The number above a head: earlier selves on a dark tag, the player under an arrow.
+priv fn draw_tag(mut frame: [u32], s: State, i: u32) {
+    let f = s.w.fighters[i]
+    let is_me = i == s.w.watch
+    if is_me && s.w.is_gone { return }
+    let x = f.x / ONE
+    let y = std.num.max(f.y / ONE - (if f.down > 0 { 19 } else { 22 }), 17)
+    if is_me {
+        let bob: i32 = if s.view.is_still || s.clock / 16 % 2 == 0 { 0 } else { 1 }
+        for k in 0i32..5 {
+            rect(mut frame, x - 5 + k, y + 1 + k + bob, 11 - 2 * k, 1, COL_INK)
+            if k < 4 { rect(mut frame, x - 4 + k, y + 1 + k + bob, 9 - 2 * k, 1, COL_BONE) }
+        }
+        return
+    }
+    rect(mut frame, x - 4, y - 1, 9, 9, COL_INK)
+    glyph(mut frame, x - 2, y, GLYPH_0 + 1 + i, FIGHTER_COLORS[i], 1)
+}
+
+// ---------------------------------------------------------------------------
+// All together
+// ---------------------------------------------------------------------------
+
+/// Which way each gate's sign points, as steps in x and y towards the heart, and where the sign stands.
+priv const SIGN_X: [i32; 8] = [372, 366, 192, 18, 12, 18, 192, 366]
+priv const SIGN_Y: [i32; 8] = [110, 186, 190, 186, 110, 34, 30, 34]
+
+/// How long before a pack comes in its gate shows it.
+priv const SIGN_TICKS: u32 = 100
+
+/// Points out the gates where something is about to come in.
+priv fn draw_signs(mut frame: [u32], s: State) {
+    for i in 0..s.w.pack_count {
+        let p = s.w.packs[i]
+        if s.w.tick + SIGN_TICKS < p.enters || s.w.tick > p.enters + 20 { continue }
+        let is_trouble = s.is_trouble(i)
+        if !is_trouble { continue }
+        let (ux, uy) = toward((HEART_X - SIGN_X[p.gate]) * ONE, (HEART_Y - SIGN_Y[p.gate]) * ONE)
+        let push: i32 = if s.view.is_still { 0 } else { (s.w.tick / 6 % 4).to_i32() }
+        let c = if p.kind is .Hound { COL_EMBER } else { COL_HEART }
+        draw_arrow(mut frame, SIGN_X[p.gate] + ux * push / 256, SIGN_Y[p.gate] + uy * push / 256, ux, uy, if p.kind is .Leech { 5 } else { 6 }, c)
+    }
+}
+
+/// An arrowhead, notched at the back, that starts at a place and is `size` pixels wide on each side of its middle
+/// and twice as long.
+priv fn draw_arrow(mut frame: [u32], x: i32, y: i32, ux: i32, uy: i32, size: i32, c: u32) {
+    for edge in 0i32..2 {
+        // First a dark one that is a little larger.
+        let grow = 2 - 2 * edge
+        let long = size * 4
+        for k in -grow..=long + grow * 2 {
+            for w in -size * 2 - grow..=size * 2 + grow {
+                let side = if w < 0 { -w } else { w }
+                // `k` runs along it and `w` across, both in half pixels.
+                if side * 2 > long + grow * 2 - k || k + grow < (size * 2 - side) / 2 { continue }
+                dot(mut frame, x + (ux * k - uy * w) / 512, y + (uy * k + ux * w) / 512, if edge == 0 { COL_INK } else { c })
+            }
+        }
+    }
+}
+
+priv fn draw_puffs(mut frame: [u32], v: View) {
+    for p in v.puffs {
+        if p.life == 0 { continue }
+        let size: i32 = if p.life > 10 { 2 } else { 1 }
+        rect(mut frame, p.x / ONE, p.y / ONE - 4, size, size, p.color)
+    }
+}
+
+/// The fight, from the back to the front.
+priv fn draw_scene(mut frame: [u32], s: State) {
+    for i in 0..PIXELS { frame[i] = s.view.lit[i] }
+    for t in s.view.stains { if t.r > 0 { draw_stain(mut frame, t) } }
+    draw_pulse(mut frame, s.pulse().to_i32())
+    draw_signs(mut frame, s)
+    for i in 0..=s.w.watch { draw_trail(mut frame, s, i) }
+    draw_ring(mut frame, s)
+
+    // Everything that stands, sorted by how far down the picture it is.
+    let order: [u32; 110] = [0; 110]
+    let n: u32 = 0
+    for i in 0..BEASTS { if !(s.w.beasts[i].mood is .Gone) { put_in_order(mut order, mut n, s.w.beasts[i].y, i) } }
+    for i in 0..=s.w.watch { put_in_order(mut order, mut n, s.w.fighters[i].y, 100 + i) }
+    put_in_order(mut order, mut n, (HEART_Y + 4) * ONE, 108)
+    for k in 0..n {
+        let i = order[k] & 127
+        if i < BEASTS { draw_beast(mut frame, s, i) } else if i == 108 { draw_heart(mut frame, s) } else { draw_fighter(mut frame, s, i - 100) }
+    }
+    draw_puffs(mut frame, s.view)
+    for i in 0..=s.w.watch { draw_tag(mut frame, s, i) }
+    if s.view.shake > 0 && !s.view.is_still { shift_rows(mut frame, if s.view.shake % 4 < 2 { 1 } else { 2 }) }
+}
+
+priv fn put_in_order(mut order: [u32; 110], mut n: u32, y: i32, i: u32) {
+    let word = (y + 65536).to_u32() << 7 | i
+    let at = n
+    while at > 0 && order[at - 1] > word {
+        order[at] = order[at - 1]
+        at -= 1
+    }
+    order[at] = word
+    n += 1
+}
+
+priv fn draw_stain(mut frame: [u32], t: Stain) {
+    for dy in -(t.r / 2)..=t.r / 2 {
+        for dx in -t.r..=t.r {
+            let x = t.x + dx
+            let y = t.y + dy
+            if dx * dx + dy * dy * 4 > t.r * t.r + 1 || x < 0 || y < 0 || x >= W || y >= H { continue }
+            let at = (y * W + x).to_u64()
+            frame[at] = mix(frame[at], rgb(96, 12, 40), 130)
+        }
+    }
+}
+
+/// Shakes the picture: every row moves to the right by a pixel or two.
+priv fn shift_rows(mut frame: [u32], by: i32) {
+    for y in TOP..BOTTOM {
+        for x in 0..W - by {
+            let to = W - 1 - x
+            frame[(y * W + to).to_u64()] = frame[(y * W + to - by).to_u64()]
+        }
+    }
+}

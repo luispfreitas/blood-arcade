@@ -45,9 +45,11 @@ priv fn walk_to(x: i32, y: i32, to_x: i32, to_y: i32, speed: i32) -> (i32, i32, 
 
 priv fn fall_to_zero(mut n: u32) { if n > 0 { n -= 1 } }
 
-priv fn tell(mut w: World, what: Happening, x: i32, y: i32, who: u32) {
+priv fn tell(mut w: World, what: Happening, x: i32, y: i32, who: u32) { tell_of(mut w, what, x, y, who, .Leech) }
+
+priv fn tell_of(mut w: World, what: Happening, x: i32, y: i32, who: u32, kind: Kind) {
     if w.event_count >= EVENTS { return }
-    w.events[w.event_count] = Event { what, x, y, who }
+    w.events[w.event_count] = Event { what, x, y, who, kind }
     w.event_count += 1
 }
 
@@ -63,7 +65,7 @@ priv fn post(i: u32) -> (i32, i32) {
 
 priv fn begin_watch(mut w: World, night: u32, watch: u32) {
     w = World { watch }
-    make_night(mut w, night)
+    if night == LESSON { make_lesson(mut w) } else { make_night(mut w, night) }
     for i in 0..=watch {
         let (x, y) = post(i)
         w.fighters[i] = Fighter { x, y }
@@ -93,7 +95,7 @@ priv fn tick(mut w: World, mut t: Tape, buttons: u32) {
         w.stopped = w.tick
         tell(mut w, .Stopped, HEART_X * ONE, HEART_Y * ONE, 0)
     }
-    if w.tick == WATCH_TICKS && w.stopped == 0 { tell(mut w, .Dawn, HEART_X * ONE, HEART_Y * ONE, 0) }
+    if w.tick == w.length && w.stopped == 0 { tell(mut w, .Dawn, HEART_X * ONE, HEART_Y * ONE, 0) }
 }
 
 // ---------------------------------------------------------------------------
@@ -191,7 +193,7 @@ priv fn move_ghoul(mut w: World, mut b: Beast) {
     b.y = y
     if !there { return }
     b.mood = .Drink
-    tell(mut w, .Latch, x, y, 1)
+    tell_of(mut w, .Latch, x, y, 0, .Ghoul)
 }
 
 priv fn drink(mut w: World, pack: u32, sip: u32) {
@@ -491,21 +493,21 @@ priv fn cut(mut w: World, i: u32) -> bool {
         if b.hp == 0 {
             b.mood = .Gone
             w.fighters[i].kills += 1
-            tell(mut w, .Kill, b.x, b.y, i)
+            tell_of(mut w, .Kill, b.x, b.y, i, b.kind)
         } else if b.kind is .Ghoul {
             let (ux, uy) = toward(dx, dy)
             if b.mood is .Walk {
                 b.x += ux * GHOUL_PUSH / 256
                 b.y += uy * GHOUL_PUSH / 256
             }
-            tell(mut w, .Hit, b.x, b.y, i)
+            tell_of(mut w, .Hit, b.x, b.y, i, b.kind)
         } else {
             let (ux, uy) = toward(dx, dy)
             b.mood = .Stagger
             b.timer = STAGGER_TICKS
             b.to_x = ux
             b.to_y = uy
-            tell(mut w, .Hit, b.x, b.y, i)
+            tell_of(mut w, .Hit, b.x, b.y, i, b.kind)
         }
         w.beasts[k] = b
     }
@@ -525,7 +527,7 @@ priv fn mix_in(h: u64, word: u32) -> u64 {
 /// Sums up everything the rules know. Two watches that end the same way went the same way.
 priv fn world_hash(w: World) -> u64 {
     let h: u64 = 0xcbf29ce484222325
-    for n in [w.tick, w.watch, w.blood, w.stopped, w.held, w.lost, if w.is_gone { 1 } else { 0 }] { h = mix_in(h, n) }
+    for n in [w.tick, w.watch, w.blood, w.stopped, w.held, w.lost, w.length, if w.is_gone { 1 } else { 0 }] { h = mix_in(h, n) }
     for i in 0..=w.watch {
         let f = w.fighters[i]
         for n in [f.x, f.y, f.face_x, f.face_y] { h = mix_in(h, n.to_u32()) }

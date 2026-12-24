@@ -1,51 +1,75 @@
 #!/usr/bin/env node
-// How far made-up players get, watch by watch.
+// How far made-up players get, watch by watch. Runs on three threads, one player each.
 // Usage: node scripts/bots.mjs [nights=60] [careless,camper,novice,steady,expert]
+// Env:   SHORT=1 prints less
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { load, WATCHES, WATCH_TICKS, BLOOD_MAX, PLAYERS } from './core.mjs';
 
-const nights = Number(process.argv[2] ?? 60);
-const players = process.argv[3]?.split(',') ?? PLAYERS.filter((p) => p !== 'idler');
-const core = load();
+const THREADS = 3;
 const mean = (list) => list.reduce((a, b) => a + b, 0) / (list.length || 1);
+const sum = (list) => list.reduce((a, b) => a + b, 0);
 
-for (const player of players) {
-  const rows = Array.from({ length: WATCHES }, () => ({ stopped: [], blood: [], held: 0, own: [], echo: [], kept: [], falls: [], ownFalls: [] }));
-  const alone = Array.from({ length: WATCHES }, () => []); // the earlier selves without a player
+function measure(player, nights) {
+  const core = load();
+  const rows = Array.from({ length: WATCHES }, () => ({ stopped: [], alone: [], blood: [], own: [], echo: [], kept: [], falls: [], ownFalls: [] }));
   const heldWith = Array(WATCHES + 1).fill(0);
   for (let night = 1; night <= nights; night++) {
     let first = 0;
     const once = []; // what each self killed when it was the player
     for (let watch = 0; watch < WATCHES; watch++) {
-      const r = core.fight(night, watch, player, night * 100 + watch);
-      if (r.lost) throw new Error(`night ${night}: ${r.lost} creatures had no room`);
       const row = rows[watch];
+      // First the earlier selves without a player. The player's watch then takes its place on the tape.
+      if (watch) row.alone.push(core.fight(night, watch, 'idler', 0).stopped / 60);
+      const r = core.fight(night, watch, player, night * 100 + watch);
+      if (r.leftOut) throw new Error(`night ${night}: ${r.leftOut} creatures had no room`);
       row.stopped.push(r.stopped / 60);
       row.blood.push((r.blood / BLOOD_MAX) * 100);
       row.own.push(r.kills[watch]);
-      once.push(r.kills[watch]);
       if (watch) {
-        row.echo.push(mean(r.kills.slice(0, watch)));
-        row.kept.push(r.kills.slice(0, watch).reduce((a, b) => a + b, 0) / Math.max(1, once.slice(0, watch).reduce((a, b) => a + b, 0)));
+        const echoes = r.kills.slice(0, watch);
+        row.echo.push(mean(echoes));
+        row.kept.push(sum(echoes) / Math.max(1, sum(once)));
       }
-      row.falls.push(r.falls.slice(0, watch).reduce((a, b) => a + b, 0));
+      once.push(r.kills[watch]);
+      row.falls.push(sum(r.falls.slice(0, watch)));
       row.ownFalls.push(r.falls[watch]);
-      if (r.stopped === WATCH_TICKS && r.blood > 0 && !first) first = watch + 1;
+      if (r.blood > 0 && !first) first = watch + 1;
     }
     heldWith[first]++;
-    for (let selves = 1; selves < WATCHES; selves++) {
-      for (let watch = 0; watch < selves; watch++) core.fight(night, watch, player, night * 100 + watch);
-      alone[selves].push(core.fight(night, selves, 'idler', 0).stopped / 60);
-    }
   }
-  console.log(`\n${player}: holds ${nights - heldWith[0]} of ${nights} nights; first with ${heldWith.slice(1).map((n, i) => `${i + 1}: ${n}`).join(', ')}`);
-  const line = (name, pick, digits = 1) => console.log(`  ${name.padEnd(26)}${rows.map((r) => (pick(r).length ? mean(pick(r)).toFixed(digits) : '-').padStart(7)).join('')}`);
-  if (process.env.SHORT) { line('blood left, %', (r) => r.blood, 0); continue; }
-  line('heart beats until, s', (r) => r.stopped);
-  console.log(`  ${'the same, nobody playing'.padEnd(26)}${alone.map((list) => (list.length ? mean(list).toFixed(1) : '-').padStart(7)).join('')}`);
-  line('blood left, %', (r) => r.blood);
-  line('kills, player', (r) => r.own);
-  line('kills, each earlier self', (r) => r.echo);
-  line('kills they repeat', (r) => r.kept, 2);
-  line('falls, player', (r) => r.ownFalls);
-  line('falls, earlier selves', (r) => r.falls);
+  const lines = [`\n${player}: holds ${nights - heldWith[0]} of ${nights} nights; first with ${heldWith.slice(1).map((n, i) => `${i + 1}: ${n}`).join(', ')}`];
+  const line = (name, key, digits = 1) =>
+    lines.push(`  ${name.padEnd(26)}${rows.map((r) => (r[key].length ? mean(r[key]).toFixed(digits) : '-').padStart(7)).join('')}`);
+  line('heart beats until, s', 'stopped');
+  if (!process.env.SHORT) {
+    line('the same, nobody playing', 'alone');
+    line('blood left, %', 'blood');
+    line('kills, player', 'own');
+    line('kills, each earlier self', 'echo');
+    line('kills they repeat', 'kept', 2);
+    line('falls, player', 'ownFalls');
+    line('falls, earlier selves', 'falls');
+  }
+  return lines.join('\n');
+}
+
+if (isMainThread) {
+  const nights = Number(process.argv[2] ?? 60);
+  const players = process.argv[3]?.split(',') ?? PLAYERS.filter((p) => p !== 'idler');
+  const said = Array(players.length);
+  let next = 0;
+  const work = async () => {
+    while (next < players.length) {
+      const i = next++;
+      said[i] = await new Promise((resolve, reject) => {
+        const worker = new Worker(new URL(import.meta.url), { workerData: { player: players[i], nights } });
+        worker.once('message', resolve);
+        worker.once('error', reject);
+      });
+    }
+  };
+  await Promise.all(Array.from({ length: THREADS }, work));
+  console.log(said.join('\n'));
+} else {
+  parentPort.postMessage(measure(workerData.player, workerData.nights));
 }

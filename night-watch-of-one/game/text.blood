@@ -1,0 +1,194 @@
+/// Shapes and letters. Colours are 0xAABBGGRR, which a little-endian page copies straight into its canvas.
+namespace night_watch_of_one
+
+// 5x7 glyphs, one byte per column with the top row in bit 0, in the order of `glyph_of`.
+priv const FONT: [u8; 270] = [
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x7e, 0x09, 0x09, 0x09, 0x7e, 0x7f, 0x49, 0x49, 0x49, 0x36,
+    0x3e, 0x41, 0x41, 0x41, 0x22, 0x7f, 0x41, 0x41, 0x41, 0x3e, 0x7f, 0x49, 0x49, 0x49, 0x41,
+    0x7f, 0x09, 0x09, 0x09, 0x01, 0x3e, 0x41, 0x49, 0x49, 0x3a, 0x7f, 0x08, 0x08, 0x08, 0x7f,
+    0x00, 0x41, 0x7f, 0x41, 0x00, 0x20, 0x40, 0x41, 0x3f, 0x01, 0x7f, 0x08, 0x14, 0x22, 0x41,
+    0x7f, 0x40, 0x40, 0x40, 0x40, 0x7f, 0x02, 0x0c, 0x02, 0x7f, 0x7f, 0x02, 0x04, 0x08, 0x7f,
+    0x3e, 0x41, 0x41, 0x41, 0x3e, 0x7f, 0x09, 0x09, 0x09, 0x06, 0x3e, 0x41, 0x51, 0x21, 0x5e,
+    0x7f, 0x09, 0x19, 0x29, 0x46, 0x46, 0x49, 0x49, 0x49, 0x31, 0x01, 0x01, 0x7f, 0x01, 0x01,
+    0x3f, 0x40, 0x40, 0x40, 0x3f, 0x1f, 0x20, 0x40, 0x20, 0x1f, 0x7f, 0x20, 0x18, 0x20, 0x7f,
+    0x63, 0x14, 0x08, 0x14, 0x63, 0x03, 0x04, 0x78, 0x04, 0x03, 0x61, 0x51, 0x49, 0x45, 0x43,
+    0x3e, 0x51, 0x49, 0x45, 0x3e, 0x00, 0x42, 0x7f, 0x40, 0x00, 0x42, 0x61, 0x51, 0x49, 0x46,
+    0x41, 0x49, 0x49, 0x49, 0x36, 0x18, 0x14, 0x12, 0x7f, 0x10, 0x27, 0x45, 0x45, 0x45, 0x39,
+    0x3e, 0x49, 0x49, 0x49, 0x30, 0x01, 0x01, 0x79, 0x05, 0x03, 0x36, 0x49, 0x49, 0x49, 0x36,
+    0x06, 0x49, 0x49, 0x49, 0x3e, 0x00, 0x60, 0x60, 0x00, 0x00, 0x00, 0x70, 0x30, 0x00, 0x00,
+    0x00, 0x36, 0x36, 0x00, 0x00, 0x00, 0x76, 0x36, 0x00, 0x00, 0x00, 0x00, 0x5f, 0x00, 0x00,
+    0x02, 0x01, 0x51, 0x09, 0x06, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x03, 0x00, 0x03, 0x00,
+    0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x3e, 0x08, 0x08, 0x60, 0x10, 0x08, 0x04, 0x03,
+    0x00, 0x1c, 0x22, 0x41, 0x00, 0x00, 0x41, 0x22, 0x1c, 0x00, 0x63, 0x13, 0x08, 0x64, 0x63,
+    0x36, 0x49, 0x59, 0x26, 0x50, 0x14, 0x7f, 0x14, 0x7f, 0x14, 0x40, 0x40, 0x40, 0x40, 0x40,
+]
+
+priv const GLYPH_0: u32 = 27
+
+// Where the top, right, bottom and left button sit in a pad's diamond.
+priv const PAD_BUTTONS: [(i32, i32); 4] = [(4, 0), (8, 4), (4, 8), (0, 4)]
+
+// 4x4 ordered dither: how early each pixel of a tile steps up to the next brightness.
+priv const BAYER: [u32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+priv fn rgb(r: u32, g: u32, b: u32) -> u32 { r | g << 8 | b << 16 | 0xff000000 }
+
+priv fn rgb_of(r: i32, g: i32, b: i32) -> u32 { rgb(r.to_u32(), g.to_u32(), b.to_u32()) }
+
+/// `a` to `b` as `f` goes from 0 to 256.
+priv fn mix(a: u32, b: u32, f: u32) -> u32 {
+    let k = 256 - f
+    let r = ((a & 255) * k + (b & 255) * f) >> 8
+    let g = (((a >> 8) & 255) * k + ((b >> 8) & 255) * f) >> 8
+    let u = (((a >> 16) & 255) * k + ((b >> 16) & 255) * f) >> 8
+    rgb(r, g, u)
+}
+
+priv fn dot(mut frame: [u32], x: i32, y: i32, c: u32) {
+    if x >= 0 && y >= 0 && x < W && y < H { frame[(y * W + x).to_u64()] = c }
+}
+
+@inline(never)
+priv fn rect(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32) {
+    for py in std.num.max(y, 0)..std.num.min(y + h, H) {
+        for px in std.num.max(x, 0)..std.num.min(x + w, W) { frame[(py * W + px).to_u64()] = c }
+    }
+}
+
+priv fn disc(mut frame: [u32], cx: i32, cy: i32, r: i32, c: u32) {
+    for dy in -r..=r {
+        for dx in -r..=r {
+            if dx * dx + dy * dy <= r * r + 1 { dot(mut frame, cx + dx, cy + dy, c) }
+        }
+    }
+}
+
+/// A flat ellipse, half as high as it is wide: something round lying on the ground.
+priv fn flat(mut frame: [u32], cx: i32, cy: i32, r: i32, c: u32) {
+    for dy in -(r / 2)..=r / 2 {
+        for dx in -r..=r {
+            if dx * dx + dy * dy * 4 <= r * r + 1 { dot(mut frame, cx + dx, cy + dy, c) }
+        }
+    }
+}
+
+priv fn flat_ring(mut frame: [u32], cx: i32, cy: i32, r: i32, c: u32) {
+    for dy in -(r / 2) - 1..=r / 2 + 1 {
+        for dx in -r - 1..=r + 1 {
+            let d = dx * dx + dy * dy * 4
+            if d <= r * r + r && d >= (r - 1) * (r - 1) - r / 2 { dot(mut frame, cx + dx, cy + dy, c) }
+        }
+    }
+}
+
+/// Darkens rows y0..y1 to `keep` / 256.
+priv fn dim(mut frame: [u32], y0: i32, y1: i32, keep: u32) {
+    for i in (y0 * W).to_u64()..(y1 * W).to_u64() { frame[i] = mix(COL_INK, frame[i], keep) }
+}
+
+priv fn glyph_of(ch: u8) -> u32 {
+    match ch {
+        c if c >= 'A' && c <= 'Z' => 1 + (c - 'A').to_u32(),
+        c if c >= '0' && c <= '9' => GLYPH_0 + (c - '0').to_u32(),
+        '.' => 37,
+        ',' => 38,
+        ':' => 39,
+        ';' => 40,
+        '!' => 41,
+        '?' => 42,
+        '\'' => 43,
+        '"' => 44,
+        '-' => 45,
+        '+' => 46,
+        '/' => 47,
+        '(' => 48,
+        ')' => 49,
+        '%' => 50,
+        '&' => 51,
+        '#' => 52,
+        _ => 0,
+    }
+}
+
+priv fn glyph(mut frame: [u32], x: i32, y: i32, index: u32, c: u32, size: i32) {
+    for column in 0u32..5 {
+        let bits = FONT[index * 5 + column].to_u32()
+        for row in 0u32..7 {
+            if (bits >> row) & 1 != 0 { rect(mut frame, x + column.to_i32() * size, y + row.to_i32() * size, size, size, c) }
+        }
+    }
+}
+
+/// `^ > _ <` stand for the four buttons on the right of a gamepad, by position: the letters on them differ.
+priv fn pad_button(ch: u8) -> Option<u32> {
+    match ch {
+        '^' => .Some(0),
+        '>' => .Some(1),
+        '_' => .Some(2),
+        '<' => .Some(3),
+        _ => .None,
+    }
+}
+
+priv fn advance(ch: u8) -> i32 { if pad_button(ch) is .Some(_) { 12 } else { 6 } }
+
+/// The width of a text without the gap after it.
+priv fn text_width(text: str, size: i32) -> i32 {
+    let w: i32 = -1
+    for i in 0..text.len() { w += advance(text.byte(i)) }
+    w * size
+}
+
+priv fn draw_pad_button(mut frame: [u32], x: i32, y: i32, button: u32, c: u32, size: i32) {
+    for i in 0u32..4 {
+        let (dx, dy) = PAD_BUTTONS[i]
+        rect(mut frame, x + dx * size, y + (dy - 2) * size, 3 * size, 3 * size, if i == button { c } else { mix(c, COL_INK, 160) })
+    }
+}
+
+/// Draws text and returns the x where the next letter would go.
+priv fn text(mut frame: [u32], x: i32, y: i32, words: str, c: u32, size: i32) -> i32 {
+    let at = x
+    for i in 0..words.len() {
+        let ch = words.byte(i)
+        match pad_button(ch) {
+            .Some(button) => draw_pad_button(mut frame, at, y, button, c, size),
+            .None => glyph(mut frame, at, y, glyph_of(ch), c, size),
+        }
+        at += advance(ch) * size
+    }
+    at
+}
+
+/// Centred text with a dark edge, so that it can be read over the fight.
+priv fn words(mut frame: [u32], cx: i32, y: i32, said: str, c: u32, size: i32) {
+    let x = cx - text_width(said, size) / 2
+    for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)] {
+        let edge = std.num.min(size, 2)
+        let _ = text(mut frame, x + dx * edge, y + dy * edge, said, COL_INK, size)
+    }
+    let _ = text(mut frame, x, y, said, c, size)
+}
+
+/// Draws a number and returns the x where the next letter would go.
+priv fn number(mut frame: [u32], x: i32, y: i32, n: u32, c: u32, size: i32) -> i32 {
+    let power: u32 = 1
+    while n / power >= 10 { power *= 10 }
+    let at = x
+    while power > 0 {
+        glyph(mut frame, at, y, GLYPH_0 + n / power % 10, c, size)
+        at += 6 * size
+        power /= 10
+    }
+    at
+}
+
+priv fn number_width(n: u32, size: i32) -> i32 {
+    let digits: i32 = 1
+    let rest = n
+    while rest >= 10 {
+        rest /= 10
+        digits += 1
+    }
+    (digits * 6 - 1) * size
+}
