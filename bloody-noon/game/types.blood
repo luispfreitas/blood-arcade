@@ -26,6 +26,8 @@ priv const SUN_HOT: f32 = 4.8
 priv const HEAT_UP: f32 = 0.018
 priv const HEAT_DOWN: f32 = 0.045
 priv const BITE_BLOOD: f32 = 260.0
+/// Below this the meter and the heart say that the vampire is starving.
+priv const LOW_BLOOD: f32 = 250.0
 
 priv const WALK_SPEED: f32 = 1.5
 priv const LUNGE_SPEED: f32 = 4.2
@@ -61,7 +63,7 @@ priv const BTN_LEFT: u32 = 4
 priv const BTN_RIGHT: u32 = 8
 priv const BTN_LUNGE: u32 = 16
 
-// What happened in the last tick, for the page's sounds.
+// What happened in the last tick, for the sound and the page.
 priv const EV_LUNGE: u32 = 1
 priv const EV_BITE: u32 = 2
 priv const EV_SCREAM: u32 = 4
@@ -69,6 +71,10 @@ priv const EV_NOON: u32 = 8
 priv const EV_ASH: u32 = 16
 priv const EV_NIGHT: u32 = 32
 priv const EV_DARING: u32 = 64
+/// The bite counted in full.
+priv const EV_FULL: u32 = 128
+/// There has been enough shade: the next bite counts in full again.
+priv const EV_READY: u32 = 256
 
 // Materials, two shades of each.
 priv const MAT_GROUND: u8 = 0
@@ -83,6 +89,11 @@ priv const MAT_WATER: u8 = 12
 priv const PARTICLES: u32 = 64
 priv const STAINS: u32 = 24
 priv const POPUPS: u32 = 6
+
+/// Samples per second. A tick is 546 or 547 of them.
+priv const AUDIO_RATE: u32 = 32768
+/// How many sounds can play at once. It matches the array length in Sound.
+priv const VOICES: u32 = 24
 
 @derive(Copy, Eq)
 pub enum Phase { Day, Ash, Night }
@@ -170,7 +181,8 @@ pub struct State {
     bites: u32 = 0
     /// Ticks in the shade since the last bite, up to HIDE_TICKS.
     hidden: u32 = HIDE_TICKS
-    /// Bites taken in the sun that counted in full.
+    /// Bites that counted in full, and those of them taken in the sun.
+    full: u32 = 0
     daring: u32 = 0
     /// Whether the last of the blood went to the sun rather than to hunger.
     burned: bool = false
@@ -185,3 +197,66 @@ pub struct State {
 /// Which way shadows fall, and how much height they lose per pixel along the ground.
 @derive(Copy)
 pub struct Sun { dx: f32, dy: f32, drop: f32 }
+
+/// What the page shows. The sound follows it: only play has the tune of the day.
+@derive(Copy, Eq)
+pub enum Screen { Title, Play, Pause, Result }
+
+pub fn Screen.from_id(id: u32) -> Screen {
+    match id {
+        0 => .Title,
+        1 => .Play,
+        2 => .Pause,
+        _ => .Result,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Voice.Kind { Sweep, Noise, Thump, Pluck, Whistle, Bell, Scream }
+
+/// One sound that is playing. What f0 and f1 mean depends on the kind.
+@derive(Copy)
+pub struct Voice {
+    kind: Option<Voice.Kind> = .None
+    /// Samples until it starts.
+    wait: u32 = 0
+    t: u32 = 0
+    len: u32 = 0
+    amp: i32 = 0
+    f0: u32 = 0
+    f1: u32 = 0
+    pan: i32 = 0
+    phase: u32 = 0
+    seed: u32 = 0
+    low: i32 = 0
+    lower: i32 = 0
+}
+
+/// The hiss of a burning vampire: its loudness, and memory for its noise.
+@derive(Copy)
+pub struct Hiss { level: i32 = 0, seed: u32 = 1, low: i32 = 0, high: i32 = 0, spit: i32 = 0 }
+
+/// The sound lives beside the day and only reads it.
+pub struct Sound {
+    screen: Screen = .Title
+    ticks: u32 = 0
+    /// The step of the tune that was played last.
+    step: Option<u32> = .None
+    /// What is left over of the samples of a tick, in sixtieths.
+    carry: u32 = 0
+    /// The chain as it was one tick ago.
+    chain: u32 = 0
+    /// Ticks until the next heartbeat.
+    heart: u32 = 0
+    serial: u32 = 0
+    voices: [Voice; 24] = [Voice {}; 24]
+    hiss: Hiss = Hiss {}
+}
+
+/// Everything behind one handle.
+pub struct Game {
+    day: State
+    sound: Sound = Sound {}
+    /// Whether the player asked their system for less motion. Only the picture knows.
+    is_still: bool = false
+}

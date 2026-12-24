@@ -1,0 +1,515 @@
+/// Everything one hears: 32768 Hz stereo, synthesized from the day as it is. The day comes in as a value to read, so
+/// sound can never change it. There is no noise in the background: the hiss is the vampire burning, and the rest of
+/// the time a guitar, a whistle and a bell leave room.
+namespace bloody_noon
+
+/// An envelope at its loudest.
+priv const FULL_LEVEL: i32 = 4096
+
+// ---------------------------------------------------------------------------
+// The tune. A step is a sixteenth note and lasts 9 ticks, so a day is exactly 50 bars of 16 steps and noon falls on
+// bar 25: the sun's place in the sky is the place in the tune. Notes are MIDI numbers.
+// ---------------------------------------------------------------------------
+
+priv const STEP_TICKS: u32 = 9
+priv const BAR: u32 = 16
+priv const NOON_BAR: u32 = 25
+priv const TITLE_BARS: u32 = 12
+
+/// Four notes a chord, bass first: Am G F E, Dm, F over E, A major and D major.
+priv const CHORDS: [u32; 32] = [
+    45, 57, 60, 64, 43, 55, 59, 62, 41, 57, 60, 65, 40, 56, 59, 64,
+    50, 57, 62, 65, 40, 57, 60, 65, 45, 57, 61, 64, 50, 57, 62, 66,
+]
+
+/// The chord of every bar of the day; the title plays its own twelve.
+priv const DAY_CHORDS: [u32; 50] = [
+    0, 0, 1, 1, 2, 2, 3, 3,
+    0, 1, 2, 3, 0, 1, 2, 3,
+    3, 5, 3, 5, 1, 2, 3, 5, 3,
+    3, 3, 5, 3, 4, 0, 5, 3,
+    4, 0, 3, 0, 4, 0, 2, 3,
+    0, 1, 2, 3, 0, 1, 2, 3, 3,
+]
+priv const TITLE_CHORDS: [u32; 12] = [0, 1, 2, 3, 0, 1, 2, 3, 4, 0, 5, 3]
+
+/// Which note of the chord the guitar picks on every second step.
+priv const PICKING: [u32; 8] = [0, 2, 3, 2, 1, 2, 3, 2]
+
+/// Two whistled tunes of eight bars, a note per second step: 0 holds the last one and 1 is a breath.
+priv const TUNES: [u32; 128] = [
+    69, 0, 72, 76, 0, 0, 0, 1,
+    74, 0, 0, 71, 0, 0, 67, 1,
+    69, 0, 72, 0, 77, 0, 76, 72,
+    71, 0, 0, 0, 68, 0, 1, 0,
+    76, 0, 81, 0, 79, 0, 76, 1,
+    74, 0, 79, 0, 74, 0, 71, 1,
+    72, 0, 0, 69, 0, 0, 72, 0,
+    71, 0, 0, 0, 0, 0, 1, 0,
+
+    77, 0, 0, 76, 74, 0, 69, 1,
+    72, 0, 0, 71, 69, 0, 0, 1,
+    68, 0, 71, 0, 74, 0, 71, 0,
+    72, 0, 0, 0, 69, 0, 1, 0,
+    74, 0, 77, 0, 81, 0, 77, 1,
+    76, 0, 0, 72, 69, 0, 72, 0,
+    77, 0, 0, 76, 72, 0, 69, 1,
+    71, 0, 0, 0, 68, 0, 1, 0,
+]
+
+/// Castanets in a bar, one bit per step from the left.
+priv const CASTANETS: u32 = 0b1001001000101000
+
+/// The run into the sunset, a note per step, and the tune that follows it, a note per second step.
+priv const LAST_RUN: [u32; 16] = [52, 53, 56, 57, 59, 60, 62, 64, 65, 68, 69, 71, 72, 74, 76, 80]
+priv const SUNSET_TUNE: [u32; 16] = [69, 73, 76, 81, 0, 0, 83, 81, 80, 0, 76, 80, 81, 0, 0, 1]
+priv const SUNSET_CHORDS: [u32; 4] = [6, 7, 3, 6]
+/// Falling notes for whoever turns to ash, a note per fourth step.
+priv const ASH_TUNE: [u32; 5] = [64, 62, 60, 59, 57]
+
+/// What a bite that counts in full rings, one note higher for each link of the chain.
+priv const CHAIN_NOTES: [u32; 5] = [69, 72, 76, 79, 81]
+
+/// Phase steps of the notes C8 to B8 (MIDI 108 to 119); every octave down halves them.
+priv const TOP_OCTAVE: [u32; 12] = [
+    548668578, 581294109, 615859655, 652480576, 691279090, 732384684,
+    775934544, 822074013, 870957077, 922746880, 977616265, 1035748353,
+]
+
+/// Phase step per sample for a frequency in Hz and for a MIDI note.
+priv fn hz(frequency: u32) -> u32 { frequency << 17 }
+priv fn note(midi: u32) -> u32 { TOP_OCTAVE[midi % 12] >> (9 - midi / 12) }
+
+/// How far to one side something on the map sounds: -6 to 6, where 16 would be one ear only.
+priv fn pan_of(x: f32) -> i32 { std.num.clamp(((x - 256.0) * 0.0234).to_i32(), -6, 6) }
+
+// ---------------------------------------------------------------------------
+// One tick
+// ---------------------------------------------------------------------------
+
+/// Synthesizes one tick and returns how many pairs of samples it wrote.
+priv fn play_sound(day: State, mut s: Sound, screen: Screen, mut audio: [i16]) -> u32 {
+    s.carry += AUDIO_RATE
+    let frames = s.carry / 60
+    s.carry %= 60
+    if audio.len() < (frames * 2).to_u64() { return 0 }
+    if screen != s.screen {
+        turn_to(mut s, screen)
+    }
+    if screen is .Play {
+        hear_the_day(day, mut s)
+        heartbeat(day, mut s)
+    }
+    music(day, mut s)
+    s.ticks = s.ticks.wrapping_add(1)
+    let from = s.hiss.level
+    let way = hiss_level(day, screen) - from
+    let rise = if way.abs() < 8 { way } else { way / 4 }
+    s.hiss.level += rise
+    for i in 0..frames {
+        // The hiss glides to its new loudness: jumping there every tick would buzz.
+        let hiss = s.hiss.next(from + rise * i.to_i32() / frames.to_i32())
+        let left = hiss * (16 - pan_of(day.v.x)) / 16
+        let right = hiss * (16 + pan_of(day.v.x)) / 16
+        for v in mut s.voices {
+            if v.kind is .None { continue }
+            let sample = v.next()
+            left += sample * (16 - v.pan) / 16
+            right += sample * (16 + v.pan) / 16
+        }
+        audio[i * 2] = master(left)
+        audio[i * 2 + 1] = master(right)
+    }
+    frames
+}
+
+priv fn turn_to(mut s: Sound, screen: Screen) {
+    // Starting a day and going on after a pause answer the button.
+    if screen is .Play {
+        add(mut s, .Pluck, Voice { len: 7000, amp: 2600, f0: note(64), pan: -2 })
+        add(mut s, .Pluck, Voice { len: 9000, amp: 2600, f0: note(69), pan: 2, wait: 1600 })
+        if !(s.screen is .Pause) { s.step = .None }
+    }
+    if screen is .Pause {
+        add(mut s, .Pluck, Voice { len: 7000, amp: 2400, f0: note(57) })
+    }
+    if screen is .Title { s.step = .None }
+    s.screen = screen
+    s.ticks = 0
+}
+
+/// Starts a sound in a free place, or in place of the one closest to its end.
+priv fn add(mut s: Sound, kind: Voice.Kind, voice: Voice) {
+    let slot: u32 = 0
+    let furthest: u32 = 0
+    for i in 0..VOICES {
+        let v = s.voices[i]
+        let progress = if v.kind is .None { 1001 } else { v.t * 1000 / v.len }
+        if progress > furthest {
+            furthest = progress
+            slot = i
+        }
+    }
+    s.serial = s.serial.wrapping_add(1)
+    s.voices[slot] = Voice { kind: .Some(kind), seed: s.serial.wrapping_mul(2654435761) | 1, ..voice }
+}
+
+/// Makes everything a little louder and bends the peaks over smoothly instead of clipping them.
+priv fn master(mix: i32) -> i16 {
+    let x = std.num.clamp(mix * 5 / 4, -32767, 32767)
+    let cube = (((x * x) >> 15) * x) >> 15
+    std.num.min((x * 3 - cube) / 2, 32767).to_i16()
+}
+
+// ---------------------------------------------------------------------------
+// What happens in play
+// ---------------------------------------------------------------------------
+
+priv fn hear_the_day(day: State, mut s: Sound) {
+    let happened = day.events
+    let pan = pan_of(day.v.x)
+    if happened & EV_LUNGE != 0 && happened & EV_BITE == 0 {
+        add(mut s, .Noise, Voice { len: 4200, amp: 6500, f0: 95, pan })
+        add(mut s, .Sweep, Voice { len: 3400, amp: 900, f0: hz(260), f1: hz(560), pan })
+    }
+    if happened & EV_BITE != 0 {
+        add(mut s, .Thump, Voice { len: 4200, amp: 6400, f0: hz(250), f1: hz(66), pan })
+        add(mut s, .Noise, Voice { len: 2200, amp: 9000, f0: 70, pan })
+        // Two gulps while the vampire drinks.
+        add(mut s, .Thump, Voice { len: 2600, amp: 3400, f0: hz(330), f1: hz(150), pan, wait: 4200 })
+        add(mut s, .Thump, Voice { len: 2600, amp: 3000, f0: hz(290), f1: hz(130), pan, wait: 8000 })
+    }
+    if happened & EV_FULL != 0 {
+        // The chain can be heard: each link rings a note higher. In the sun it rings again an octave up.
+        let f0 = note(CHAIN_NOTES[std.num.clamp(day.chain, 1, 5) - 1])
+        add(mut s, .Pluck, Voice { len: 9000, amp: 3200, f0, pan: -2, wait: 700 })
+        add(mut s, .Pluck, Voice { len: 12000, amp: 2600, f0: f0 * 2, pan: 2, wait: 2700 })
+        if happened & EV_DARING != 0 {
+            add(mut s, .Pluck, Voice { len: 9000, amp: 2400, f0: f0 * 3, pan: -2, wait: 4700 })
+            add(mut s, .Pluck, Voice { len: 14000, amp: 2400, f0: f0 * 4, pan: 2, wait: 6700 })
+        }
+    }
+    if happened & EV_SCREAM != 0 { scream(day, mut s) }
+    if happened & EV_READY != 0 {
+        add(mut s, .Pluck, Voice { len: 5000, amp: 1500, f0: note(76), pan })
+        add(mut s, .Pluck, Voice { len: 8000, amp: 1500, f0: note(81), pan, wait: 2400 })
+    }
+    if day.chain == 0 && s.chain > 1 && day.phase is .Day {
+        add(mut s, .Pluck, Voice { len: 6000, amp: 1500, f0: note(64) })
+        add(mut s, .Pluck, Voice { len: 9000, amp: 1500, f0: note(57), wait: 3600 })
+    }
+    s.chain = day.chain
+    if happened & EV_ASH != 0 {
+        add(mut s, .Sweep, Voice { len: 24000, amp: 3600, f0: hz(520), f1: hz(45), pan })
+        add(mut s, .Noise, Voice { len: 26000, amp: 11000, f0: 60, pan })
+        add(mut s, .Bell, Voice { len: 90000, amp: 3200, f0: note(45) })
+    }
+    if happened & EV_NIGHT != 0 { add(mut s, .Bell, Voice { len: 90000, amp: 3200, f0: note(57) }) }
+}
+
+/// The first three people who just saw a bite, each from where they are.
+priv fn scream(day: State, mut s: Sound) {
+    let count: u32 = 0
+    for p in day.people {
+        if count == 3 { return }
+        if !(p.mood is .Flee) || p.timer + 1 < FLEE_TICKS { continue }
+        let f0 = hz(560 + p.look % 5 * 90)
+        add(mut s, .Scream, Voice { len: 7600, amp: 1700, f0, pan: pan_of(p.x), wait: 1200 + count * 1900 })
+        count += 1
+    }
+}
+
+/// Lub-dub when there is little blood left, faster and faster.
+priv fn heartbeat(day: State, mut s: Sound) {
+    if day.blood >= LOW_BLOOD || !(day.phase is .Day) {
+        s.heart = 0
+        return
+    }
+    if s.heart > 0 {
+        s.heart -= 1
+        return
+    }
+    s.heart = 24 + (day.blood * 0.13).to_u32()
+    add(mut s, .Thump, Voice { len: 6000, amp: 5000, f0: hz(150), f1: hz(58) })
+    add(mut s, .Thump, Voice { len: 5000, amp: 3600, f0: hz(125), f1: hz(52), wait: 4800 })
+}
+
+/// How loud the vampire burns: a whisper at first, and louder the more it costs.
+priv fn hiss_level(day: State, screen: Screen) -> i32 {
+    if !(screen is .Play) || !(day.phase is .Day) || day.v.drink > 0 || day.exposure < 0.15 { return 0 }
+    (day.exposure * (500.0 + 3800.0 * day.heat * day.heat)).to_i32()
+}
+
+/// Noise without its low end, which would growl, sputtering like a pan.
+priv fn Hiss.next(mut h: Hiss, level: i32) -> i32 {
+    if level <= 0 && h.level <= 0 { return 0 }
+    h.seed = rng_step(h.seed)
+    let noise = (h.seed >> 16).to_i32() - 32768
+    h.low += (noise - h.low) >> 1
+    h.high += (h.low - h.high) >> 2
+    if h.seed & 0x3ff == 0 { h.spit = 4096 + (h.seed >> 21).to_i32() * 3 }
+    h.spit -= (h.spit - 1400) >> 7
+    ((h.low - h.high) * ((level * h.spit) >> 12)) >> 15
+}
+
+// ---------------------------------------------------------------------------
+// Music
+// ---------------------------------------------------------------------------
+
+priv fn music(day: State, mut s: Sound) {
+    let step = match s.screen {
+        .Title => s.ticks / STEP_TICKS % (TITLE_BARS * BAR),
+        .Pause => return,
+        _ => (if day.phase is .Day { day.tick } else { day.after }) / STEP_TICKS,
+    }
+    if s.step == .Some(step) { return }
+    s.step = .Some(step)
+    match day.phase {
+        _ if s.screen is .Title => title_music(mut s, step),
+        .Day => day_music(mut s, step),
+        .Ash => if step % 4 == 2 && step < 20 { pick(mut s, ASH_TUNE[step / 4], 2600, 0) },
+        .Night => sunset_music(mut s, step),
+    }
+}
+
+priv fn title_music(mut s: Sound, step: u32) {
+    let bar = step / BAR
+    guitar(mut s, TITLE_CHORDS[bar], step % BAR, 1700)
+    if bar < 8 { whistle(mut s, 0, step, 1200) }
+}
+
+/// Sparse in the morning, a tune before noon, tremolo and a clock as noon comes, a bell, and back again until sunset.
+priv fn day_music(mut s: Sound, step: u32) {
+    let bar = step / BAR
+    let at = step % BAR
+    if bar >= 50 { return }
+    let chord = DAY_CHORDS[bar]
+    if bar < 8 {
+        if at < 10 { guitar(mut s, chord, at, 1400) }
+    } else if bar < 16 {
+        guitar(mut s, chord, at, 1500)
+        castanet(mut s, at)
+        whistle(mut s, 0, step - 8 * BAR, 950)
+    } else if bar < NOON_BAR - 1 {
+        tremolo(mut s, chord, at, 700 + (bar - 16).to_i32() * 110)
+    } else if bar < NOON_BAR {
+        // Everything stops but a clock.
+        if at % 4 == 0 { clock(mut s, step, 2600) }
+    } else if bar < NOON_BAR + 4 {
+        if bar < NOON_BAR + 2 && at % 8 == 0 { add(mut s, .Bell, Voice { len: 76000, amp: 5200, f0: note(52) }) }
+        if bar >= NOON_BAR + 2 { guitar(mut s, chord, at, 1100) }
+    } else if bar < 33 {
+        guitar(mut s, chord, at, 1400)
+        castanet(mut s, at)
+    } else if bar < 41 {
+        guitar(mut s, chord, at, 1500)
+        whistle(mut s, 1, step - 33 * BAR, 950)
+    } else if bar < 49 {
+        guitar(mut s, chord, at, 1600)
+        castanet(mut s, at)
+        whistle(mut s, 0, step - 41 * BAR, 1050)
+    } else {
+        pick(mut s, LAST_RUN[at], 1800 + at.to_i32() * 90, 0)
+        pick(mut s, LAST_RUN[at] + 12, 900 + at.to_i32() * 70, 3)
+    }
+    // The last ten seconds: there are doubled points to lose.
+    if step >= DAY_TICKS / STEP_TICKS - 66 && at % (if bar >= 48 { 2 } else { 4 }) == 0 { clock(mut s, step, 2400) }
+}
+
+priv fn sunset_music(mut s: Sound, step: u32) {
+    if step >= 32 { return }
+    guitar(mut s, SUNSET_CHORDS[step / 8], step % 8 * 2, 1900)
+    if step % 2 == 0 && SUNSET_TUNE[step / 2] > 1 {
+        pick(mut s, SUNSET_TUNE[step / 2], 2800, -2)
+        pick(mut s, SUNSET_TUNE[step / 2] + 12, 1500, 2)
+    }
+}
+
+/// One picked string.
+priv fn pick(mut s: Sound, midi: u32, amp: i32, pan: i32) {
+    add(mut s, .Pluck, Voice { len: 15000, amp, f0: note(midi), pan })
+}
+
+/// The guitar's part of a bar: the bass on the first beat and once more, and the chord picked above it.
+priv fn guitar(mut s: Sound, chord: u32, at: u32, amp: i32) {
+    if at % 2 == 1 { return }
+    let string = PICKING[at / 2]
+    if string == 0 {
+        add(mut s, .Pluck, Voice { len: 26000, amp: amp * 3 / 2, f0: note(CHORDS[chord * 4]), pan: -1 })
+    } else {
+        pick(mut s, CHORDS[chord * 4 + string], amp, 2)
+    }
+}
+
+/// A bass note and three quick high ones, over and over.
+priv fn tremolo(mut s: Sound, chord: u32, at: u32, amp: i32) {
+    if at % 4 == 0 {
+        add(mut s, .Pluck, Voice { len: 18000, amp: amp * 2, f0: note(CHORDS[chord * 4 + (if at == 8 { 1 } else { 0 })]), pan: -1 })
+    } else {
+        add(mut s, .Pluck, Voice { len: 7000, amp, f0: note(CHORDS[chord * 4 + 3] + 12), pan: 3 })
+    }
+}
+
+priv fn castanet(mut s: Sound, at: u32) {
+    if CASTANETS >> (15 - at) & 1 == 1 {
+        add(mut s, .Thump, Voice { len: 1300, amp: 1500, f0: hz(1500), f1: hz(1050), pan: 4 })
+    }
+}
+
+/// Tick on the left, tock on the right.
+priv fn clock(mut s: Sound, step: u32, amp: i32) {
+    let is_tock = step % 8 >= 4
+    let f0 = hz(if is_tock { 1700 } else { 2200 })
+    add(mut s, .Thump, Voice { len: 1000, amp, f0, f1: f0 / 4 * 3, pan: if is_tock { 3 } else { -3 } })
+}
+
+/// Whistles the note of a tune that belongs to `step`, sliding into it from the one before.
+priv fn whistle(mut s: Sound, tune: u32, step: u32, amp: i32) {
+    if step % 2 == 1 { return }
+    let at = tune * 64 + step / 2
+    let midi = TUNES[at]
+    if midi < 2 { return }
+    let end = at + 1
+    while end < tune * 64 + 64 && TUNES[end] == 0 { end += 1 }
+    let before = if at % 64 > 0 { TUNES[at - 1] } else { 1 }
+    let from = if before > 1 { before } else { midi - 1 }
+    let len = (end - at) * 2 * STEP_TICKS * AUDIO_RATE / 60
+    add(mut s, .Whistle, Voice { len: len - 300, amp, f0: note(midi + 12), f1: note(from + 12), pan: -3 })
+}
+
+// ---------------------------------------------------------------------------
+// Voices
+// ---------------------------------------------------------------------------
+
+/// The next sample of a voice, which is free again after its last one.
+priv fn Voice.next(mut v: Voice) -> i32 {
+    let .Some(kind) = v.kind else { return 0 }
+    if v.wait > 0 {
+        v.wait -= 1
+        return 0
+    }
+    let (sample, envelope) = match kind {
+        .Sweep => sweep(mut v),
+        .Noise => noise(mut v),
+        .Thump => thump(mut v),
+        .Pluck => pluck(mut v),
+        .Whistle => whistled(mut v),
+        .Bell => bell(v),
+        .Scream => scream_next(mut v),
+    }
+    v.t += 1
+    if v.t >= v.len { v.kind = .None }
+    (sample * ((v.amp * envelope) >> 12)) >> 15
+}
+
+/// A sine that glides from f0 to f1 and dies away.
+priv fn sweep(mut v: Voice) -> (i32, i32) {
+    let left = fade(v)
+    let step = glide(v.f1, v.f0, left)
+    (tone(mut v, step), scale(left, attack(v, 160)))
+}
+
+/// Noise through two low-pass filters; f0 sets where they cut, about 20 Hz per unit.
+priv fn noise(mut v: Voice) -> (i32, i32) {
+    v.seed = rng_step(v.seed)
+    let cutoff = v.f0.to_i32()
+    v.low += (((v.seed >> 16).to_i32() - 32768 - v.low) * cutoff) >> 8
+    v.lower += ((v.low - v.lower) * cutoff) >> 8
+    let left = fade(v)
+    (v.lower, scale(scale(left, left), attack(v, v.len / 8)))
+}
+
+/// A thud that drops quickly from f0 to f1. Short overtones give it a knock that small speakers can play.
+priv fn thump(mut v: Voice) -> (i32, i32) {
+    let left = fade(v)
+    let square = scale(left, left)
+    let step = glide(v.f1, v.f0, scale(square, left))
+    let knock = scale(sine(v.phase.wrapping_mul(3)) + sine(v.phase.wrapping_mul(5)), scale(square, square))
+    let body = tone(mut v, step)
+    ((body * 13 + knock * 4) >> 4, scale(square, attack(v, 60)))
+}
+
+/// A string: bright when it is plucked, then mellow.
+priv fn pluck(mut v: Voice) -> (i32, i32) {
+    let left = fade(v)
+    let square = scale(left, left)
+    let p = v.phase
+    let bright = sine(p.wrapping_mul(2)) * 4 + sine(p.wrapping_mul(3)) * 3 + sine(p.wrapping_mul(5)) * 2
+    let body = tone(mut v, v.f0)
+    ((body + scale(bright >> 3, square)) >> 1, scale(square, attack(v, 50)))
+}
+
+/// Somebody whistling: a pure note with a little shake that comes in late, reached from the one before it.
+priv fn whistled(mut v: Voice) -> (i32, i32) {
+    v.seed = rng_step(v.seed)
+    v.low += ((v.seed >> 16).to_i32() - 32768 - v.low) >> 3
+    let slide = FULL_LEVEL - attack(v, 1500)
+    let shake = scale(sine(v.t.wrapping_mul(hz(11) / 2)), std.num.min((v.t / 6).to_i32(), FULL_LEVEL))
+    let base = glide(v.f0, v.f1, scale(slide, slide))
+    let step = base.to_i32() + shake * 24
+    let body = tone(mut v, step.to_u32())
+    (body + (v.low >> 3), std.num.min(attack(v, 900), release(v, 1600)))
+}
+
+/// A church bell struck once. Its five tones do not fit a scale, and the higher ones go first.
+priv fn bell(v: Voice) -> (i32, i32) {
+    let left = fade(v)
+    let square = scale(left, left)
+    let quick = scale(square, square)
+    let low = ring(v, v.f0 / 2) * 3 + ring(v, v.f0) * 4
+    let high = ring(v, v.f0 / 5 * 6) * 4 + ring(v, v.f0 * 2) * 5
+    let strike = ring(v, v.f0 / 3 * 8) * 4 + ring(v, v.f0 / 5 * 21) * 2
+    ((scale(low, left) + scale(high, square) + scale(strike, scale(quick, quick))) >> 4, scale(square, attack(v, 70)))
+}
+
+/// One of a bell's tones, which all start together.
+priv fn ring(v: Voice, step: u32) -> i32 { sine(v.t.wrapping_mul(step)) }
+
+/// A short shriek: up, and then down as the air runs out.
+priv fn scream_next(mut v: Voice) -> (i32, i32) {
+    let part = (v.t << 12) / v.len
+    let bend = if part < 900 { part * 4 } else { 3600 - (part - 900) }
+    let shake = scale(sine(v.t.wrapping_mul(hz(19))), 120)
+    let step = (v.f0 >> 12) * (4096 + bend / 3 + (shake + 32768).to_u32() / 180)
+    let p = v.phase
+    let body = tone(mut v, step)
+    let voice = body * 6 + sine(p.wrapping_mul(2)) * 5 + sine(p.wrapping_mul(3)) * 3 + sine(p.wrapping_mul(4)) * 2
+    (voice >> 4, std.num.min(attack(v, 500), release(v, 3600)))
+}
+
+/// A sine without a table: a parabola with a correction, off by less than 0.2%.
+priv fn sine(phase: u32) -> i32 {
+    let x = (phase.wrapping_add(0x80000000) >> 16).to_i32() - 32768
+    let y = (x * (32768 - x.abs())) >> 13
+    y + (((((y * y.abs()) >> 15) - y) * 58) >> 8)
+}
+
+/// Reads the voice's sine, then moves on by `step`.
+priv fn tone(mut v: Voice, step: u32) -> i32 {
+    let sample = sine(v.phase)
+    v.phase = v.phase.wrapping_add(step)
+    sample
+}
+
+/// Multiplies by an envelope.
+priv fn scale(value: i32, level: i32) -> i32 { (value * level) >> 12 }
+
+/// The phase step between `low` (at level 0) and `high` (at FULL_LEVEL).
+priv fn glide(low: u32, high: u32, level: i32) -> u32 {
+    let from = (low >> 12).to_i32()
+    let to = (high >> 12).to_i32()
+    (from * FULL_LEVEL + (to - from) * level).to_u32()
+}
+
+/// Falls in a straight line from FULL_LEVEL to 0 over the voice's life.
+priv fn fade(v: Voice) -> i32 { ((v.len - v.t) * 32 / (v.len / 128 + 1)).to_i32() }
+
+/// Rises from 0 to FULL_LEVEL over the voice's first `ramp` samples.
+priv fn attack(v: Voice, ramp: u32) -> i32 {
+    if v.t < ramp { ((v.t << 12) / ramp).to_i32() } else { FULL_LEVEL }
+}
+
+/// Falls from FULL_LEVEL to 0 over its last `ramp` samples.
+priv fn release(v: Voice, ramp: u32) -> i32 {
+    if v.t + ramp > v.len { (((v.len - v.t) << 12) / ramp).to_i32() } else { FULL_LEVEL }
+}

@@ -319,3 +319,242 @@ test "nobody starts inside a wall, and the vampire starts in the shade" {
         for p in s.people { assert p.mood is .Away || is_free(q.base, p.x, p.y, 3) }
     }
 }
+
+// ---------------------------------------------------------------------------
+// The picture
+// ---------------------------------------------------------------------------
+
+/// The picture of a day, and how many of its pixels differ from another one.
+priv fn painted(s: State, q: Square, is_still: bool) -> Vec<u32> {
+    let frame = Vec.filled<u32>(PIXELS, 0)
+    draw(s, is_still, q.tall, q.mat, q.shade, mut frame)
+    frame
+}
+
+priv fn changed(a: Vec<u32>, b: Vec<u32>) -> u32 {
+    let count: u32 = 0
+    for i in 0..PIXELS { if a[i] != b[i] { count += 1 } }
+    count
+}
+
+test "the cloak tells whether the next bite counts in full, also in the sun" {
+    for is_sunny in [false, true] {
+        let s = lonely_vampire()
+        let q = if is_sunny { empty_square() } else { walled_square() }
+        run(mut s, mut q, 0, 20)
+        // Not on a tick of the flicker.
+        while s.tick / 3 % 2 == 0 { run(mut s, mut q, 0, 1) }
+        let red = painted(s, q, false)
+        s.hidden = 0
+        assert changed(red, painted(s, q, false)) > 30
+    }
+}
+
+test "with reduced motion nothing flickers, smokes or drifts" {
+    let s = lonely_vampire()
+    // Round noon the light stays the same.
+    s.tick = 3000
+    let q = empty_square()
+    run(mut s, mut q, 0, 60)
+    s.blood = 100.0
+    s.popups[0] = Popup { x: 100, y: 100, points: 100, life: 60 }
+    let first = painted(s, q, true)
+    let moving = painted(s, q, false)
+    assert changed(first, moving) > 0
+    // The same moment, a little later by the clock that the flicker and the smoke follow.
+    let sum: u32 = 0
+    for later in 1u32..20 {
+        s.tick += 1
+        s.popups[0].life -= 1
+        for p in mut s.particles { p.y -= 1.0 }
+        sum += changed(first, painted(s, q, true))
+    }
+    // Only the sun on the line at the top has moved.
+    assert sum < 200
+}
+
+test "ash is what is left of a vampire" {
+    let s = lonely_vampire()
+    let q = empty_square()
+    run(mut s, mut q, 0, 300)
+    assert s.phase is .Ash
+    let gone = painted(s, q, true)
+    s.phase = .Day
+    assert changed(gone, painted(s, q, true)) > 60
+}
+
+// ---------------------------------------------------------------------------
+// Sound
+// ---------------------------------------------------------------------------
+
+/// Plays one tick of the day and its sound, and returns the loudest sample.
+priv fn listen(day: State, mut sound: Sound, screen: Screen, mut audio: Vec<i16>) -> i32 {
+    let count = play_sound(day, mut sound, screen, mut audio)
+    assert count == 546 || count == 547
+    let most: i32 = 0
+    for i in 0..count * 2 { most = std.num.max(most, audio[i.to_u64()].to_i32().abs()) }
+    most
+}
+
+priv fn ear() -> Vec<i16> { Vec.filled<i16>(1100, 0) }
+
+priv fn count_kind(sound: Sound, kind: Voice.Kind) -> u32 {
+    let count: u32 = 0
+    for v in sound.voices { if v.kind == .Some(kind) { count += 1 } }
+    count
+}
+
+test "a second of sound is 32768 samples, whatever the screen" {
+    let day = lonely_vampire()
+    let sound = Sound {}
+    let audio = ear()
+    let total: u32 = 0
+    for i in 0u32..60 { total += play_sound(day, mut sound, .from_id(i / 15), mut audio) }
+    assert total == AUDIO_RATE
+    let short = Vec.filled<i16>(1000, 7)
+    assert play_sound(day, mut sound, .Play, mut short) == 0
+    assert short[0] == 7
+}
+
+test "a pause is silent after a moment, and going on is not" {
+    let day = lonely_vampire()
+    let q = empty_square()
+    let sound = Sound {}
+    let audio = ear()
+    for _ in 0..60 {
+        run(mut day, mut q, 0, 1)
+        listen(day, mut sound, .Play, mut audio)
+    }
+    assert sound.hiss.level > 1000
+    for _ in 0..120 { listen(day, mut sound, .Pause, mut audio) }
+    assert listen(day, mut sound, .Pause, mut audio) == 0
+    run(mut day, mut q, 0, 1)
+    listen(day, mut sound, .Play, mut audio)
+    assert listen(day, mut sound, .Play, mut audio) > 0
+}
+
+test "only a burning vampire hisses, and louder the hotter it is" {
+    let day = lonely_vampire()
+    assert hiss_level(day, .Play) == 0
+    day.exposure = 1.0
+    let mild = hiss_level(day, .Play)
+    day.heat = 1.0
+    assert mild > 0 && hiss_level(day, .Play) > mild * 4
+    assert hiss_level(day, .Pause) == 0 && hiss_level(day, .Title) == 0
+    day.v.drink = 5
+    assert hiss_level(day, .Play) == 0
+    day.v.drink = 0
+    day.phase = .Ash
+    assert hiss_level(day, .Play) == 0
+}
+
+test "between the notes a safe vampire hears nothing at all" {
+    let day = lonely_vampire()
+    let q = walled_square()
+    let sound = Sound {}
+    let audio = ear()
+    let silent: u32 = 0
+    for _ in 0..600 {
+        run(mut day, mut q, 0, 1)
+        day.blood = BLOOD_START
+        if listen(day, mut sound, .Play, mut audio) < 40 { silent += 1 }
+    }
+    assert silent > 60
+}
+
+test "the bell rings at noon and at no other time of the day" {
+    let day = lonely_vampire()
+    let sound = Sound {}
+    let audio = ear()
+    let first: u32 = 0
+    for tick in 1..DAY_TICKS {
+        day.tick = tick
+        listen(day, mut sound, .Play, mut audio)
+        if count_kind(sound, .Bell) == 0 { continue }
+        if first == 0 { first = tick }
+        assert tick >= DAY_TICKS / 2 && tick < DAY_TICKS / 2 + 480
+    }
+    assert first == DAY_TICKS / 2
+}
+
+test "a bite that counts in full rings, and one in a white cloak does not" {
+    for is_full in [true, false] {
+        let day = lonely_vampire()
+        let q = empty_square()
+        day.people[0] = stand(day.v.x, day.v.y)
+        day.hidden = if is_full { HIDE_TICKS } else { 0 }
+        let sound = Sound { screen: .Play, step: .Some(0) }
+        bite(mut day, q.base, 0)
+        hear_the_day(day, mut sound)
+        assert count_kind(sound, .Thump) == 3
+        assert (count_kind(sound, .Pluck) > 0) == is_full
+    }
+}
+
+test "a chain rings higher with every link" {
+    let before: u32 = 0
+    for chain in 1u32..=CHAIN_MOST {
+        let day = lonely_vampire()
+        day.chain = chain
+        day.events = EV_FULL
+        let sound = Sound {}
+        hear_the_day(day, mut sound)
+        assert sound.voices[0].f0 > before
+        before = sound.voices[0].f0
+    }
+}
+
+test "the cloak turning red is heard once, and only after a bite" {
+    let day = lonely_vampire()
+    let q = walled_square()
+    let heard: u32 = 0
+    for tick in 0u32..400 {
+        if tick == 100 {
+            day.people[0] = stand(day.v.x, day.v.y)
+            bite(mut day, q.base, 0)
+        }
+        run(mut day, mut q, 0, 1)
+        if day.events & EV_READY != 0 { heard += 1 }
+        assert tick > 100 || heard == 0
+    }
+    assert heard == 1
+}
+
+test "a starving heart beats, faster the less blood is left" {
+    let beats: [u32; 3] = [0, 0, 0]
+    for k in 0u32..3 {
+        let day = lonely_vampire()
+        day.blood = if k == 0 { 600.0 } else if k == 1 { 240.0 } else { 30.0 }
+        let sound = Sound {}
+        for _ in 0..300 {
+            sound.voices = [Voice {}; 24]
+            heartbeat(day, mut sound)
+            beats[k] += count_kind(sound, .Thump) / 2
+        }
+    }
+    assert beats[0] == 0 && beats[1] > 3 && beats[2] > beats[1] * 3 / 2
+}
+
+test "everything at once stays clear of the limit" {
+    let day = lonely_vampire()
+    let q = empty_square()
+    let sound = Sound {}
+    let audio = ear()
+    let most: i32 = 0
+    for tick in 0u32..600 {
+        if tick % 25 == 0 {
+            for k in 0u32..6 { day.people[k] = stand(day.v.x + k.to_f32() * 12.0, day.v.y) }
+            day.hidden = HIDE_TICKS
+            day.v.drink = 0
+            bite(mut day, q.base, 0)
+        } else {
+            day.events = 0
+        }
+        day.blood = 200.0
+        day.exposure = 1.0
+        day.heat = 1.0
+        day.tick = 6000 + tick
+        most = std.num.max(most, listen(day, mut sound, .Play, mut audio))
+    }
+    assert most > 8000 && most < 32000
+}
