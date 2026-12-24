@@ -94,7 +94,9 @@ priv fn number(mut frame: [u32], x: i32, y: i32, n: u32, c: u32) {
     }
 }
 
-priv fn draw(s: State, tall: [u8], mat: [u8], shade: [i32], mut frame: [u32]) {
+/// The whole picture. `is_still` leaves out what flickers, smokes and drifts: people and shadows still move, because
+/// they are the game.
+priv fn draw(s: State, is_still: bool, tall: [u8], mat: [u8], shade: [i32], mut frame: [u32]) {
     let (sun, dark) = lights(s)
     let colors: [u32; 28] = [0; 28]
     for k in 0u32..14 {
@@ -117,21 +119,22 @@ priv fn draw(s: State, tall: [u8], mat: [u8], shade: [i32], mut frame: [u32]) {
             }
         }
     }
+    // Before everybody, so that nobody at the top of the town loses the head behind the meters.
+    meters(s, is_still, mut frame)
     for p in s.people { person(s, p, shade, sun, dark, mut frame) }
-    if !(s.phase is .Ash) { vampire(s, mut frame) }
+    vampire(s, is_still, mut frame)
     for p in s.particles {
-        if p.life == 0 { continue }
+        if p.life == 0 || is_still { continue }
         rect(mut frame, p.x.to_i32(), p.y.to_i32(), 2, 2, p.color)
     }
     for u in s.popups {
         if u.life == 0 { continue }
-        let y = u.y - (60 - u.life).to_i32() / 4
+        let y = std.num.max(u.y - (if is_still { 0 } else { (60 - u.life).to_i32() / 4 }), 1)
         let plain = if u.points == OPEN_POINTS { rgb(176, 160, 180) } else { rgb(255, 255, 255) }
         let c = if u.daring { rgb(255, 214, 64) } else { plain }
         number(mut frame, u.x - 11, y + 1, u.points, rgb(30, 8, 24))
         number(mut frame, u.x - 12, y, u.points, c)
     }
-    meters(s, mut frame)
 }
 
 priv fn person(s: State, p: Person, shade: [i32], sun: u32, dark: u32, mut frame: [u32]) {
@@ -144,15 +147,7 @@ priv fn person(s: State, p: Person, shade: [i32], sun: u32, dark: u32, mut frame
     // People stay a little brighter than the ground they stand on: they are what the player looks for.
     let light = if is_dark { mix(dark, 0xffffffff, 90) } else { sun }
     if p.parasol && !(p.mood is .Bitten) {
-        for dy in -8i32..=8 {
-            for dx in -8i32..=8 {
-                if dx * dx + dy * dy > 66 { continue }
-                let is_pink = (dx * dy > 0) != (dx.abs() > dy.abs())
-                let c = if is_pink { rgb(240, 90, 150) } else { rgb(255, 244, 240) }
-                dot(mut frame, x + dx, y + dy, under(c, light))
-            }
-        }
-        dot(mut frame, x, y, rgb(90, 50, 40))
+        parasol(mut frame, x, y, light)
     } else {
         round(mut frame, x, y, 4, under(rgb(40, 28, 44), light))
         rect(mut frame, x - 4, y - 1, 9, 4, under(CLOTHES[p.look % 6], light))
@@ -164,34 +159,170 @@ priv fn person(s: State, p: Person, shade: [i32], sun: u32, dark: u32, mut frame
     }
 }
 
-priv fn vampire(s: State, mut frame: [u32]) {
-    let x = s.v.x.to_i32()
-    let y = s.v.y.to_i32()
-    let is_hot = s.exposure > 0.15 && s.tick / 3 % 2 == 0
-    // The cloak is red when the next bite counts in full, and white until there has been enough shade.
-    let cloak = if s.hidden >= HIDE_TICKS { rgb(226, 24, 52) } else { rgb(244, 238, 226) }
-    let rim = if is_hot { rgb(255, 170, 40) } else { cloak }
-    if s.v.lunge > 0 {
-        for k in 1i32..4 {
-            let back = k.to_f32() * 5.0
-            round(mut frame, (s.v.x - s.v.face_x * back).to_i32(), (s.v.y - s.v.face_y * back).to_i32(), 4 - k, rgb(150, 16, 44))
+priv fn parasol(mut frame: [u32], x: i32, y: i32, light: u32) {
+    for dy in -8i32..=8 {
+        for dx in -8i32..=8 {
+            if dx * dx + dy * dy > 66 { continue }
+            let is_pink = (dx * dy > 0) != (dx.abs() > dy.abs())
+            let c = if is_pink { rgb(240, 90, 150) } else { rgb(255, 244, 240) }
+            dot(mut frame, x + dx, y + dy, under(c, light))
         }
     }
-    round(mut frame, x, y, 6, rim)
-    round(mut frame, x, y, 5, rgb(22, 12, 26))
-    let hx = x + (s.v.face_x * 2.0).to_i32()
-    let hy = y + (s.v.face_y * 2.0).to_i32()
-    round(mut frame, hx, hy, 2, if is_hot && s.heat > 0.4 { rgb(255, 120, 60) } else { rgb(236, 232, 240) })
-    dot(mut frame, hx, hy, rgb(20, 8, 20))
+    dot(mut frame, x, y, rgb(90, 50, 40))
+}
+
+priv const RED_CLOAK: u32 = 0xff3418e2
+priv const WHITE_CLOAK: u32 = 0xffe2eef4
+
+// The vampire, one letter per pixel: K outline, C cloak, c its folds, H hair, W face, F fangs. `vampire` adds the eyes.
+priv const FACING: [str; 14] = [
+    "..K.......K..",
+    ".KCK.KKK.KCK.",
+    ".KCCKHHHKCCK.",
+    ".KCKHHHHHKCK.",
+    ".KCKHWHWHKCK.",
+    ".KCKWWWWWKCK.",
+    ".KCKWWWWWKCK.",
+    "KCCKWWWWWKCCK",
+    "KCCCKFWFKCCCK",
+    "KCCcCKKKCcCCK",
+    "KCCcCCcCCcCCK",
+    "KCcCCCcCCCcCK",
+    "KCKKCCKCCKKCK",
+    ".K..KK.KK..K.",
+]
+/// The same from behind, for walking up the screen.
+priv const LEAVING: [str; 14] = [
+    "..K.......K..",
+    ".KCK.KKK.KCK.",
+    ".KCCKHHHKCCK.",
+    ".KCKHHHHHKCK.",
+    ".KCKHHHHHKCK.",
+    ".KCKHHHHHKCK.",
+    ".KCCKHHHKCCK.",
+    "KCCCCKKKCCCCK",
+    "KCCCCCcCCCCCK",
+    "KCCcCCcCCcCCK",
+    "KCCcCCcCCcCCK",
+    "KCcCCCcCCCcCK",
+    "KCKKCCKCCKKCK",
+    ".K..KK.KK..K.",
+]
+/// In a leap the cloak is a pair of wings.
+priv const LEAPING: [str; 11] = [
+    "K.......K.K.......K",
+    "KK.....KHKHK.....KK",
+    "KCKK..KHHHHHK..KKCK",
+    "KCCCKKKHWHWHKKKCCCK",
+    "KCCcCCKWWWWWKCCcCCK",
+    "KCCcCCcKFWFKcCCcCCK",
+    ".KCcCCcCKKKCcCCcCK.",
+    ".KKCKCcCCcCCcCKCKK.",
+    "..K.KKCKCcCKCKK.K..",
+    "......K.KCK.K......",
+    ".........K.........",
+]
+
+/// What is left at the end of a bad day: a heap of ash and a scrap of the cloak.
+priv const ASHES: [str; 8] = [
+    "......KK.....",
+    ".....KCCK....",
+    "....KACCAK...",
+    "...KAAACAAK..",
+    "..KAAaAAAAAK.",
+    ".KAaAAAAaAAAK",
+    ".KAAAAaAAAaAK",
+    "..KKKKKKKKKK.",
+]
+
+/// The colour of a letter of the vampire. `cloak` is what it wears right now.
+priv fn vampire_color(letter: u8, cloak: u32, is_burning: bool) -> u32 {
+    match letter {
+        'C' => cloak,
+        'c' => mix(cloak, rgb(30, 8, 30), 90),
+        'H' => rgb(44, 28, 58),
+        'W' => if is_burning { rgb(255, 176, 120) } else { rgb(240, 236, 244) },
+        'F' => rgb(255, 255, 255),
+        'A' => rgb(182, 176, 186),
+        'a' => rgb(132, 124, 140),
+        _ => rgb(20, 8, 22),
+    }
+}
+
+priv fn picture(mut frame: [u32], rows: [str], x: i32, y: i32, cloak: u32, is_burning: bool) {
+    let py = y
+    for row in rows {
+        for i in 0..row.len() {
+            let letter = row.byte(i)
+            if letter == '.' { continue }
+            dot(mut frame, x + i.to_i32(), py, vampire_color(letter, cloak, is_burning))
+        }
+        py += 1
+    }
+}
+priv fn vampire(s: State, is_still: bool, mut frame: [u32]) {
+    let x = s.v.x.to_i32()
+    let y = s.v.y.to_i32()
+    if s.phase is .Ash {
+        picture(mut frame, ASHES, x - 6, y - 1, RED_CLOAK, false)
+        return
+    }
+    // The cloak is red when the next bite counts in full, and white until there has been enough shade.
+    let cloak = if s.hidden >= HIDE_TICKS { RED_CLOAK } else { WHITE_CLOAK }
+    let is_burning = s.phase is .Day && s.exposure > 0.15 && s.v.drink == 0
+    // It flickers in the sun, from yellow to a deep orange as the vampire heats up.
+    let glow = mix(rgb(255, 224, 110), rgb(255, 112, 16), (s.heat * 256.0).to_u32())
+    let worn = if is_burning && (is_still || s.tick / 3 % 2 == 0) { glow } else { cloak }
+    if s.v.lunge > 0 {
+        if !is_still {
+            for k in 1i32..4 {
+                let back = k.to_f32() * 6.0
+                round(mut frame, (s.v.x - s.v.face_x * back).to_i32(), (s.v.y - s.v.face_y * back).to_i32(), 5 - k, mix(cloak, rgb(60, 10, 40), 100))
+            }
+        }
+        picture(mut frame, LEAPING, x - 9, y - 6, worn, is_burning)
+        eyes(mut frame, x, y - 2, s.v.face_x)
+    } else {
+        let is_walking = s.buttons & 15 != 0 && s.v.drink == 0
+        let top = y - 7 - (if is_walking && !is_still && s.tick / 7 % 2 == 0 { 1 } else { 0 })
+        if s.v.face_y < -0.5 {
+            picture(mut frame, LEAVING, x - 6, top, worn, is_burning)
+        } else {
+            picture(mut frame, FACING, x - 6, top, worn, is_burning)
+            eyes(mut frame, x, top + 6, s.v.face_x)
+        }
+    }
     // The same blood as at the top of the screen, where the eyes are.
     rect(mut frame, x - 9, y + 9, 19, 4, rgb(16, 8, 18))
     rect(mut frame, x - 8, y + 10, (s.blood * 17.0 / BLOOD_MAX).to_i32(), 2, rgb(236, 30, 54))
 }
 
-priv fn meters(s: State, mut frame: [u32]) {
+priv fn icon(mut frame: [u32], which: u32) {
+    for y in 0i32..16 { for x in 0i32..20 { frame[at(x, y)] = 0 } }
+    match which {
+        1 => {
+            picture(mut frame, LEAPING, 0, 3, RED_CLOAK, false)
+            eyes(mut frame, 9, 7, 0.0)
+        },
+        3 => parasol(mut frame, 9, 8, 0xffffffff),
+        _ => {
+            picture(mut frame, FACING, 3, 1, if which == 0 { RED_CLOAK } else { WHITE_CLOAK }, false)
+            eyes(mut frame, 9, 7, 0.0)
+        },
+    }
+}
+
+/// Two red eyes that look where the vampire goes.
+priv fn eyes(mut frame: [u32], x: i32, y: i32, face_x: f32) {
+    let look: i32 = if face_x > 0.5 { 1 } else if face_x < -0.5 { -1 } else { 0 }
+    dot(mut frame, x - 1 + look, y, rgb(204, 0, 32))
+    dot(mut frame, x + 1 + look, y, rgb(204, 0, 32))
+}
+
+priv fn meters(s: State, is_still: bool, mut frame: [u32]) {
     rect(mut frame, 0, 0, W, TOP, rgb(16, 8, 20))
     rect(mut frame, 5, 4, 142, 8, rgb(70, 24, 44))
-    let is_low = s.blood < 250.0 && s.tick / 8 % 2 == 0
+    let is_low = s.blood < LOW_BLOOD && (is_still || s.tick / 8 % 2 == 0)
     rect(mut frame, 6, 5, (s.blood * 140.0 / BLOOD_MAX).to_i32(), 6, if is_low { rgb(255, 190, 90) } else { rgb(226, 24, 52) })
     // The sun's way across the day. Noon is marked.
     rect(mut frame, 176, 7, 160, 2, rgb(92, 74, 96))

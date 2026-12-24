@@ -152,6 +152,15 @@ priv fn tick(mut s: State, base: [u8], mut tall: [u8], mut shade: [i32]) {
     s.held = s.buttons
 }
 
+/// The town without a vampire at any time of the day, for the title: people go about, and nothing counts.
+priv fn idle(mut s: State, base: [u8], mut tall: [u8], mut shade: [i32], at: u32) {
+    s.tick = std.num.min(at, DAY_TICKS)
+    s.v.x = -1000.0
+    move_people(mut s, base)
+    put_people(s, base, mut tall)
+    cast_shadows(tall, mut shade, sun_at(s.tick))
+}
+
 priv fn move_vampire(mut s: State, base: [u8]) {
     if s.v.rest > 0 { s.v.rest -= 1 }
     if s.chain_left > 0 {
@@ -250,6 +259,8 @@ priv fn bite(mut s: State, base: [u8], i: u32) {
     // Going from bite to bite in the sun feeds the vampire, but the points are for those who use the shade.
     let points = OPEN_POINTS
     if is_full {
+        s.full += 1
+        s.events |= EV_FULL
         s.chain = std.num.min(s.chain + 1, CHAIN_MOST)
         s.chain_left = CHAIN_TICKS
         points = 100 * s.chain + (if is_daring { DARING_POINTS } else { 0 })
@@ -259,7 +270,7 @@ priv fn bite(mut s: State, base: [u8], i: u32) {
         s.events |= EV_DARING
     }
     s.score += points
-    s.popups[s.u_next] = Popup { x: s.v.x.to_i32(), y: s.v.y.to_i32() - 12, points, life: 60, daring: is_daring }
+    s.popups[s.u_next] = Popup { x: s.v.x.to_i32(), y: s.v.y.to_i32() - 19, points, life: 60, daring: is_daring }
     s.u_next = (s.u_next + 1) % POPUPS
     s.events |= EV_BITE
     burst(mut s, s.people[i].x, s.people[i].y, 12, 1.4, 0xff2818d8)
@@ -402,6 +413,7 @@ priv fn feel_the_sun(mut s: State, tall: [u8], shade: [i32]) {
         }
     } else {
         s.heat = std.num.max(s.heat - HEAT_DOWN, 0.0)
+        if s.hidden + 1 == HIDE_TICKS { s.events |= EV_READY }
         s.hidden = std.num.min(s.hidden + 1, HIDE_TICKS)
     }
     s.blood -= hunger + burn
