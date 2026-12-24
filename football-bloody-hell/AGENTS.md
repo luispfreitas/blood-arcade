@@ -10,12 +10,13 @@ procedural in Blood.
 
 - `game/` — Blood core: `main.blood` (ABI v1 exports), `sim.blood` (fixed-step 60 Hz
   simulation), `render.blood` (framebuffer), `audio.blood` (32768 Hz stereo synth),
-  `types.blood`, `package.blood`, and `game_tests.blood` (148 Blood tests: `test "..." { ... }`,
+  `types.blood`, `package.blood`, and `game_tests.blood` (149 Blood tests: `test "..." { ... }`,
   run with `blood test`).
 - `web/` — static shell: `index.html`, `app.js`, `style.css`, `audio-worklet.js`,
   `audio-fifo.js` (jitter buffer shared by the worklet and the ScriptProcessor fallback),
   `frame-pacer.js` (game steps per display frame), `touch-layout.js` (place and size of the picture and
   the touch controls; `style.css` positions them from the values `app.js` sets on `<html>`),
+  `gamepad.js` (what the gamepads press, and for which player),
   `site-adapter.js`, plus the committed build artifact `football-bloody-hell.wasm`.
 - `docs/SPEC.md` — game/presentation requirements. `docs/ABI.md` — authoritative wasm ABI v1
   (exports, slice rules, constants, phases, input bits, match flow, state hash). READ IT before
@@ -29,6 +30,7 @@ procedural in Blood.
   (no npm deps, no sound).
 - `scripts/pacing-test.mjs` — Node test of `web/frame-pacer.js` across display rates and timers
   (no npm deps).
+- `scripts/gamepad-test.mjs` — Node test of `web/gamepad.js` with made-up pads (no npm deps).
 - `scripts/capture-frames.mjs` — deterministic direct-framebuffer 512x288 PNG captures
   (`docs/screenshots/frame-*.png`) using only the public wasm ABI.
 - `workspace.blood` — pins the single-package workspace to toolchain `0.0.19`.
@@ -54,6 +56,7 @@ node scripts/smoke.mjs                # ABI, 600 tick loop, determinism, goal re
 node scripts/browser-test.mjs         # static server + headless Chromium, console/network checks, screenshots
 node scripts/audio-test.mjs           # playback glitches under realistic display/device timing
 node scripts/pacing-test.mjs          # even steps per frame at the right speed, 30 to 240 Hz
+node scripts/gamepad-test.mjs         # what made-up pads press, for whom, and when they must not
 ```
 
 - `scripts/build.sh` prints raw/gzip-9 artifact size, verifies zero imports, all required ABI
@@ -90,8 +93,8 @@ node scripts/pacing-test.mjs          # even steps per frame at the right speed,
   meters, picture size, page away) and what brings it back; the `dpad.*` checks steer with real CDP
   touches and read the mask per tick. The `leave.*` checks move the real focus to a second page and hide a real
   tab, most of them on frames the test hands out one by one (`handDrivenFrames`), and listen to what reaches the
-  speakers. It saves
-  screenshots into `docs/screenshots/` even on failures. On a partial/stub wasm ABI the strict
+  speakers. The `pad.*` checks play with made-up pads (`fakePads` replaces `navigator.getGamepads`) on such frames. It
+  saves screenshots into `docs/screenshots/` even on failures. On a partial/stub wasm ABI the strict
   real-game transition/mute/Numpad5/touch-start checks are skipped with an explicit note
   (derived from missing wasm exports, not stub quirks). Timing is not asserted (no flaky
   thresholds).
@@ -146,6 +149,11 @@ node scripts/pacing-test.mjs          # even steps per frame at the right speed,
 - **Leaving pauses:** `leave`, `comeBack` and `withPauseDue` in `app.js` decide per tick, from the phase the core is in.
   Never send PAUSE from an event handler: it resumes a paused match and leaves the result screen. React to losing the
   focus, not to being without it. Silence while away is `AudioFifo.quiet`, never the mute setting.
+- **Gamepads:** `gamepad.js` decides everything about pads and knows nothing of the page; `app.js` reads them once per
+  frame and asks for the bits once per tick. A button whose meaning changes with the phase must be let go first, or the
+  press that starts a match also passes. Browsers report pads to pages without the focus, so `readPads` has to check.
+  Losing a pad pauses through `withPauseDue`, like leaving. Without a pad the page must not look for one every frame,
+  and must look the same as before there were pads.
 - **Frame pacing:** steps per display frame come only from `web/frame-pacer.js`. It may run the game at
   most 0.2% off real time, because `audio-fifo.js` has to follow; run both timing tests after a change.
 - Audio cadence: 546/547 frames every tick; any 60 consecutive ticks within a reset epoch sum to

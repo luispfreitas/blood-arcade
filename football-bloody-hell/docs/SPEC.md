@@ -24,6 +24,7 @@ runtime. Everything is drawn and synthesized procedurally in Blood.
 - First team to 5 goals ends the match early.
 - 1-player vs CPU (default), local 2-player, difficulty Practice / Normal / Brutal. Instant
   rematch from the result screen (Enter). Back to title from result with P/Esc.
+  Presses in the first 0.75 s of the result screen do nothing: they were meant for the match.
 - Goal disallowed immediately after being scored until kickoff. Ball spawns/out-of-bounds resets
   safely; players stay in bounds. No constant own-goals.
 
@@ -38,9 +39,17 @@ something) for coarse-pointer/mobile. A thumb can slide between directions and p
 In a match played by touch the game has the whole screen, with the controls beside or below the
 picture; only without room for that do they go over the pitch, and never over a goal or a meter.
 
+Gamepads (the browser's "standard" layout, buttons by position): left stick and d-pad move, bottom pass, right shoot,
+left tackle, top **Bloody Hell!**, Start/Options pause and resume. In menus the bottom button and Start confirm; on the
+result screen the right button goes to the title. In 1P every pad is P1. In 2P two pads are one each, the one used first
+P1; a single pad is P2 and P1 has the keyboard. The keyboard works next to any pad. Nobody changes sides during a match.
+A button held while its meaning changes does nothing until it is let go. The page says under the game who has which
+pad, and that a pad with another layout cannot be used.
+
 Leaving the window or tab during a match pauses it, or the next kick-off if a goal or half-time is on screen and
 the player is still away by then. The match waits on the pause screen until the player resumes it: coming back, or the
 click that does it, does not. The page's own controls, turning the phone and full screen do not count as leaving.
+Losing a gamepad that somebody plays with pauses in the same way. While the player is away, gamepads do nothing.
 
 ## Core feel
 

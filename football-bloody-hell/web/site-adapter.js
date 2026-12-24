@@ -58,7 +58,8 @@
     tagline: TAGLINE,
     color: '#e02447',
     bestKey: STORE_PREFIX + 'best_streak', // integer, shown by the host picker via Arcade.best()
-    help: 'WASD / Arrows move · Space/J shoot · Z/K pass · X/L tackle · C rage · Enter start · P/Esc pause · M mute',
+    help: 'WASD / Arrows move · Space/J shoot · Z/K pass · X/L tackle · C rage · Enter start · P/Esc pause · M mute' +
+      ' · Gamepad: stick/d-pad move, A/Cross pass, B/Circle shoot, X/Square tackle, Y/Triangle rage, Start start/pause',
     icon: ICON,
     wasm: resolve(WASM_FILE),
     entry: resolve(ENTRY_FILE),
@@ -66,6 +67,8 @@
       p1: 'WASD or Arrows move, Space/J shoot (also confirms menus), Z/K pass, X/L tackle, C rage, Enter start/confirm, P/Esc pause, M mute',
       p2: 'In a live 2P match: Arrows move, Numpad 0/Enter shoot, 1 pass, 2 tackle, 3 rage, 7 start; WASD stays P1',
       touch: 'd-pad + SHOOT / PASS / TACKLE / RAGE + START / PAUSE / MUTE (SHOOT also confirms)',
+      gamepad: 'left stick or d-pad move, bottom button (A/Cross) pass and confirm, right (B/Circle) shoot, left (X/Square) tackle, ' +
+        'top (Y/Triangle) rage, Start start/pause; 2P: two pads are P1 and P2 in the order of first use, a single pad is P2',
     },
     storage: {
       prefix: STORE_PREFIX,

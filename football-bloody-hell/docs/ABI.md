@@ -19,6 +19,7 @@ state behind an opaque `u64` handle (`std.hot`). Calling `fbh_step` never alloca
 | `KICKOFF_TICKS` | 75 (1.25 s) |
 | `GOAL_TICKS` | 120 (2 s celebration) |
 | `HALF_TIME_TICKS` | 180 (3 s breather), skippable by confirm after `HALF_TIME_SKIP_AFTER = 30` ticks |
+| `RESULT_SKIP_AFTER` | 45 (0.75 s): the result screen ignores presses for this long, because they were meant for the match |
 | `RAGE_TICKS` | 360 (6 s), ticks down only during `PLAY` / `GOLDEN_GOAL` |
 | `FIRST_TO` | 5 goals ends the match early |
 | `BLOOD_MAX` | 1000 |
@@ -126,8 +127,8 @@ it from `prefers-reduced-motion` on load and whenever that setting changes; ther
   clears any shot charge and queued presses; PAUSE or P1 confirm edge while PAUSED resumes. PAUSE in RESULT = back to
   TITLE. In TITLE/GOAL/HALF_TIME pause is ignored.
 - `HALF_TIME`: auto-resume to KICKOFF after 180 ticks; confirm edge (P1 START or P1 SHOOT; P2
-  START also accepted) after tick 30 skips to KICKOFF. `RESULT`: P1 START, P1 SHOOT or P2 START =
-  instant rematch (same mode/difficulty, serial incremented); PAUSE = TITLE.
+  START also accepted) after tick 30 skips to KICKOFF. `RESULT`, after tick 45: P1 START, P1 SHOOT or
+  P2 START = instant rematch (same mode/difficulty, serial incremented); PAUSE = TITLE.
 - Edges: `fbh_step` compares the latched `next_mask` against its own `prev_mask` once per step,
   consumes edges, then stores `prev_mask = next_mask` in **every** phase. Holding START/confirm
   across a transition never creates a fresh edge. P2 confirm bits are accepted on TITLE, PAUSED,
@@ -199,8 +200,14 @@ Shell key mapping:
   direction bits, never opposite ones, and none in the middle. A tap shorter than a tick is still sent
   for one. SHOOT also confirms outside active play (TITLE, HALF_TIME, RESULT), so touch can
   start/rematch/skip; START (bit 8) is shown there and in PAUSED only.
+- Gamepads (`web/gamepad.js`) with the "standard" layout send in play: bottom button PASS, right SHOOT, left TACKLE,
+  top RAGE, Start PAUSE. In TITLE, HALF_TIME, RESULT and PAUSED the bottom button and Start send START, and the right
+  button sends PAUSE in RESULT (back to the title) and nothing in the others. D-pad and left stick send one or two
+  direction bits, never opposite ones; in TITLE the stick sends only one. PAUSE and MUTE exist once, so a pad of P2 sends
+  bit 9 for PAUSE and its other bits 11 higher. A press shorter than a tick is still sent for one. A button that is
+  down when the phase gives it another meaning sends nothing until it is let go; directions carry on.
 - Shell must OR held keys per bit (W + ArrowUp then releasing W leaves UP held), ignore repeat
-  events, clear all held keys on blur/page hide/visibilitychange, and call `fbh_set_buttons` before every
+  events, clear all held keys and buttons on blur/page hide/visibilitychange, and call `fbh_set_buttons` before every
   step even when the mask is 0.
 
 Leaving the game (the window loses the focus, the tab is hidden, the page goes away):
@@ -212,6 +219,10 @@ Leaving the game (the window loses the focus, the tab is hidden, the page goes a
 - Coming back never resumes. While the player is away the shell plays no sound in any phase; it goes on stepping
   the core if the page is visible and does not touch the core's mute flag.
 - Being without the focus is not leaving, only losing it is: a match played by touch in an iframe may never have it.
+- Browsers report gamepads to a page without the focus too. The shell ignores them while the player is away, and until
+  the page has the focus or has been used. A gamepad never counts as coming back.
+- A gamepad in use that disconnects during a match is handled like leaving: PAUSE goes out by the same rules, and is
+  dropped if the pad is back before the kick-off.
 
 ## State hash
 

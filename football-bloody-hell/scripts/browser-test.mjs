@@ -462,7 +462,8 @@ function phaseLabel(p) {
 // Touch: real touches through the DevTools protocol, and where the controls sit
 // ---------------------------------------------------------------------------
 
-const DIRECTION_NAMES = ['UP', 'DOWN', 'LEFT', 'RIGHT', 'SHOOT', 'PASS', 'TACKLE', 'RAGE', 'START', 'PAUSE', 'MUTE'];
+const PLAYER_NAMES = ['UP', 'DOWN', 'LEFT', 'RIGHT', 'SHOOT', 'PASS', 'TACKLE', 'RAGE', 'START'];
+const DIRECTION_NAMES = [...PLAYER_NAMES, 'PAUSE', 'MUTE', ...PLAYER_NAMES.map((name) => `P2 ${name}`)];
 const maskName = (mask) => DIRECTION_NAMES.filter((_, bit) => mask & (1 << bit)).join('+') || 'none';
 
 /* What the controls must leave visible, in game pixels: x0, y0, x1, y1. */
@@ -794,6 +795,13 @@ function handDrivenFrames() {
     frame = callback;
     return 1;
   };
+  /** One display frame, `ms` after the last one. Returns how many ticks it ran. */
+  window.__frame = (ms) => {
+    const before = window.__fbh.frameCount();
+    now += ms;
+    frame(now);
+    return window.__fbh.frameCount() - before;
+  };
   /** Runs `count` ticks, or fewer if the game reaches one of the phases in `until`. Returns the phases it went through. */
   window.__run = (count, ...until) => {
     const game = window.__fbh;
@@ -865,6 +873,21 @@ function phaseChecker(problems, run) {
   };
 }
 
+const RESULT_WAIT = 50; // ticks until the result screen takes presses, and a few more (RESULT_SKIP_AFTER in docs/ABI.md)
+
+/** Runs an idle match to the next goal that a kick-off follows: not one that ends the match. */
+async function toGoal(page, run) {
+  for (let i = 0; i < 20; i++) {
+    await run(30000, GOAL, RESULT);
+    const last = await page.evaluate(() => (window.__fbh.flags() & 4) !== 0 || Math.max(window.__fbh.score(0), window.__fbh.score(1)) >= 5);
+    if (!last && (await hookNumber(page, 'phase')) === GOAL) return;
+    await run(1000, RESULT);
+    await run(RESULT_WAIT);
+    await page.keyboard.press('Enter');
+    await run(1);
+  }
+}
+
 /** Leaves in the given phase and comes back: paused from the next tick until the player presses Enter. */
 async function checkLeavingIn(phase, { page, run, leave, comeBack }) {
   const problems = [];
@@ -912,20 +935,9 @@ async function checkLeavingMatch(browser, origin, bucket) {
     await whilePaused('pressed P again', [PAUSED, PLAY], 1);
     check('leave.paused', paused, 'a match that the player paused stays paused until they press P again');
 
-    /** To the next goal that a kick-off follows: not one that ends the match. */
-    const toGoal = async () => {
-      for (let i = 0; i < 20; i++) {
-        await run(30000, GOAL, RESULT);
-        const last = await page.evaluate(() => (window.__fbh.flags() & 4) !== 0 || Math.max(window.__fbh.score(0), window.__fbh.score(1)) >= 5);
-        if (!last && (await hookNumber(page, 'phase')) === GOAL) return;
-        await run(1000, RESULT);
-        await page.keyboard.press('Enter');
-        await run(1);
-      }
-    };
     const goal = [];
     const afterGoal = phaseChecker(goal, run);
-    await toGoal();
+    await toGoal(page, run);
     await leave();
     await afterGoal('away', [GOAL, KICKOFF], 1000, KICKOFF);
     await afterGoal('first tick of the kick-off', [KICKOFF, PAUSED], 1);
@@ -939,7 +951,7 @@ async function checkLeavingMatch(browser, origin, bucket) {
     const inTime = [];
     const backInTime = phaseChecker(inTime, run);
     await run(200, PLAY);
-    await toGoal();
+    await toGoal(page, run);
     await leave();
     await backInTime('away', [GOAL], 20);
     await comeBack();
@@ -1285,22 +1297,29 @@ async function checkHiddenSound(browser, origin, bucket) {
   }
 }
 
-/** The page inside a host page, mounted by site-adapter.js. By touch it can be played without ever getting the focus. */
+/** The page inside a host page, mounted by site-adapter.js. */
+async function openHostPage(context, origin, bucket, prepare) {
+  const page = await context.newPage();
+  instrument(page, origin, bucket);
+  await page.addInitScript(prepare);
+  await page.route('**/host.html', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><button>Host</button><div id="stage"></div>
+      <script src="/site-adapter.js"></script><script>FBHSiteAdapter.mount(document.getElementById('stage'))</script>`,
+  }));
+  await page.goto(`${origin}/host.html`, { waitUntil: 'load', timeout: 15000 });
+  await realFocus(context, page);
+  const game = page.frame({ url: /embed=1/ });
+  await game.waitForFunction(() => document.documentElement.dataset.fbhReady === 'true', undefined, { polling: 50, timeout: 15000 });
+  return page;
+}
+
+/** By touch the embedded page can be played without ever getting the focus. */
 async function checkLeavingEmbed(browser, origin, bucket) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: true });
   try {
-    const page = await context.newPage();
-    instrument(page, origin, bucket);
-    await page.addInitScript(listen);
-    await page.route('**/host.html', (route) => route.fulfill({
-      contentType: 'text/html',
-      body: `<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><button>Host</button><div id="stage"></div>
-        <script src="/site-adapter.js"></script><script>FBHSiteAdapter.mount(document.getElementById('stage'))</script>`,
-    }));
-    await page.goto(`${origin}/host.html`, { waitUntil: 'load', timeout: 15000 });
-    await realFocus(context, page);
+    const page = await openHostPage(context, origin, bucket, listen);
     const game = page.frame({ url: /embed=1/ });
-    await game.waitForFunction(() => document.documentElement.dataset.fbhReady === 'true', undefined, { polling: 50, timeout: 15000 });
     const cdp = await context.newCDPSession(page);
     const touch = async (locator) => {
       const box = await locator.boundingBox();
@@ -1334,6 +1353,510 @@ async function checkLeavingEmbed(browser, origin, bucket) {
     if (!(await hearSomething(game))) problems.push('no sound after START');
     if (await hasFocus()) problems.push('START focused the frame, so this shows less than it should');
     check('leave.embed', problems, 'touching the host page pauses and silences the game; START in the game resumes both, without the focus');
+  } finally {
+    await context.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Gamepads: made-up ones, because headless Chromium has none
+// ---------------------------------------------------------------------------
+
+/** Page script: navigator.getGamepads() returns the pads that window.__plug() put there, one per slot. */
+function fakePads() {
+  const slots = [null, null, null, null];
+  const tell = (type) => window.dispatchEvent(new Event(type));
+  window.__looks = 0;
+  Object.defineProperty(navigator, 'getGamepads', {
+    value: () => {
+      window.__looks++;
+      return slots.map((slot) => slot && { ...slot, buttons: slot.buttons.map((pressed) => ({ pressed, value: pressed ? 1 : 0 })), axes: slot.axes.slice() });
+    },
+  });
+  window.__plug = (index, { id = `pad ${index}`, mapping = 'standard', quietly = false } = {}) => {
+    slots[index] = { id, index, mapping, connected: true, buttons: Array(17).fill(false), axes: [0, 0, 0, 0] };
+    if (!quietly) tell('gamepadconnected');
+  };
+  window.__unplug = (index) => {
+    slots[index] = null;
+    tell('gamepaddisconnected');
+  };
+  /** Exactly these buttons are down now, and the stick is here. */
+  window.__hold = (index, down = [], x = 0, y = 0) => {
+    slots[index].buttons = slots[index].buttons.map((_, button) => down.includes(button));
+    slots[index].axes = [x, y, 0, 0];
+  };
+}
+
+const together = (...scripts) => ({ content: scripts.map((script) => `(${script})();`).join('\n') });
+const PAD = { BOTTOM: 0, RIGHT: 1, LEFT: 2, TOP: 3, START: 9 };
+const PAD_BITS = [['bottom', PAD.BOTTOM, 32], ['right', PAD.RIGHT, 16], ['left', PAD.LEFT, 64], ['top', PAD.TOP, 128]];
+/* The eight directions: mask, d-pad buttons, stick. */
+const PAD_WAYS = [
+  [8, [15], 1, 0], [10, [13, 15], 0.7, 0.7], [2, [13], 0, 1], [6, [13, 14], -0.7, 0.7],
+  [4, [14], -1, 0], [5, [12, 14], -0.7, -0.7], [1, [12], 0, -1], [9, [12, 15], 0.7, -0.7],
+];
+
+/** Hands on the pads of a page with fakePads, handDrivenFrames and logMasks. */
+function padPlayer(page, problems) {
+  const plug = (index, options) => page.evaluate(([i, o]) => window.__plug(i, o), [index, options]);
+  const unplug = (index) => page.evaluate((i) => window.__unplug(i), index);
+  /** Holds exactly this on the pad and runs ticks, one per frame. Returns the masks that the core got. */
+  const hold = (index, down = [], x = 0, y = 0, ticks = 1) => page.evaluate(([i, d, sx, sy, n]) => {
+    window.__hold(i, d, sx, sy);
+    window.__masks.length = 0;
+    window.__run(n);
+    return window.__masks.slice();
+  }, [index, down, x, y, ticks]);
+  const press = async (index, button) => {
+    await hold(index, [button]);
+    await hold(index);
+  };
+  const expectMask = (label, masks, expected) => {
+    const wrong = masks.find((mask) => mask !== expected);
+    if (wrong !== undefined || !masks.length) problems.push(`${label}: ${maskName(wrong)}, expected ${maskName(expected)}`);
+  };
+  const expectLine = async (label, expected) => {
+    const line = await page.evaluate(() => [...document.querySelectorAll('#pad-line .pad-item:not(.pad-sound)')].map((el) => el.textContent).join(' | '));
+    if (line !== expected) problems.push(`${label}: the page says "${line}", expected "${expected}"`);
+  };
+  return { plug, unplug, hold, press, expectMask, expectLine };
+}
+
+/** Every button and direction of a pad that plays for the given player: 0 or 1. */
+async function checkPadControls(name, index, player, { hold, expectMask }, problems) {
+  const own = (mask) => (player ? mask << 11 : mask);
+  for (const [label, button, bit] of PAD_BITS) {
+    expectMask(`${label} button`, await hold(index, [button]), own(bit));
+    expectMask(`${label} button let go`, await hold(index), 0);
+  }
+  for (const [mask, dpad, x, y] of PAD_WAYS) {
+    expectMask(`d-pad ${maskName(mask)}`, await hold(index, dpad), own(mask));
+    expectMask(`stick ${maskName(mask)}`, await hold(index, [], x, y), own(mask));
+  }
+  expectMask('stick and shoot', await hold(index, [PAD.RIGHT], 1, 0), own(8 | 16));
+  expectMask('all let go', await hold(index), 0);
+  check(name, problems.splice(0), 'four buttons and eight directions, by d-pad and by stick');
+}
+
+async function openPadPage(browser, origin, bucket, ...more) {
+  const problems = [];
+  const game = await openDesktopPage(browser, origin, bucket, together(handDrivenFrames, logMasks, fakePads, ...more));
+  return { ...game, ...padPlayer(game.page, problems), problems, expectPhases: phaseChecker(problems, game.run) };
+}
+
+/** One player with a pad that was there before the page, from the title to the result and back. */
+async function checkPadAlone(browser, origin, bucket) {
+  const game = await openPadPage(browser, origin, bucket, () => window.__plug(0, { quietly: true }));
+  const { context, page, run, hold, press, expectMask, expectLine, expectPhases, problems } = game;
+  try {
+    await run(2);
+    await press(0, PAD.RIGHT);
+    await press(0, PAD.TOP);
+    await expectPhases('right and top button on the title', [TITLE], 5);
+    await expectLine('title', 'PAD 1: P1, OR P2 IN 2P');
+    // Down twice to the difficulty, change it with the stick, and back up.
+    const difficulty = () => page.evaluate(() => window.__fbh.difficulty());
+    await press(0, 13);
+    await hold(0, [], 0.5, 0.8);
+    await hold(0);
+    if ((await difficulty()) !== 1) problems.push('pushing the stick down and somewhat right changed the difficulty');
+    await press(0, PAD.BOTTOM);
+    if ((await difficulty()) !== 2) problems.push('the bottom button did not change the difficulty');
+    await hold(0, [], 1, 0);
+    await hold(0);
+    if ((await difficulty()) !== 0) problems.push('the stick did not change the difficulty');
+    await press(0, 14);
+    if ((await difficulty()) !== 2) problems.push('the d-pad did not change the difficulty');
+    await press(0, 12);
+    await press(0, 12);
+    check('pad.title', problems.splice(0), 'a pad connected before the page loaded chooses with d-pad and stick and confirms; the other buttons do nothing');
+
+    await hold(0, [PAD.BOTTOM], 1, 0);
+    await expectPhases('held the bottom button and the stick to the right', [KICKOFF, PLAY], 200, PLAY);
+    expectMask('still held', await hold(0, [PAD.BOTTOM], 1, 0, 5), 8);
+    await hold(0);
+    expectMask('pressed again', await hold(0, [PAD.BOTTOM]), 32);
+    await hold(0);
+    if ((await hookNumber(page, 'mode')) !== 0) problems.push('that was not the menu row for one player');
+    await expectLine('match', 'PAD 1: P1 VAMPIRE FC');
+    check('pad.kick_off', problems.splice(0), 'the button that starts the match does not pass until it is pressed again; the direction held meanwhile counts');
+
+    await checkPadControls('pad.p1', 0, 0, game, problems);
+
+    expectMask('Start in play', await hold(0, [PAD.START]), 512);
+    await expectPhases('Start held', [PAUSED], 20);
+    expectMask('Start still held', await hold(0, [PAD.START], 0, 0, 3), 0);
+    await hold(0);
+    await press(0, PAD.RIGHT);
+    await expectPhases('right button while paused', [PAUSED], 5);
+    expectMask('Start while paused', await hold(0, [PAD.START]), 256);
+    await expectPhases('Start resumed and is still held', [PLAY], 20);
+    expectMask('no rage and no second pause from it', await hold(0, [PAD.START], 0, 0, 3), 0);
+    await hold(0);
+    await press(0, PAD.START);
+    expectMask('bottom button while paused', await hold(0, [PAD.BOTTOM]), 256);
+    expectMask('no pass from it', await hold(0, [PAD.BOTTOM], 0, 0, 3), 0);
+    await hold(0);
+    await expectPhases('and it plays on', [PLAY], 3);
+    check('pad.pause', problems.splice(0), 'Start pauses; Start or the bottom button resumes, and does nothing else until let go');
+
+    /** To the result, with these buttons held when it comes and hammered right after it: they must not leave it. */
+    const toResult = async (down) => {
+      await hold(0, down);
+      await run(30000, RESULT);
+      await expectPhases('held into the result', [RESULT], 5);
+      await hold(0);
+      for (let i = 0; i < 15; i++) await press(0, [PAD.RIGHT, PAD.BOTTOM, PAD.START][i % 3]);
+      await expectPhases('hammered right after the whistle', [RESULT], RESULT_WAIT);
+    };
+    await toResult([PAD.BOTTOM, PAD.RIGHT, PAD.TOP]);
+    await hold(0, [PAD.BOTTOM]);
+    await expectPhases('bottom button', [KICKOFF], 1);
+    await toResult([]);
+    await hold(0, [PAD.RIGHT]);
+    await expectPhases('right button', [TITLE], 5);
+    check('pad.result', problems, 'the bottom button gives a rematch, the right button goes to the title, and neither does anything if held or hammered since the match');
+  } finally {
+    await context.close();
+  }
+}
+
+/** Two players: first with one pad, then with two. Idle humans always reach half-time, because nobody scores. */
+async function checkPadPairs(browser, origin, bucket) {
+  const game = await openPadPage(browser, origin, bucket);
+  const { context, page, run, plug, hold, press, expectMask, expectLine, expectPhases, problems } = game;
+  try {
+    await run(2);
+    await plug(1);
+    await press(1, 13); // the first press of all already counts
+    await press(1, PAD.START);
+    await run(200, PLAY);
+    if ((await hookNumber(page, 'mode')) !== 1) problems.push('that was not the menu row for two players');
+    await expectLine('match', 'PAD 1: P2 PLASMA FC | KEYBOARD: P1 VAMPIRE FC');
+    await page.keyboard.down('ArrowUp');
+    await page.keyboard.down('d');
+    expectMask('keyboard for both next to the pad', await hold(1, [PAD.LEFT]), 8 | ((1 | 64) << 11));
+    await page.keyboard.up('ArrowUp');
+    await page.keyboard.up('d');
+    await hold(1);
+    await checkPadControls('pad.one_is_p2', 1, 1, game, problems);
+
+    await plug(0);
+    expectMask('a second pad joins', await hold(0, [PAD.LEFT]), 64);
+    await hold(0);
+    expectMask('the first pad', await hold(1, [PAD.LEFT]), 64 << 11);
+    await hold(1);
+    await expectLine('both', 'PAD 1: P2 PLASMA FC | PAD 2: P1 VAMPIRE FC');
+    check('pad.joins', problems.splice(0), 'a second pad during the match is for player 1, and the first one stays player 2');
+
+    await run(5000, HALF_TIME);
+    await press(1, PAD.RIGHT);
+    await expectPhases('right button at half-time', [HALF_TIME], 40);
+    await hold(1, [PAD.BOTTOM]);
+    await expectPhases('bottom button at half-time', [KICKOFF, PLAY], 200, PLAY);
+    expectMask('no pass from it', await hold(1, [PAD.BOTTOM], 0, 0, 3), 0);
+    await hold(1);
+    check('pad.half_time', problems.splice(0), 'the bottom button skips the rest of half-time and does not pass; the right button does nothing');
+  } finally {
+    await context.close();
+  }
+
+  const two = await openPadPage(browser, origin, bucket);
+  try {
+    await two.run(2);
+    await two.plug(0);
+    await two.plug(1);
+    await two.press(1, 13);
+    await two.press(0, PAD.TOP);
+    await two.expectLine('title', 'PAD 1: P1 | PAD 2: P1, OR P2 IN 2P');
+    await two.press(0, PAD.BOTTOM);
+    await two.run(200, PLAY);
+    await two.expectLine('match', 'PAD 1: P1 VAMPIRE FC | PAD 2: P2 PLASMA FC');
+    await checkPadControls('pad.two_p1', 1, 0, two, two.problems);
+    await checkPadControls('pad.two_p2', 0, 1, two, two.problems);
+  } finally {
+    await two.context.close();
+  }
+}
+
+/** A pad that drops out: a flat battery, or a cable. */
+async function checkPadLost(browser, origin, bucket) {
+  const game = await openPadPage(browser, origin, bucket);
+  const { context, page, run, plug, unplug, hold, press, expectMask, expectLine, expectPhases, problems } = game;
+  try {
+    await run(2);
+    await plug(0);
+    await press(0, PAD.TOP);
+    await unplug(0);
+    await expectPhases('unplugged on the title', [TITLE], 20);
+    await page.keyboard.press('Enter');
+    await expectPhases('a match by keyboard', [TITLE, KICKOFF, PLAY], 200, PLAY);
+    await plug(0);
+    await expectPhases('plugged in', [PLAY], 5);
+    await unplug(0);
+    await expectPhases('unplugged, never used in this match', [PLAY], 5);
+    check('pad.lost_unused', problems.splice(0), 'losing a pad on the title, or one that nobody plays with, changes nothing');
+
+    await plug(0);
+    await run(1);
+    await press(0, 12);
+    await unplug(0);
+    await expectPhases('unplugged in play', [PLAY, PAUSED], 1);
+    await expectLine('unplugged', 'PAD 1: DISCONNECTED');
+    await expectPhases('without it', [PAUSED], 100);
+    await plug(0);
+    expectMask('back with a button down', await hold(0, [PAD.START], 0, 0, 20), 0);
+    await expectPhases('back', [PAUSED], 20);
+    await hold(0);
+    await press(0, PAD.START);
+    await expectPhases('Start', [PLAY], 5);
+    await press(0, 12);
+    await unplug(0);
+    await expectPhases('unplugged again', [PLAY, PAUSED], 1);
+    await page.keyboard.press('Enter');
+    await expectPhases('playing on without it', [PAUSED, PLAY], 20);
+    await plug(0);
+    await run(1);
+    check('pad.lost', problems.splice(0), 'losing the pad in play pauses once; coming back does not resume, Start does, and so does the keyboard without it');
+
+    await toGoal(page, run);
+    await press(0, 12);
+    await unplug(0);
+    await expectPhases('unplugged during a goal', [GOAL, KICKOFF], 1000, KICKOFF);
+    await expectPhases('first tick of the kick-off', [KICKOFF, PAUSED], 1);
+    await plug(0);
+    await run(1);
+    await press(0, PAD.BOTTOM);
+    await expectPhases('resumed', [KICKOFF, PLAY], 200, PLAY);
+    await toGoal(page, run);
+    await press(0, 12);
+    await unplug(0);
+    await run(5);
+    await plug(0);
+    await expectPhases('back before the kick-off', [GOAL, KICKOFF, PLAY], 1000, PLAY);
+    check('pad.lost_goal', problems, 'after a goal the kick-off pauses, unless the pad is back by then');
+  } finally {
+    await context.close();
+  }
+}
+
+/** Browsers go on reporting pads to a page that is visible without having the focus. */
+async function checkPadAway(browser, origin, bucket) {
+  const game = await openPadPage(browser, origin, bucket);
+  const { context, page, run, leave, comeBack, plug, hold, press, expectMask, expectPhases, problems } = game;
+  try {
+    await run(2);
+    await plug(0);
+    await press(0, PAD.BOTTOM);
+    await run(200, PLAY);
+    await hold(0, [PAD.RIGHT], 1, 0);
+    await leave();
+    expectMask('first tick away', await hold(0, [PAD.RIGHT], 1, 0), 512);
+    expectMask('held while away', await hold(0, [PAD.BOTTOM, PAD.START], 1, 0, 20), 0);
+    await hold(0);
+    expectMask('pressed while away', await hold(0, [PAD.START], 1, 0, 20), 0);
+    await comeBack();
+    expectMask('back with it still down', await hold(0, [PAD.START], 1, 0, 20), 0);
+    await expectPhases('back', [PAUSED], 5);
+    await hold(0);
+    await press(0, PAD.START);
+    await expectPhases('pressed again', [PLAY], 5);
+
+    await press(0, PAD.START);
+    await expectPhases('paused', [PAUSED], 1);
+    await setHidden(page, true); // no frames are drawn until it shows again
+    await page.evaluate((button) => window.__hold(0, [button]), PAD.BOTTOM);
+    await setHidden(page, false);
+    await expectPhases('pressed in a hidden tab and still down', [PAUSED], 20);
+    check('pad.away', problems, 'without the focus or in a hidden tab the pad does nothing, and what is down on coming back has to be let go first');
+  } finally {
+    await context.close();
+  }
+}
+
+/** Display frames that run no tick, one or two; and pads that must not do anything at all. */
+async function checkPadFrames(browser, origin, bucket) {
+  const game = await openPadPage(browser, origin, bucket);
+  const { context, page, run, plug, unplug, press, hold, expectMask, expectPhases, problems } = game;
+  const TICK = 1000 / 60;
+  /** One display frame per entry: how long after the last one it comes, and what is down on the pad. */
+  const frames = (list) => page.evaluate((entries) => {
+    window.__masks.length = 0;
+    return entries.map(([ms, down]) => {
+      window.__hold(0, down);
+      return window.__frame(ms);
+    }).concat(-1, window.__masks);
+  }, list);
+  const expectFrames = async (label, list, ...expected) => {
+    const seen = await frames(list);
+    const wanted = [...expected[0], -1, ...expected[1]];
+    if (seen.join() !== wanted.join()) problems.push(`${label}: ticks and masks ${seen.join()}, expected ${wanted.join()}`);
+  };
+  try {
+    await run(100);
+    const idle = await page.evaluate(() => [window.__looks, document.documentElement.hasAttribute('data-gamepads'), document.getElementById('pad-line').hidden,
+      document.getElementById('btn-mute').textContent, document.querySelector('.cab-label').getClientRects().length].join());
+    if (idle !== '1,false,true,SOUND ON,1') problems.push(`looks, attribute, line hidden, sound button, label: ${idle}`);
+    await plug(0);
+    await run(10);
+    await unplug(0);
+    await run(10);
+    const looks = await page.evaluate(() => window.__looks);
+    await run(50);
+    if ((await page.evaluate(() => window.__looks)) !== looks) problems.push('it still looks for pads after the last one is gone');
+    if (!(await page.evaluate(() => document.getElementById('pad-line').hidden))) problems.push('the line about pads is still there');
+    check('pad.none', problems.splice(0), 'without a pad the page looks once when it loads and never again, and shows nothing about pads');
+
+    await page.evaluate(() => window.__plug(2, { mapping: '', id: 'unknown' }));
+    let pressed = 0;
+    for (let button = 0; button < 17; button++) {
+      const masks = await hold(2, [button], button % 3 - 1, 1);
+      pressed |= masks.reduce((sum, mask) => sum | mask, 0) | (await hold(2, [], -1, -1))[0];
+    }
+    if (pressed) problems.push(`an unknown pad pressed ${maskName(pressed)}`);
+    await game.expectLine('unknown pad', 'THIS BROWSER DOES NOT KNOW YOUR PAD');
+    await expectPhases('unknown pad', [TITLE], 3);
+    await unplug(2);
+    await plug(0);
+    expectMask('a worn stick', await hold(0, [], 0.2, -0.15, 10), 0);
+    expectMask('triggers and shoulder buttons', await hold(0, [4, 5, 6, 7], 0, 0, 5), 0);
+    check('pad.unknown', problems.splice(0), 'a pad without the standard mapping presses nothing and the page says so; a stick at rest and the triggers press nothing either');
+
+    await press(0, PAD.BOTTOM);
+    await run(200, PLAY);
+    await run(60);
+    await expectFrames('pressed and let go between ticks', [[0, [PAD.BOTTOM]], [TICK, []], [TICK, []]], [0, 1, 1], [32, 0]);
+    await run(60);
+    await expectFrames('Start pressed and let go between ticks', [[0, [PAD.START]], [TICK, []], [TICK, []]], [0, 1, 1], [512, 0]);
+    if ((await hookNumber(page, 'phase')) !== PAUSED) problems.push('it did not pause');
+    await run(60);
+    await expectFrames('Start in a frame of two ticks', [[2 * TICK, [PAD.START]], [TICK, [PAD.START]], [TICK, []]], [2, 1, 1], [256, 0, 0, 0]);
+    if ((await hookNumber(page, 'phase')) !== PLAY) problems.push('it did not resume for good');
+    await run(60);
+    await expectFrames('shoot in a frame of two ticks', [[2 * TICK, [PAD.RIGHT]], [TICK, []]], [2, 1], [16, 16, 0]);
+    check('pad.frames', problems, 'a press shorter than a tick reaches exactly one, and a frame of two ticks makes one press of it');
+  } finally {
+    await context.close();
+  }
+}
+
+/** Pads on a touch device: they end the touch view like a key does, unless they are player 2's. */
+async function checkPadTouch(browser, origin, bucket) {
+  const { context, page, tap } = await openTouchPage(browser, origin, bucket, { width: 844, height: 390 }, together(handDrivenFrames, logMasks, fakePads));
+  try {
+    const problems = [];
+    const { plug, unplug, press, hold } = padPlayer(page, problems);
+    const run = (...args) => page.evaluate((a) => window.__run(...a), args);
+    const expectFull = async (label, expected) => {
+      await run(2);
+      if ((await page.evaluate(() => document.documentElement.hasAttribute('data-full'))) !== expected) problems.push(`${label}: the game ${expected ? 'does not fill' : 'fills'} the screen`);
+    };
+    await run(2);
+    await plug(0);
+    await press(0, PAD.BOTTOM);
+    await run(200, PLAY);
+    await expectFull('match by pad', false);
+    await tap('[data-btn="up"]');
+    await expectFull('touched the d-pad', true);
+    await press(0, 12);
+    await expectFull('back to the pad', false);
+    check('pad.touch', problems.splice(0), 'playing by pad brings the page back like a key does; a touch gives the game the screen again');
+
+    await press(0, PAD.START);
+    await tap('#touch-start');
+    await run(30000, RESULT);
+    await run(RESULT_WAIT);
+    await press(0, PAD.RIGHT);
+    await press(0, 13);
+    await tap('#touch-start');
+    await run(200, PLAY);
+    await expectFull('player 1 by touch', true);
+    const masks = await hold(0, [PAD.LEFT], 1, 0);
+    if (masks[0] !== (64 | 8) << 11) problems.push(`the pad pressed ${maskName(masks[0])}`);
+    await expectFull('player 2 by pad', true);
+    await unplug(0);
+    await run(1);
+    if ((await hookNumber(page, 'phase')) !== PAUSED) problems.push("losing player 2's pad did not pause");
+    check('pad.touch_pair', problems, 'one player by touch and one by pad: the touch view stays, and losing the pad pauses');
+  } finally {
+    await context.close();
+  }
+}
+
+/** The page in a host page that site-adapter.js mounted. */
+async function checkPadEmbed(browser, origin, bucket) {
+  // This makes the frame 1024 px wide: without the line the picture fills it.
+  const context = await browser.newContext({ viewport: { width: 1040, height: 900 } });
+  try {
+    const problems = [];
+    const page = await openHostPage(context, origin, bucket, together(handDrivenFrames, logMasks, fakePads));
+    const game = page.frame({ url: /embed=1/ });
+    const { plug, press, hold, expectMask, expectLine } = padPlayer(game, problems);
+    const run = (...args) => game.evaluate((a) => window.__run(...a), args);
+    const expectPhases = phaseChecker(problems, run);
+    await page.locator('button').click();
+    await run(2);
+    await plug(0);
+    await press(0, PAD.BOTTOM);
+    await expectPhases('pressed before the frame was used', [TITLE], 5);
+    await game.locator('#game').click();
+    await run(1);
+    await press(0, PAD.BOTTOM);
+    await run(200, PLAY);
+    expectMask('pressed after a click in the frame', await hold(0, [PAD.LEFT]), 64);
+    await hold(0);
+    await expectLine('match', 'PAD 1: P1 VAMPIRE FC');
+    const fit = await game.evaluate(() => {
+      const picture = document.getElementById('game').getBoundingClientRect();
+      const line = document.getElementById('pad-line').getBoundingClientRect();
+      return { gap: line.top - picture.bottom, room: innerHeight - line.bottom, height: line.height };
+    });
+    if (fit.gap < 0 || fit.room < 0 || !fit.height) problems.push(`the line about pads covers the picture or is cut off: ${JSON.stringify(fit)}`);
+    await page.locator('button').click();
+    await expectPhases('clicked the host page', [PLAY, PAUSED], 1);
+    expectMask('pressed while busy on the host page', await hold(0, [PAD.START], 0, 0, 10), 0);
+    await expectPhases('still paused', [PAUSED], 5);
+    check('pad.embed', problems, 'in a frame the pad works once the frame has been used and not while the player is busy on the host page; the line fits under the picture');
+  } finally {
+    await context.close();
+  }
+}
+
+/** Sound needs a gesture, and not every browser takes a press on a pad for one. */
+async function checkPadSound(browser, origin, bucket) {
+  const noGesture = () => Object.defineProperty(navigator, 'userActivation', { value: { hasBeenActive: false, isActive: false }, configurable: true });
+  const game = await openPadPage(browser, origin, bucket, noGesture);
+  const { context, page, run, plug, press, problems } = game;
+  try {
+    const expectSound = async (label, button, state) => {
+      const [text, audio] = await page.evaluate(() => [document.getElementById('btn-mute').textContent, window.__fbh.audioState()]);
+      if (text !== button || !audio.startsWith(state)) problems.push(`${label}: button "${text}", sound ${audio}; expected "${button}", ${state}`);
+    };
+    await run(2);
+    await expectSound('before anything', 'SOUND ON', 'locked');
+    await plug(0);
+    await press(0, PAD.BOTTOM);
+    await run(1);
+    await expectSound('match by pad', 'CLICK FOR SOUND', 'locked');
+    if ((await hookNumber(page, 'phase')) !== KICKOFF) problems.push('the game does not play without sound');
+    await page.click('#btn-mute');
+    await run(2);
+    await page.waitForFunction(() => window.__fbh.audioState().startsWith('running'), undefined, { polling: 20, timeout: 5000 }).catch(() => {});
+    await expectSound('clicked it', 'SOUND ON', 'running');
+    await page.click('#btn-mute');
+    await run(2);
+    await expectSound('clicked again', 'SOUND OFF', 'running');
+
+    await page.reload();
+    await page.waitForFunction(() => document.documentElement.dataset.fbhReady === 'true', undefined, { polling: 50, timeout: 15000 });
+    await page.evaluate(() => Object.defineProperty(navigator, 'userActivation', { value: { hasBeenActive: true } }));
+    await run(2);
+    await plug(0);
+    await press(0, PAD.BOTTOM);
+    await page.waitForFunction(() => window.__fbh.audioState().startsWith('running'), undefined, { polling: 20, timeout: 5000 }).catch(() => {});
+    await expectSound('where the pad counts, still muted', 'SOUND OFF', 'running');
+    check('pad.sound', problems, 'where a pad is no gesture the button says CLICK FOR SOUND and a click on it does just that; where it is one, the pad starts the sound');
   } finally {
     await context.close();
   }
@@ -1422,7 +1945,7 @@ async function main() {
   let mobilePage = null;
   let desktopLoaded = false;
   const savedShots = new Set();
-  const buckets = { desktop: newBucket(), mobile: newBucket(), touch: newBucket(), leave: newBucket(), motion: newBucket() };
+  const buckets = { desktop: newBucket(), mobile: newBucket(), touch: newBucket(), leave: newBucket(), pad: newBucket(), motion: newBucket() };
 
   const saveShot = async (page, name) => {
     if (!page) return null;
@@ -1937,16 +2460,19 @@ async function main() {
     }
 
     // -----------------------------------------------------------------------
-    // Touch play: d-pad, layout per screen size, and switching in and out of it. Leaving the game.
+    // Gamepads. Touch play: d-pad, layout per screen size, and switching in and out of it. Leaving the game.
     // -----------------------------------------------------------------------
     if (!abiComplete) {
       skip('touch.play', 'partial/stub ABI build: no match to play');
       skip('leave.play', 'partial/stub ABI build: no match to leave');
+      skip('pad.play', 'partial/stub ABI build: no match to play');
     } else {
       const leaving = [
         checkLeavingSound, checkHiddenSound, checkLeavingMatch, checkLeavingLongMatch, checkLeavingEmbed, checkHiddenTab, checkOwnPause, checkOwnControls,
       ];
+      const withPads = [checkPadAlone, checkPadPairs, checkPadLost, checkPadAway, checkPadFrames, checkPadTouch, checkPadEmbed, checkPadSound];
       await runTogether([
+        ...withPads.map((run) => () => run(browser, srv.url, buckets.pad)),
         ...leaving.map((run) => () => run(browser, srv.url, buckets.leave)),
         () => checkDpad(browser, srv.url, buckets.touch),
         () => checkTouchSwitches(browser, srv.url, buckets.touch),
@@ -2025,6 +2551,7 @@ async function main() {
   checkBucket('mobile', buckets.mobile);
   checkBucket('touch', buckets.touch);
   checkBucket('leave', buckets.leave);
+  checkBucket('pad', buckets.pad);
   checkBucket('motion', buckets.motion);
 
   const total = (key) => Object.values(buckets).reduce((n, bucket) => n + bucket[key].length, 0);

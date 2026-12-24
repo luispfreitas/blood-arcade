@@ -132,7 +132,7 @@ for (let t = 0; t < 12000 && !gotResult; t++) {
   if (!gotGoal && total > prevTotal) { for (let k = 0; k < 24; k++) step(0); savePng('frame-goal.png'); gotGoal = true; }
   if (!gotRage && (flags() & 2) !== 0) { savePng('frame-rage.png'); gotRage = true; }
   prevTotal = total;
-  if (phase() === PHASE.RESULT) { savePng('frame-result.png'); gotResult = true; }
+  if (phase() === PHASE.RESULT) { for (let k = 0; k < 64; k++) step(0); savePng('frame-result.png'); gotResult = true; } // the prompt lights up
 }
 if (!gotResult) console.warn('capture-frames: run 1 did not reach RESULT within 12000 ticks');
 

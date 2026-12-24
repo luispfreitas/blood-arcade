@@ -71,7 +71,7 @@ test "abi constants and state size" {
     assert HALF_TICKS == 2700
     assert KICKOFF_TICKS == 75
     assert GOAL_TICKS == 120
-    assert HALF_TIME_TICKS == 180 && HALF_TIME_SKIP_AFTER == 30
+    assert HALF_TIME_TICKS == 180 && HALF_TIME_SKIP_AFTER == 30 && RESULT_SKIP_AFTER == 45
     assert RAGE_TICKS == 360 && FIRST_TO == 5 && BLOOD_MAX == 1000
     assert BLOOD_BAG_RESPAWN_TICKS == 720
     let size: u64 = std.mem.size_of<State>()
@@ -1522,6 +1522,7 @@ test "full time tie enters golden goal and next goal wins" {
     assert s.golden
     assert s.score[0] == 3 && s.score[1] == 2
     // golden flag clears on rematch (Enter) and stays cleared
+    check_result_ready(mut s)
     check_tap(mut s, BTN_START)
     assert s.phase == .Kickoff
     assert !s.golden && !s.match_over
@@ -2241,6 +2242,36 @@ test "pause freezes the simulation, clears charge, and resumes" {
     assert h.phase == .HalfTime
 }
 
+/// Waits until the result screen takes presses.
+priv fn check_result_ready(mut s: State) {
+    while s.step_in_phase < RESULT_SKIP_AFTER { check_tick(mut s, 0) }
+}
+
+test "presses meant for the match do not leave the result screen" {
+    for button in [BTN_START, BTN_SHOOT, BTN2_START, BTN_PAUSE] {
+        let s = check_play_state(114, .TwoPlayer, .Normal)
+        s.half = 2
+        s.clock = HALF_TICKS - 1
+        s.score = [2, 1]
+        check_park_players(mut s, true)
+        s.ball = Ball {}
+        check_tick(mut s, 0)
+        assert s.phase == .Result
+        // somebody still hammers the button: a press every other tick
+        while s.step_in_phase < RESULT_SKIP_AFTER {
+            let down = s.step_in_phase % 2 == 0
+            check_tick(mut s, if down { button } else { 0 })
+            assert s.phase == .Result && s.score[0] == 2 && s.score[1] == 1
+        }
+        // a button held since then is no new press
+        for _ in 0..10 { check_tick(mut s, button) }
+        assert s.phase == .Result
+        check_tick(mut s, 0)
+        check_tick(mut s, button)
+        assert s.phase == if button == BTN_PAUSE { .Title } else { .Kickoff }
+    }
+}
+
 test "result screen rematch and back to title" {
     let s = check_play_state(110, .TwoPlayer, .Brutal)
     s.phase = .Play
@@ -2252,6 +2283,7 @@ test "result screen rematch and back to title" {
     s.ball = Ball {}
     check_tick(mut s, 0)
     assert s.phase == .Result
+    check_result_ready(mut s)
     let serial0 = s.match_serial
     let seed0 = s.match_seed
     let frame_count = s.tick
@@ -2271,7 +2303,7 @@ test "result screen rematch and back to title" {
     s.phase = .Result
     s.golden = true
     s.score[0] = 4
-    check_tick(mut s, 0)
+    check_result_ready(mut s)
     check_tick(mut s, BTN_PAUSE)
     assert s.phase == .Title
     assert s.menu_item == .OnePlayer && !s.golden && s.score[0] == 0 && s.clock == 0
@@ -2281,12 +2313,12 @@ test "result screen rematch and back to title" {
     r.phase = .Result
     r.score[0] = 2
     r.score[1] = 1
-    check_tick(mut r, 0)
+    check_result_ready(mut r)
     check_tick(mut r, BTN_SHOOT)
     assert r.phase == .Kickoff && r.score[0] == 0 && r.match_serial == 1
     let r2 = state_init(112)
     r2.phase = .Result
-    check_tick(mut r2, 0)
+    check_result_ready(mut r2)
     check_tick(mut r2, BTN2_START)
     assert r2.phase == .Kickoff
     // P2 START is ignored in PLAY / GOLDEN_GOAL

@@ -7,7 +7,7 @@
  *   - allocate the frame + audio scratch buffers once via blood_alloc
  *   - fixed 60 Hz timestep on requestAnimationFrame, paced by frame-pacer.js
  *   - blit the u32 framebuffer through a single ImageData
- *   - keyboard + touch input -> ABI button mask (sent every tick, even when 0)
+ *   - keyboard, touch + gamepad input -> ABI button mask (sent every tick, even when 0)
  *   - audio transport: AudioWorklet "fbh-audio" with a ScriptProcessor fallback
  *   - pause the match and silence the page when the player leaves the window or tab
  *   - persistence (lf_arcade_football_bloody_hell_*), win-streak badge, debug hook window.__fbh
@@ -21,6 +21,7 @@
 
 import { AudioFifo } from './audio-fifo.js';
 import { FramePacer } from './frame-pacer.js';
+import { Gamepads } from './gamepad.js';
 import { layOutTouch } from './touch-layout.js';
 
 const FRAME_W = 512;
@@ -100,6 +101,8 @@ const els = {
   btnTouchStart: $('touch-start'),
   dpad: document.querySelector('.dpad'),
   masthead: document.querySelector('.masthead'),
+  base: document.querySelector('.cabinet-base'),
+  padLine: $('pad-line'),
 };
 
 /* ── Persistence (localStorage failures are swallowed: private mode still plays) ─────────── */
@@ -331,7 +334,7 @@ let localMuted = persist.muted; // fallback UI state when the core has no flags 
 let lastResult = null;
 
 let uiPaused = null;
-let uiMuted = null;
+let uiSound = '';
 let uiPhase = -1;
 let usingTouch = false; // the player's last input was a touch on the game, not a key or the mouse
 let playingByTouch = false; // in a match and using touch: the game gets the whole screen
@@ -341,6 +344,7 @@ let flashSeq = 0;
 let away = false; // the player left this window or tab
 let focusLost = false; // they left by moving the focus, so seeing the page again does not mean they are back
 let pauseDue = false; // they left and the match is not paused yet
+let used = false; // they pressed a key or touched the page, so it is in use even if it never had the focus
 
 const heldKeys = new Set();
 const keyTaps = new Set(); // keys pressed since the last tick (a tap shorter than one tick still lands once)
@@ -354,6 +358,12 @@ const dpadArrows = Array.from(document.querySelectorAll('.dpad [data-btn]'));
  * next tick, like touchTaps. The centre is kept from the press, so the pad may move on screen without changing course. */
 const dpad = { pointer: null, x: 0, y: 0, deadZone: 0, held: 0, tap: 0 };
 const flashTimers = new Map();
+const pads = new Gamepads();
+let watchPads = true; // look at the pads every frame: once at the start, and for as long as one is connected
+let padPauseDue = false; // a pad in use is gone and the match is not paused yet
+let padSilent = false; // playing by pad, but the browser wants a click or a key before it plays sound
+let wokeSound = false; // the last click or key gave it that
+let uiPads = '';
 
 /* ── Debug hook (read-only) ─────────────────────────────────────────────────────────────── */
 
@@ -422,10 +432,11 @@ function syncChrome() {
     els.btnPause.setAttribute('aria-label', state.paused ? 'Resume game' : 'Pause game');
     els.btnPause.textContent = state.paused ? 'RESUME' : 'PAUSE';
   }
-  if (els.btnMute && uiMuted !== state.muted) {
-    uiMuted = state.muted;
+  const sound = state.muted ? 'SOUND OFF' : padSilent ? 'CLICK FOR SOUND' : 'SOUND ON';
+  if (els.btnMute && uiSound !== sound) {
+    uiSound = sound;
     els.btnMute.setAttribute('aria-pressed', state.muted ? 'true' : 'false');
-    els.btnMute.textContent = state.muted ? 'SOUND OFF' : 'SOUND ON';
+    els.btnMute.textContent = sound;
   }
   if (els.btnTouchStart && uiPhase !== state.phase) {
     uiPhase = state.phase;
@@ -532,6 +543,7 @@ function observe() {
   state.frameCount = s.frameCount;
   state.paused = s.phase === PHASE.PAUSED || (s.flags & FLAG.PAUSED) !== 0;
   if (state.paused) pauseDue = false;
+  if (state.paused || !(s.flags & FLAG.IN_MATCH)) padPauseDue = false;
 
   // Mute: the core owns the state; persist whenever flags bit 0 changes.
   if (s.hasFlags) {
@@ -587,6 +599,7 @@ function keyAllowed(e) {
 }
 
 function onKeyDown(e) {
+  used = true;
   const alreadyPausing = away && (e.code === 'KeyP' || e.code === 'Escape'); // pressed just after leaving: it would resume
   comeBack();
   if (!keyAllowed(e)) return;
@@ -664,6 +677,7 @@ function clearInputs() {
   touchTaps.clear();
   releaseDpad();
   dpad.tap = 0;
+  pads.release();
   pulses.clear();
   const entries = Array.from(touchPointers.entries());
   touchPointers.clear();
@@ -691,13 +705,58 @@ function comeBack() {
 }
 
 /**
- * Adds the PAUSE press that is due after leaving. The core has no "pause" call, only this bit, which resumes a paused
- * match and leaves the result screen: so it goes out only in a phase that it pauses. The core wants a fresh press, so
- * if the last tick already had the bit (the player just resumed with P), this one goes without.
+ * Adds the PAUSE press that is due after leaving or losing a pad. The core has no "pause" call, only this bit, which
+ * resumes a paused match and leaves the result screen: so it goes out only in a phase that it pauses. The core wants a
+ * fresh press, so if the last tick already had the bit (the player just resumed with P), this one goes without.
  */
 function withPauseDue(mask) {
-  if (!pauseDue || !PAUSE_PHASES.has(state.phase)) return mask;
+  if (!(pauseDue || padPauseDue) || !PAUSE_PHASES.has(state.phase)) return mask;
   return state.masked & BIT.PAUSE ? mask & ~BIT.PAUSE : mask | BIT.PAUSE;
+}
+
+/* ── Gamepads (gamepad.js decides what they press) ─────────────────────────────────────── */
+
+const padGame = () => ({ phase: state.phase, mode: state.mode, inMatch: (state.flags & FLAG.IN_MATCH) !== 0 });
+
+/**
+ * Looks at the pads, once per display frame. Browsers also report them to a visible page without the focus, and to a
+ * frame while the player is busy elsewhere on its host page. So a pad works only while the page has the focus, or has
+ * been used without it, and it never counts as coming back.
+ */
+function readPads() {
+  if (!watchPads) return;
+  if (away || !(used || document.hasFocus())) {
+    pads.release();
+    return;
+  }
+  let list = [];
+  try { list = Array.from(navigator.getGamepads()); } catch (err) { /* a host page may forbid pads; very old browsers have none */ }
+  const game = padGame();
+  if (pads.read(list, game)) padPauseDue = game.inMatch;
+  else if (!pads.missing && !PAUSE_PHASES.has(state.phase)) padPauseDue = false; // back before the kick-off
+  watchPads = pads.connected;
+  if (!pads.pressed) return;
+  if (pads.pressed & 1) usingTouch = false; // player 2 may have a pad while player 1 plays by touch
+  if (navigator.userActivation?.hasBeenActive) audio.unlock(); // not every browser takes a pad for a user gesture
+  padSilent = !audio.unlocked;
+}
+
+/** The line under the picture that says who has which pad. */
+function showPads() {
+  const lines = pads.connected || pads.missing ? pads.describe(usingTouch) : [];
+  if (lines.length && padSilent && !state.muted) lines.push({ text: 'CLICK OR PRESS A KEY FOR SOUND', kind: 'pad-sound' });
+  const text = lines.map((line) => line.text).join('\n');
+  if (text !== uiPads) {
+    uiPads = text;
+    els.padLine.replaceChildren(...lines.map((line) => Object.assign(document.createElement('span'), { textContent: line.text })));
+    els.padLine.hidden = text === '';
+    document.documentElement.toggleAttribute('data-gamepads', text !== '');
+    fitScreen(); // an embedded page makes room for the line
+  }
+  lines.forEach(({ team, lit, kind }, i) => {
+    const look = `pad-item ${kind || ['p1', 'p2'][team] || ''}${lit ? ' is-lit' : ''}`;
+    if (els.padLine.children[i].className !== look) els.padLine.children[i].className = look;
+  });
 }
 
 function flashButton(btn) {
@@ -809,6 +868,7 @@ function fitTouchScreen() {
   const onPixel = (x) => `${Math.round(x * dpr) / dpr}px`;
   const layOut = (full) => {
     root.toggleAttribute('data-full', full); // style.css: hides the page and gives the wrap the whole screen
+    root.style.setProperty('--pad-line', `${els.base.offsetHeight}px`); // which it shares with the line about gamepads
     const pageTop = els.wrap.getBoundingClientRect().top + window.scrollY;
     const h = full ? els.wrap.clientHeight : window.innerHeight - pageTop - 8;
     return layOutTouch(els.wrap.clientWidth, h, full, (width) => crispWidth(width, width, dpr));
@@ -866,7 +926,7 @@ function fitPage() {
   // and may need a short scroll on laptops. Small / short viewports: cap the height so the screen
   // and header always fit the viewport together (legend scrolls below) and never overflow badly.
   let budget;
-  if (EMBED) budget = vh - 4;
+  if (EMBED) budget = vh - 4 - els.base.offsetHeight; // hidden, unless it has the line about gamepads
   else if (vw >= 900) budget = vh < 560 ? vh - headH - 56 : 1e6;
   else budget = vh - headH - 70;
   if (!EMBED && vh < 560 && vw > vh) budget = vh - headH - 56;
@@ -905,7 +965,8 @@ function refreshViews() {
 }
 
 function tick() {
-  const mask = withPauseDue(computeMask());
+  const keys = computeMask();
+  const mask = withPauseDue(keys | pads.mask(padGame(), keys));
   state.masked = mask;
 
   const t0 = performance.now();
@@ -983,8 +1044,10 @@ function frame(now) {
       pacer.restart();
       return;
     }
+    readPads();
     const steps = pacer.steps(now);
     for (let i = 0; i < steps && running; i++) tick();
+    showPads();
     if (steps > 0 && running) blit();
   } catch (err) {
     fatal(err);
@@ -1140,6 +1203,7 @@ function initUi() {
   // Quick chrome buttons.
   bindChip(els.btnPause, () => { pulse(BIT.PAUSE); });
   bindChip(els.btnMute, () => {
+    if (wokeSound) return; // it said CLICK FOR SOUND
     pulse(BIT.MUTE);
     if (!opt('fbh_get_flags')) toggleLocalMuted();
   });
@@ -1205,6 +1269,9 @@ function initUi() {
   }
   if (els.shell) els.shell.addEventListener('contextmenu', (e) => { if (e.target && e.target.closest && e.target.closest('#touch-controls')) e.preventDefault(); });
 
+  // Gamepads: browsers announce one at its first press, also when it was there before the page.
+  window.addEventListener('gamepadconnected', () => { watchPads = true; });
+
   // Keyboard.
   window.addEventListener('keydown', onKeyDown, { passive: false });
   window.addEventListener('keyup', onKeyUp, { passive: false });
@@ -1215,7 +1282,10 @@ function initUi() {
   window.addEventListener('focus', comeBack);
   window.addEventListener('pagehide', leave);
   window.addEventListener('pageshow', seenAgain);
-  window.addEventListener('pointerdown', comeBack, { capture: true, passive: true });
+  window.addEventListener('pointerdown', () => {
+    used = true;
+    comeBack();
+  }, { capture: true, passive: true });
 
   // Touching the game or its controls means playing by touch; moving or clicking a mouse ends that, like a key does.
   if (els.wrap) els.wrap.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') usingTouch = true; });
@@ -1227,7 +1297,11 @@ function initUi() {
 
   // Autoplay policy: only touch the AudioContext from inside a real user gesture.
   for (const type of ['pointerdown', 'keydown', 'touchstart']) {
-    window.addEventListener(type, () => { audio.unlock(); }, { capture: true, passive: true });
+    window.addEventListener(type, () => {
+      if (type !== 'touchstart') wokeSound = padSilent;
+      padSilent = false;
+      audio.unlock();
+    }, { capture: true, passive: true });
   }
 
   // Visibility: restart the pacer so returning to the tab never fast-forwards.

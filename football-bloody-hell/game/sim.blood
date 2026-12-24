@@ -527,6 +527,7 @@ priv fn paused_tick(mut s: State, pressed: u32) {
 
 priv fn result_tick(mut s: State, pressed: u32) {
     s.step_in_phase = s.step_in_phase.wrapping_add(1)
+    if s.step_in_phase <= RESULT_SKIP_AFTER { return }
     if pressed & CONFIRM_MASK != 0 {
         audio_ui(mut s, .Confirm)
         start_match(mut s)

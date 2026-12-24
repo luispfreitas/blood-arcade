@@ -16,22 +16,22 @@ python3 -m http.server 8080 --directory web
 # open http://localhost:8080/
 ```
 
-Press **Enter** on the title screen to kick off.
+Press **Enter** on the title screen to kick off, or a button on a gamepad.
 
 ---
 
 ## Controls
 
-| Action | P1 | P2 (local 2P) | Touch |
-|---|---|---|---|
-| Move | WASD or arrows | Arrow keys (in a 2P match) | D-pad, eight ways: slide the thumb between directions |
-| Shoot (hold to charge, release) | Space or J | Numpad 0 or Numpad Enter | SHOOT |
-| Pass / switch player | Z or K | Numpad 1 | PASS |
-| Slide / bite tackle | X or L | Numpad 2 | TACKLE |
-| **BLOODY HELL!** (meter full) | C or Enter | Numpad 3 | RAGE |
-| Confirm / start / skip | Enter (or SHOOT on menus) | Numpad 7 | START or SHOOT on menus |
-| Pause | P or Esc | — | Pause button |
-| Mute | M | — | Mute button |
+| Action | P1 | P2 (local 2P) | Touch | Gamepad |
+|---|---|---|---|---|
+| Move | WASD or arrows | Arrow keys (in a 2P match) | D-pad, eight ways: slide the thumb between directions | Left stick or d-pad |
+| Shoot (hold to charge, release) | Space or J | Numpad 0 or Numpad Enter | SHOOT | Right: B / Circle |
+| Pass / switch player | Z or K | Numpad 1 | PASS | Bottom: A / Cross |
+| Slide / bite tackle | X or L | Numpad 2 | TACKLE | Left: X / Square |
+| **BLOODY HELL!** (meter full) | C or Enter | Numpad 3 | RAGE | Top: Y / Triangle |
+| Confirm / start / skip | Enter (or SHOOT on menus) | Numpad 7 | START or SHOOT on menus | Bottom, or Start / Options |
+| Pause | P or Esc | — | Pause button | Start / Options |
+| Mute | M | — | Mute button | — |
 
 WASD always belongs to P1. Arrow keys belong to P1 on menus and in 1P matches; during a 2P
 match they move P2 (so after a 2P match they go back to P1/menus on the title screen). P1 can
@@ -49,8 +49,23 @@ pauses at the next kick-off, unless you are back by then. It stays paused until 
 makes no sound while you are away.
 
 During a match played by touch, the game fills the screen and the rest of the page is out of the
-way. It comes back at full time, or as soon as you use a key or the mouse. **TOUCH PAD** under the
+way. It comes back at full time, or as soon as P1 uses a key, the mouse or a gamepad. **TOUCH PAD** under the
 game shows the pad always (ON), never (OFF) or on touch devices and narrow windows (AUTO).
+
+### Gamepads
+
+Plug in a pad or pair it, before or after opening the page, and press a button. The keyboard keeps working next to it.
+
+- The buttons go by position, so on a pad with other letters it is still the bottom one that passes.
+- **One player:** every pad plays Vampire FC.
+- **Two players, two pads:** one each. The pad that was used first is P1.
+- **Two players, one pad:** the pad is P2 and P1 has the keyboard, so nobody needs the numeric keypad.
+- On the result screen the bottom button is a rematch and the right one goes back to the title. Like every other control
+  there, they wait for most of a second, so that a shot or pass at the final whistle does not skip the result.
+- The line under the game says who has which pad. In menus a pad lights up there while you press something on it.
+- If a pad in use drops out during a match, the match pauses. Plug it back in, or play on without it, and resume.
+  A second pad that comes during a match goes to the player who has none; nobody else changes sides.
+- Some browsers want a click or a key before they play sound. The sound button then says **CLICK FOR SOUND**.
 
 ## How to play
 
@@ -108,6 +123,7 @@ game shows the pad always (ON), never (OFF) or on touch devices and narrow windo
 - Touch controls beside or below the picture, whichever leaves it larger, and over the pitch only
   where there is no room for either; then they stay off the goals and the meters.
 - Even motion at any display rate: the shell spreads the 60 steps a second evenly over the frames.
+- One or two gamepads: they work from the first press, share a match with the keyboard, and can come and go.
 - Keyboard controls, mute, pause, CSS scanlines. Pauses and goes quiet by itself when you leave.
 - Follows the system "reduce motion" setting, live: no screen shake, flashes, blinking or pulsing.
 - Local storage keys `lf_arcade_football_bloody_hell_*` for win streak, best streak, wins, matches,
@@ -154,13 +170,14 @@ blood lint
 blood test
 ```
 
-### Smoke, browser, audio and pacing tests
+### Smoke, browser, audio, pacing and gamepad tests
 
 ```sh
 node scripts/smoke.mjs          # ABI, 600+ ticks, determinism, sizes, timing
-node scripts/browser-test.mjs   # headless Chromium: zero errors, rendering, input, touch layout, leaving, screenshots
+node scripts/browser-test.mjs   # headless Chromium: zero errors, rendering, input, touch layout, gamepads, leaving, screenshots
 node scripts/audio-test.mjs     # playback glitches under realistic display/device timing
 node scripts/pacing-test.mjs    # even steps per frame at the right speed, 30 to 240 Hz
+node scripts/gamepad-test.mjs   # what made-up pads press, for whom, and when they must not
 ```
 
 Screenshots from the browser test are written to `docs/screenshots/`. Deterministic
@@ -180,7 +197,7 @@ reproduce them; step timing is hardware-dependent and reported, not asserted.
 
 | measurement | result |
 |---|---|
-| wasm artifact | `web/football-bloody-hell.wasm` — **165,748 bytes raw**, **63,051 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 62,601 bytes) |
+| wasm artifact | `web/football-bloody-hell.wasm` — **165,851 bytes raw**, **63,092 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 62,641 bytes) |
 | imports / exports | **0 imports**, 25 wasm exports (20 `fbh_*` + `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`) |
 | Blood state size | 5,028-byte flat fixed-size `State` behind a checked `std.hot` handle |
 | `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.20 ms, **avg 0.240–0.252 ms** across runs, p50 0.237–0.238 ms, p95 0.272–0.409 ms, max 0.48–0.54 ms (≈4,000 fps equivalent; report-only) |
@@ -189,11 +206,12 @@ reproduce them; step timing is hardware-dependent and reported, not asserted.
 | audio cadence | 546 or 547 stereo frames every tick (32,768 Hz); 35/35 smoke checks including 541 consecutive 60-tick windows all summing to 32,768 frames within a reset epoch; muted ticks are all-zero with unchanged hashes and counts |
 | audio signal (smoke run) | nonzero on every scripted tick; peak ~20,800 of 32,767; loud peaks bend smoothly instead of clipping; mute verified byte-zero |
 | `blood check` / `blood lint` | ok / **0 findings** |
-| `blood test` (dev and `--release`) | **148 passed, 0 failed, 0 skipped** |
+| `blood test` (dev and `--release`) | **149 passed, 0 failed, 0 skipped** |
 | `scripts/smoke.mjs` | **35 passed, 0 failed, 0 warnings, 0 skipped** (zero imports, 600 scripted ticks, 900-tick determinism, scripted Practice goal reached, mute/reduced-motion/setter/pause/slice contracts, memory unchanged across 600 steps) |
-| `scripts/browser-test.mjs` | **104 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 178 total requests all same-origin (0 external) |
+| `scripts/browser-test.mjs` | **130 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 292 total requests all same-origin (0 external) |
 | `scripts/audio-test.mjs` | **12 of 12 timing cases pass**: no glitches with ordinary display/device timing or when the player leaves and comes back, latency about 40–72 ms |
 | `scripts/pacing-test.mjs` | **29 of 29 timing cases pass**: no uneven frames once settled (3 s at most) at 11 display rates from 30 to 240 Hz, with exact and 1 ms timers; game speed within 0.1% |
+| `scripts/gamepad-test.mjs` | **19 of 19 tests pass** |
 | screenshots | full-page browser captures: `docs/screenshots/title.png`, `playing.png`, `paused.png`, `mobile.png`, `mobile-playing.png` from headless Chromium at 1360×900 and 390×844 touch contexts; direct 512×288 framebuffer captures: `frame-title.png`, `frame-play.png`, `frame-goal.png`, `frame-rage.png`, `frame-result.png`, `frame-halftime.png`, `frame-bloodmoon.png` from `node scripts/capture-frames.mjs` |
 
 The wasm raw size is about 10% over the brief's rough "≤150 KB" aim (about 63 KB over the wire gzipped)
@@ -212,6 +230,7 @@ web/index.html, style.css               static shell + responsive arcade cabinet
 web/app.js                              loader, fixed-step loop, input, canvas blit, audio, storage
 web/frame-pacer.js                      how many game steps each display frame runs
 web/touch-layout.js                     where the picture and the touch controls go
+web/gamepad.js                          what the gamepads press, and for which player
 web/audio-worklet.js                    AudioWorklet stereo player
 web/audio-fifo.js                       jitter buffer between the game loop and the audio device
 web/site-adapter.js                     optional personal-site cartridge registration shim
@@ -220,6 +239,7 @@ scripts/smoke.mjs                       Node ABI/determinism/performance smoke
 scripts/browser-test.mjs                Playwright headless Chromium acceptance test
 scripts/audio-test.mjs                  playback glitch test under realistic timing
 scripts/pacing-test.mjs                 frame pacing test across display rates and timers
+scripts/gamepad-test.mjs                gamepad test with made-up pads
 scripts/capture-frames.mjs              deterministic 512x288 framebuffer PNG captures
 docs/ABI.md                             authoritative wasm ABI, phases, input bits, menu rules
 docs/SPEC.md                            build specification
@@ -301,7 +321,7 @@ harmless no-op standalone. The intended registry entry follows the existing site
 - **tagline:** `The beautiful game needs a transfusion.`
 - **best key:** `lf_arcade_football_bloody_hell_best_streak`
 - **runtime files:** `web/football-bloody-hell.wasm`, `web/app.js`, `web/audio-worklet.js`,
-  `web/audio-fifo.js`, `web/frame-pacer.js`, `web/touch-layout.js`, `web/style.css`,
+  `web/audio-fifo.js`, `web/frame-pacer.js`, `web/touch-layout.js`, `web/gamepad.js`, `web/style.css`,
   `web/index.html` (the site can embed `web/index.html` in an iframe or load the adapter, depending
   on how the host stage is structured).
 
@@ -312,7 +332,7 @@ the existing `public/shared.js` / `public/app.js` conventions.
 
 ## Tests and verification coverage
 
-- **Blood unit/integration tests (`game/game_tests.blood`, 148 tests, dev + release):** ABI
+- **Blood unit/integration tests (`game/game_tests.blood`, 149 tests, dev + release):** ABI
   constants, enum numbers and state size; reset/start-match/rematch determinism and seed
   sensitivity; mute hash-invariance and zero audio; 60-tick audio cadence / no clipping; tuning,
   shared beat, smooth loud peaks and spare voices; sounds pan to the side they happen on, hits and the
@@ -371,6 +391,10 @@ the existing `public/shared.js` / `public/app.js` conventions.
   30 to 240 Hz, with 0.05 ms jitter and with a timer rounded to 1 ms, each from 25 starting moments.
   Checks that the steps per frame are even and the speed is right, that a display that changes rate
   stays close to real time, and that missed frames, stalls and a hidden tab cause no fast-forward.
+- **`scripts/gamepad-test.mjs`:** gives `web/gamepad.js` made-up pads and reads what they press tick by tick:
+  buttons per phase and player, held buttons when a menu opens or closes, the stick's directions and dead zone
+  without flicker at their edges, presses shorter than a tick, who gets which pad, and pads that drop out, come back,
+  have an unknown layout or send odd values.
 - **`scripts/browser-test.mjs`:** headless Chromium against a real static server. Verified page
   ready state, 512×288 canvas non-blankness and pixel changes, debug hook, Numpad5 unmapped,
   Enter/touch-SHOOT start, KICKOFF→PLAY, keyboard input advancing frames, P pause (phase 6, clock
@@ -387,6 +411,9 @@ the existing `public/shared.js` / `public/app.js` conventions.
   What reaches the speakers is silent meanwhile, and mute stays as it was. The page's own controls, full
   screen and turning the phone do not pause, nor does a match played by touch in an iframe that never had
   the focus. Page hide, a touch page's hidden tab and keys that arrive just after leaving are sent by hand.
+  Gamepads are made up as well: `navigator.getGamepads` is replaced, and the game behind it is real. One and two pads
+  play from the title to the result and back, a pad drops out in play and during a goal, and pads do nothing while the
+  page has no focus. Without a pad the page looks for one once and shows nothing about pads.
 - **Independent adversarial verification (DeepSeek Flash Max agents, scratch only, no repo
   edits):** a design/ABI review before implementation; a technical verifier that ran 239 custom
   ABI checks, 104,000 ABI fuzz ticks (all phases, goals, rematches, pause, mute, rage), 200,000
@@ -426,9 +453,17 @@ the existing `public/shared.js` / `public/app.js` conventions.
 - **Kickoff order:** Vampire FC kicks off the first half and a Blood Moon golden goal; Plasma FC
   kicks off the second half. In 1,000 2P matches for each of four bots playing against themselves,
   P1 won 49–52% (give or take 3 points); no human 2P fairness trial was run.
-- **2P on touch is not supported:** the touch pad is P1-only and 2P needs a keyboard (Numpad).
+- **2P on touch alone is not supported:** the touch pad is P1-only, and P2 needs a gamepad or a keyboard (Numpad).
   The title menu still allows selecting 2P on a touch-only device (the mode is playable only with
-  a keyboard attached). No gamepad input is implemented.
+  a keyboard or a gamepad attached; with one gamepad P1 plays by touch and P2 on the pad).
+- **Gamepads were tested without a real one:** only with made-up pads in headless Chromium 159, not in Firefox or
+  Safari. How the stick feels has not been tried by hand.
+- **Gamepad layouts:** only pads that the browser reports with the "standard" layout work. For any other the page says
+  so and the pad presses nothing. There is no way to change the buttons, no rumble and no mute on the pad.
+- **The game's own screens name only keys:** the title, pause, half-time and result screens are drawn in the core and
+  do not mention gamepads. The page and the help under it do.
+- **Two pads and the browser:** Firefox shows a pad only after a press on it, so press a button on both before starting
+  a match for two.
 - **Idle 2P:** in a 2P match, both active outfield players are human; if both sit idle the AI
   teammates/keepers do not take over, so a 0–0 can drift into an untimed golden goal. In 1P the
   active player is human and the rest is AI. Golden goal itself has no time cap by design.

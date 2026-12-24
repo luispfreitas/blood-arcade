@@ -1635,7 +1635,13 @@ priv fn draw_result_overlay(mut frame: [u32], s: State) {
     let x = draw_stat(mut frame, 121, 148, "SHOTS ", s.stat_shots)
     x = draw_stat(mut frame, x, 148, "  TACKLES ", s.stat_tackles)
     draw_stat(mut frame, x, 148, "  SAVES ", s.stat_saves)
-    let col = if blink(s.decor_tick(), 16) { COL_GOLD } else { COL_AMBER }
+    let col = if s.step_in_phase <= RESULT_SKIP_AFTER {
+        COL_BONE_DIM
+    } else if blink(s.decor_tick(), 16) {
+        COL_GOLD
+    } else {
+        COL_AMBER
+    }
     draw_text_outline_c(mut frame, 256, 172, "ENTER / SHOOT: REMATCH", col, COL_BLACK, 2)
     draw_text_c(mut frame, 256, 196, "P / ESC / PAUSE: BACK TO TITLE", COL_BONE_DIM, 1)
     draw_sound_status(mut frame, s, 210)
