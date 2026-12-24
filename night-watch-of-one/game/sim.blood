@@ -1,0 +1,544 @@
+/// One watch of the night, tick by tick: the player, the earlier selves, the creatures and the heart.
+namespace night_watch_of_one
+
+// ---------------------------------------------------------------------------
+// Whole-number geometry
+// ---------------------------------------------------------------------------
+
+priv fn isqrt(n: u32) -> u32 {
+    let rest = n
+    let root: u32 = 0
+    let bit: u32 = 1u32 << 30
+    while bit > rest { bit = bit >> 2 }
+    while bit != 0 {
+        if rest >= root + bit {
+            rest -= root + bit
+            root = (root >> 1) + bit
+        } else {
+            root = root >> 1
+        }
+        bit = bit >> 2
+    }
+    root
+}
+
+/// The length of a way, in 1/16 of a pixel.
+priv fn far(dx: i32, dy: i32) -> i32 {
+    let x = dx >> 4
+    let y = dy >> 4
+    isqrt((x * x + y * y).to_u32()).to_i32()
+}
+
+/// The direction of a way as a vector 256 long. No way at all points down.
+priv fn toward(dx: i32, dy: i32) -> (i32, i32) {
+    let d = far(dx, dy) * 16
+    if d == 0 { return (0, 256) }
+    (dx * 256 / d, dy * 256 / d)
+}
+
+/// A step from one place to another, and whether it arrives.
+priv fn walk_to(x: i32, y: i32, to_x: i32, to_y: i32, speed: i32) -> (i32, i32, bool) {
+    let d = far(to_x - x, to_y - y) * 16
+    if d <= speed { return (to_x, to_y, true) }
+    (x + (to_x - x) * speed / d, y + (to_y - y) * speed / d, false)
+}
+
+priv fn fall_to_zero(mut n: u32) { if n > 0 { n -= 1 } }
+
+priv fn tell(mut w: World, what: Happening, x: i32, y: i32, who: u32) {
+    if w.event_count >= EVENTS { return }
+    w.events[w.event_count] = Event { what, x, y, who }
+    w.event_count += 1
+}
+
+// ---------------------------------------------------------------------------
+// The watch
+// ---------------------------------------------------------------------------
+
+/// Where watch `i` begins: round the heart, so that no two selves stand on each other.
+priv fn post(i: u32) -> (i32, i32) {
+    let k = (i * 5 + 4) % 16
+    (HEART_X * ONE + DIR_X[k] * 24, HEART_Y * ONE + DIR_Y[k] * 24)
+}
+
+priv fn begin_watch(mut w: World, night: u32, watch: u32) {
+    w = World { watch }
+    make_night(mut w, night)
+    for i in 0..=watch {
+        let (x, y) = post(i)
+        w.fighters[i] = Fighter { x, y }
+    }
+}
+
+/// Plays one tick with these buttons held and writes down what the player did.
+priv fn tick(mut w: World, mut t: Tape, buttons: u32) {
+    w.event_count = 0
+    if buttons & BTN_LEAVE != 0 && w.stopped > 0 { w.is_gone = true }
+    enter_packs(mut w)
+    for i in 0..BEASTS { move_beast(mut w, i) }
+    for i in 0..w.watch { move_echo(mut w, t, i) }
+    let act = move_player(mut w, if w.is_gone { 0 } else { buttons & PLAY_BUTTONS })
+    for i in 0..w.watch { let _ = cut(mut w, i) }
+    let has_hit = cut(mut w, w.watch)
+    let me = w.fighters[w.watch]
+    let at = spot(w.watch, w.tick)
+    t.buttons[at] = if w.is_gone { BTN_LEAVE.to_u8() } else { (buttons & PLAY_BUTTONS).to_u8() }
+    t.x[at] = me.x
+    t.y[at] = me.y
+    t.acts[at] = act
+    if has_hit { t.acts[spot(w.watch, me.struck_at)] |= ACT_HIT }
+    w.held = buttons
+    w.tick += 1
+    if w.blood == 0 && w.stopped == 0 {
+        w.stopped = w.tick
+        tell(mut w, .Stopped, HEART_X * ONE, HEART_Y * ONE, 0)
+    }
+    if w.tick == WATCH_TICKS && w.stopped == 0 { tell(mut w, .Dawn, HEART_X * ONE, HEART_Y * ONE, 0) }
+}
+
+// ---------------------------------------------------------------------------
+// Creatures
+// ---------------------------------------------------------------------------
+
+priv fn enter_packs(mut w: World) {
+    for i in 0..w.pack_count {
+        let p = w.packs[i]
+        if p.enters != w.tick { continue }
+        let x = GATE_X[p.gate] * ONE
+        let y = GATE_Y[p.gate] * ONE
+        let (ux, uy) = toward(HEART_X * ONE - x, HEART_Y * ONE - y)
+        for k in 0..p.count {
+            // Leeches come abreast, in two loose rows, and end up all round their side of the heart.
+            let side = k.to_i32() * 2 + 1 - p.count.to_i32()
+            let back = (k % 2).to_i32() * 9
+            let place = (GATE_DIR[p.gate] + side + 16).to_u32() % 16
+            let round = if p.kind is .Ghoul { HEART_R + 4 } else { HEART_R }
+            enter(mut w, Beast {
+                kind: p.kind,
+                mood: .Walk,
+                x: x - uy * side * 5 - ux * back,
+                y: y + ux * side * 5 - uy * back,
+                via_x: HEART_X * ONE - ux * SPREAD_R - uy * side * 5,
+                via_y: HEART_Y * ONE - uy * SPREAD_R + ux * side * 5,
+                to_x: HEART_X * ONE + DIR_X[place] * round,
+                to_y: HEART_Y * ONE + DIR_Y[place] * round,
+                hp: match p.kind {
+                    .Leech => 1,
+                    .Hound => HOUND_HP,
+                    .Ghoul => GHOUL_HP,
+                },
+                pack: i,
+            })
+        }
+    }
+}
+
+priv fn enter(mut w: World, beast: Beast) {
+    for i in 0..BEASTS {
+        if w.beasts[i].mood is .Gone {
+            w.beasts[i] = beast
+            return
+        }
+    }
+    w.lost += 1
+}
+
+priv fn move_beast(mut w: World, i: u32) {
+    let b = w.beasts[i]
+    if b.mood is .Gone { return }
+    match b.kind {
+        .Leech => move_leech(mut w, mut b),
+        .Hound => move_hound(mut w, mut b),
+        .Ghoul => move_ghoul(mut w, mut b),
+    }
+    w.beasts[i] = b
+}
+
+priv fn move_leech(mut w: World, mut b: Beast) {
+    if b.mood is .Drink {
+        drink(mut w, b.pack, 1)
+        b.timer -= 1
+        if b.timer == 0 {
+            b.mood = .Gone
+            tell(mut w, .Full, b.x, b.y, 0)
+        }
+        return
+    }
+    let (x, y, there) = if b.has_spread {
+        walk_to(b.x, b.y, b.to_x, b.to_y, LEECH)
+    } else {
+        walk_to(b.x, b.y, b.via_x, b.via_y, LEECH)
+    }
+    b.x = x
+    b.y = y
+    if !there { return }
+    if b.has_spread {
+        b.mood = .Drink
+        b.timer = DRINK_TICKS
+        drink(mut w, b.pack, BITE)
+        tell(mut w, .Latch, x, y, 0)
+    }
+    b.has_spread = true
+}
+
+priv fn move_ghoul(mut w: World, mut b: Beast) {
+    if b.mood is .Drink {
+        drink(mut w, b.pack, GHOUL_DRINKS)
+        return
+    }
+    let (x, y, there) = walk_to(b.x, b.y, b.to_x, b.to_y, GHOUL)
+    b.x = x
+    b.y = y
+    if !there { return }
+    b.mood = .Drink
+    tell(mut w, .Latch, x, y, 1)
+}
+
+priv fn drink(mut w: World, pack: u32, sip: u32) {
+    w.blood -= std.num.min(sip, w.blood)
+    w.drunk[pack] += sip
+}
+
+/// The fighter a hound hunts: the nearest one on its feet.
+priv fn nearest_fighter(w: World, x: i32, y: i32) -> Option<u32> {
+    let best: Option<u32> = .None
+    let best_d: i32 = 1000000
+    for i in 0..=w.watch {
+        let f = w.fighters[i]
+        if f.down > 0 { continue }
+        let d = far(f.x - x, f.y - y)
+        if d < best_d {
+            best = .Some(i)
+            best_d = d
+        }
+    }
+    best
+}
+
+priv fn move_hound(mut w: World, mut b: Beast) {
+    if b.timer > 0 { b.timer -= 1 }
+    match b.mood {
+        .Walk | .Drink => prowl(mut w, mut b),
+        .Crouch => {
+            // It follows its prey with its eyes until just before it leaps. That is the moment to get out of the way.
+            if b.timer > LOCKED_TICKS { look_at_prey(w, mut b) }
+            if b.timer == 0 {
+                b.mood = .Leap
+                b.timer = LEAP_TICKS
+                tell(mut w, .Leap, b.x, b.y, 0)
+            }
+        }
+        .Leap => {
+            drift(mut b, LEAP)
+            for i in 0..=w.watch {
+                let f = w.fighters[i]
+                if f.down > 0 || f.safe > 0 || f.dash > 0 { continue }
+                if far(f.x - b.x, f.y - b.y) <= BITE_REACH * 16 { knock_down(mut w, i) }
+            }
+            if b.timer == 0 {
+                b.mood = .Rest
+                b.timer = LEAP_REST
+            }
+        }
+        .Stagger => {
+            drift(mut b, STAGGER)
+            if b.timer == 0 { b.mood = .Walk }
+        }
+        .Rest => if b.timer == 0 { b.mood = .Walk },
+        .Gone => {}
+    }
+}
+
+priv fn look_at_prey(w: World, mut b: Beast) {
+    let .Some(i) = nearest_fighter(w, b.x, b.y) else { return }
+    let (ux, uy) = toward(w.fighters[i].x - b.x, w.fighters[i].y - b.y)
+    b.to_x = ux
+    b.to_y = uy
+}
+
+/// Moves a hound along the direction it is set on, inside the arena.
+priv fn drift(mut b: Beast, speed: i32) {
+    b.x = std.num.clamp(b.x + b.to_x * speed / 256, 0, W * ONE)
+    b.y = std.num.clamp(b.y + b.to_y * speed / 256, TOP * ONE, H * ONE)
+}
+
+priv fn prowl(mut w: World, mut b: Beast) {
+    if nearest_fighter(w, b.x, b.y) is .Some(i) {
+        let f = w.fighters[i]
+        b.mood = .Walk
+        if far(f.x - b.x, f.y - b.y) <= CROUCH_RANGE * 16 {
+            b.mood = .Crouch
+            b.timer = CROUCH_TICKS
+            look_at_prey(w, mut b)
+            tell(mut w, .Crouch, b.x, b.y, i)
+            return
+        }
+        let (x, y, _) = walk_to(b.x, b.y, f.x, f.y, HOUND)
+        b.x = x
+        b.y = y
+        return
+    }
+    // Nobody is standing: now the heart is easy prey.
+    if far(b.x - HEART_X * ONE, b.y - HEART_Y * ONE) <= (HEART_R + 2) * 16 {
+        b.mood = .Drink
+        drink(mut w, b.pack, HOUND_DRINKS)
+    } else {
+        let (x, y, _) = walk_to(b.x, b.y, HEART_X * ONE, HEART_Y * ONE, HOUND)
+        b.x = x
+        b.y = y
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fighters
+// ---------------------------------------------------------------------------
+
+priv fn knock_down(mut w: World, i: u32) {
+    let f = w.fighters[i]
+    f.down = DOWN_TICKS
+    f.strike = 0
+    f.dash = 0
+    f.wants_strike = 0
+    f.wants_dash = 0
+    f.is_lost = i < w.watch
+    f.falls += 1
+    w.fighters[i] = f
+    tell(mut w, .Fall, f.x, f.y, i)
+}
+
+/// Lies there until its time is up, or until a friend comes to its side.
+priv fn lie_down(mut w: World, i: u32, mut f: Fighter) {
+    f.down -= 1
+    let is_lifted = f.down + DOWN_LEAST <= DOWN_TICKS && has_friend_near(w, i)
+    if f.down == 0 || is_lifted {
+        f.down = 0
+        f.safe = SAFE_TICKS
+        tell(mut w, if is_lifted { .Lift } else { .Rise }, f.x, f.y, i)
+    }
+}
+
+priv fn has_friend_near(w: World, i: u32) -> bool {
+    for k in 0..=w.watch {
+        if k == i || w.fighters[k].down > 0 { continue }
+        if far(w.fighters[k].x - w.fighters[i].x, w.fighters[k].y - w.fighters[i].y) <= LIFT_REACH * 16 { return true }
+    }
+    false
+}
+
+priv fn grow_older(mut f: Fighter) {
+    fall_to_zero(mut f.strike)
+    fall_to_zero(mut f.rest)
+    fall_to_zero(mut f.dash)
+    fall_to_zero(mut f.dash_rest)
+    fall_to_zero(mut f.wants_strike)
+    fall_to_zero(mut f.wants_dash)
+    fall_to_zero(mut f.safe)
+}
+
+/// The direction that the buttons give, as a vector 256 long, or nothing.
+priv fn way_of(buttons: u32) -> Option<(i32, i32)> {
+    let x: i32 = (if buttons & BTN_RIGHT != 0 { 1 } else { 0 }) - (if buttons & BTN_LEFT != 0 { 1 } else { 0 })
+    let y: i32 = (if buttons & BTN_DOWN != 0 { 1 } else { 0 }) - (if buttons & BTN_UP != 0 { 1 } else { 0 })
+    if x == 0 && y == 0 { return .None }
+    if x != 0 && y != 0 { return .Some((x * 181, y * 181)) }
+    .Some((x * 256, y * 256))
+}
+
+/// Moves the player and says what they did, for the tape.
+priv fn move_player(mut w: World, buttons: u32) -> u8 {
+    let i = w.watch
+    let f = w.fighters[i]
+    grow_older(mut f)
+    if w.is_gone || f.down > 0 {
+        if f.down > 0 { lie_down(mut w, i, mut f) }
+        w.fighters[i] = f
+        return if w.is_gone { ACT_GONE } else { ACT_DOWN }
+    }
+    let act: u8 = 0
+    let fresh = buttons & ~w.held
+    if fresh & BTN_STRIKE != 0 { f.wants_strike = EARLY_TICKS }
+    if fresh & BTN_DASH != 0 { f.wants_dash = EARLY_TICKS }
+    let way = way_of(buttons)
+    if way is .Some(to) && f.dash == 0 {
+        f.face_x = to.0
+        f.face_y = to.1
+    }
+    if f.wants_dash > 0 && f.dash_rest == 0 {
+        act |= ACT_DASH
+        start_dash(mut w, i, mut f)
+    }
+    if f.dash > 0 {
+        f.x += f.face_x * DASH / 256
+        f.y += f.face_y * DASH / 256
+    } else if way is .Some(to) {
+        f.x += to.0 * WALK / 256
+        f.y += to.1 * WALK / 256
+    }
+    keep_inside(mut f)
+    if f.wants_strike > 0 && f.rest == 0 {
+        act |= ACT_STRIKE
+        let prey = nearest_beast(w, f, REACH + AIM_EXTRA)
+        strike(mut w, i, mut f, prey)
+    }
+    w.fighters[i] = f
+    act
+}
+
+priv fn start_dash(mut w: World, i: u32, mut f: Fighter) {
+    f.wants_dash = 0
+    f.dash = DASH_TICKS
+    f.dash_rest = DASH_REST
+    tell(mut w, .Dash, f.x, f.y, i)
+}
+
+/// The arena has walls, and the heart stands in the middle of it.
+priv fn keep_inside(mut f: Fighter) {
+    f.x = std.num.clamp(f.x, 7 * ONE, (W - 7) * ONE)
+    f.y = std.num.clamp(f.y, (TOP + 12) * ONE, (BOTTOM - 3) * ONE)
+    let dx = f.x - HEART_X * ONE
+    let dy = f.y - HEART_Y * ONE
+    if far(dx, dy) < HEART_R * 16 {
+        let (ux, uy) = toward(dx, dy)
+        f.x = HEART_X * ONE + ux * HEART_R
+        f.y = HEART_Y * ONE + uy * HEART_R
+    }
+}
+
+/// The nearest creature within `reach` pixels.
+priv fn nearest_beast(w: World, f: Fighter, reach: i32) -> Option<u32> {
+    let best: Option<u32> = .None
+    let best_d = reach * 16 + 1
+    for i in 0..BEASTS {
+        let b = w.beasts[i]
+        if b.mood is .Gone { continue }
+        let d = far(b.x - f.x, b.y - f.y)
+        if d < best_d {
+            best = .Some(i)
+            best_d = d
+        }
+    }
+    best
+}
+
+/// Starts a strike, turned to what it is meant for.
+priv fn strike(mut w: World, i: u32, mut f: Fighter, prey: Option<u32>) {
+    if prey is .Some(k) {
+        let (ux, uy) = toward(w.beasts[k].x - f.x, w.beasts[k].y - f.y)
+        f.face_x = ux
+        f.face_y = uy
+    }
+    f.wants_strike = 0
+    f.strike = STRIKE_TICKS
+    f.rest = STRIKE_REST
+    f.struck_at = w.tick
+    for b in mut w.beasts { b.struck_by &= ~(1u32 << i) }
+    tell(mut w, .Swing, f.x, f.y, i)
+}
+
+/// An earlier self walks where it walked and strikes when it struck. What it struck may be gone, or may have come
+/// from elsewhere, so it turns to whatever is near, and holds a strike back for a moment if there is nothing.
+priv fn move_echo(mut w: World, t: Tape, i: u32) {
+    let f = w.fighters[i]
+    grow_older(mut f)
+    if f.down > 0 {
+        lie_down(mut w, i, mut f)
+        w.fighters[i] = f
+        return
+    }
+    let at = spot(i, w.tick)
+    let act = t.acts[at]
+    let (x, y, there) = if f.is_lost {
+        walk_to(f.x, f.y, t.x[at], t.y[at], CATCH_UP)
+    } else {
+        (t.x[at], t.y[at], true)
+    }
+    if there { f.is_lost = false }
+    if x != f.x || y != f.y {
+        let (ux, uy) = toward(x - f.x, y - f.y)
+        f.face_x = ux
+        f.face_y = uy
+    }
+    f.x = x
+    f.y = y
+    if act & ACT_DASH != 0 { start_dash(mut w, i, mut f) }
+    // A blow into thin air is not worth waiting for: striking all the time must not turn a self into a wall.
+    if act & ACT_STRIKE != 0 { f.wants_strike = if act & ACT_HIT != 0 { RAISED_TICKS } else { 1 } }
+    // Where it once lay it now stands, thanks to the present: there it strikes at whatever comes near.
+    if act & ACT_DOWN != 0 { f.wants_strike = std.num.max(f.wants_strike, 1) }
+    if f.wants_strike > 0 && f.rest == 0 {
+        let prey = nearest_beast(w, f, REACH + ECHO_AIM_EXTRA)
+        if prey is .Some(_) { strike(mut w, i, mut f, prey) }
+    }
+    w.fighters[i] = f
+}
+
+/// Lets a strike under way hit everything in front of it, each creature once. Returns whether it hit anything.
+priv fn cut(mut w: World, i: u32) -> bool {
+    let f = w.fighters[i]
+    if f.strike == 0 { return false }
+    let has_hit = false
+    let reach = REACH + (if i < w.watch { ECHO_AIM_EXTRA } else { AIM_EXTRA })
+    for k in 0..BEASTS {
+        let b = w.beasts[k]
+        if b.mood is .Gone || (b.struck_by >> i) & 1 != 0 { continue }
+        let dx = b.x - f.x
+        let dy = b.y - f.y
+        let d = far(dx, dy)
+        if d > reach * 16 || (dx >> 4) * f.face_x + (dy >> 4) * f.face_y < d * ARC { continue }
+        has_hit = true
+        b.struck_by |= 1u32 << i
+        b.hp -= 1
+        if b.hp == 0 {
+            b.mood = .Gone
+            w.fighters[i].kills += 1
+            tell(mut w, .Kill, b.x, b.y, i)
+        } else if b.kind is .Ghoul {
+            let (ux, uy) = toward(dx, dy)
+            if b.mood is .Walk {
+                b.x += ux * GHOUL_PUSH / 256
+                b.y += uy * GHOUL_PUSH / 256
+            }
+            tell(mut w, .Hit, b.x, b.y, i)
+        } else {
+            let (ux, uy) = toward(dx, dy)
+            b.mood = .Stagger
+            b.timer = STAGGER_TICKS
+            b.to_x = ux
+            b.to_y = uy
+            tell(mut w, .Hit, b.x, b.y, i)
+        }
+        w.beasts[k] = b
+    }
+    has_hit
+}
+
+// ---------------------------------------------------------------------------
+// The state in one number
+// ---------------------------------------------------------------------------
+
+@overflow(wrap)
+priv fn mix_in(h: u64, word: u32) -> u64 {
+    let x = (h ^ word.to_u64()) * 0x100000001b3
+    x ^ (x >> 29)
+}
+
+/// Sums up everything the rules know. Two watches that end the same way went the same way.
+priv fn world_hash(w: World) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for n in [w.tick, w.watch, w.blood, w.stopped, w.held, w.lost, if w.is_gone { 1 } else { 0 }] { h = mix_in(h, n) }
+    for i in 0..=w.watch {
+        let f = w.fighters[i]
+        for n in [f.x, f.y, f.face_x, f.face_y] { h = mix_in(h, n.to_u32()) }
+        for n in [f.strike, f.rest, f.dash, f.dash_rest, f.wants_strike, f.wants_dash, f.down, f.safe, f.kills, f.falls] {
+            h = mix_in(h, n)
+        }
+        h = mix_in(h, if f.is_lost { 1 } else { 0 })
+    }
+    for b in w.beasts {
+        if b.mood is .Gone { continue }
+        for n in [b.x, b.y, b.to_x, b.to_y] { h = mix_in(h, n.to_u32()) }
+        for n in [b.kind.id(), b.mood.id(), b.timer, b.hp, b.pack, b.struck_by] { h = mix_in(h, n) }
+    }
+    for n in w.drunk { h = mix_in(h, n) }
+    h
+}

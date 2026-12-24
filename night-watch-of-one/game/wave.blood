@@ -1,0 +1,86 @@
+/// Tonight's creatures: which packs come, when and through which gate. The same seed always gives the same night.
+namespace night_watch_of_one
+
+// The eight gates, clockwise from the right: where creatures appear, in pixels.
+priv const GATE_X: [i32; 8] = [394, 392, 192, -8, -10, -8, 192, 392]
+priv const GATE_Y: [i32; 8] = [110, 206, 212, 206, 110, 14, 8, 14]
+// The one of the sixteen directions below that leads from the heart to each gate.
+priv const GATE_DIR: [i32; 8] = [0, 1, 4, 7, 8, 9, 12, 15]
+
+// Sixteen directions, clockwise from the right.
+priv const DIR_X: [i32; 16] = [256, 237, 181, 98, 0, -98, -181, -237, -256, -237, -181, -98, 0, 98, 181, 237]
+priv const DIR_Y: [i32; 16] = [0, 98, 181, 237, 256, 237, 181, 98, 0, -98, -181, -237, -256, -237, -181, -98]
+
+/// The night comes in beats: when a beat's leeches reach the heart, and through how many gates they come.
+priv const BEATS: u32 = 8
+priv const BEAT_LANDS: [u32; 8] = [380, 560, 740, 920, 1090, 1250, 1410, 1560]
+priv const BEAT_PACKS: [u32; 8] = [3, 2, 4, 3, 4, 3, 4, 5]
+/// Ticks by which the packs of one beat may land apart.
+priv const BEAT_LOOSE: u32 = 50
+
+/// When hounds come in, and how many.
+priv const HUNTS: u32 = 6
+priv const HUNT_ENTERS: [u32; 6] = [330, 600, 840, 1060, 1240, 1420]
+priv const HUNT_COUNT: [u32; 6] = [1, 1, 2, 2, 2, 3]
+
+/// When the ghoul reaches the heart.
+priv const GHOUL_LANDS: u32 = 1360
+
+@overflow(wrap)
+priv fn rng_step(x: u32) -> u32 {
+    let a = if x == 0 { 0x9e3779b9 } else { x }
+    let b = a ^ (a << 13)
+    let c = b ^ (b >> 17)
+    c ^ (c << 5)
+}
+
+/// The next random number below `n`.
+priv fn roll(mut rng: u32, n: u32) -> u32 {
+    rng = rng_step(rng)
+    (rng >> 7) % n
+}
+
+@overflow(wrap)
+priv fn seed_of(night: u32) -> u32 { rng_step((night + 1) * 2654435761 ^ 0x5bd1e995) }
+
+/// Ticks from a gate to the heart at a speed.
+priv fn ticks_from(gate: u32, speed: i32) -> u32 {
+    let d = far(GATE_X[gate] * ONE - HEART_X * ONE, GATE_Y[gate] * ONE - HEART_Y * ONE) - HEART_R * 16
+    (d * 16 / speed).to_u32()
+}
+
+priv fn add_pack(mut w: World, pack: Pack) {
+    if w.pack_count >= PACKS { return }
+    w.packs[w.pack_count] = pack
+    w.pack_count += 1
+}
+
+priv fn make_night(mut w: World, night: u32) {
+    let rng = seed_of(night)
+    w.pack_count = 0
+    let last: u32 = 99
+    for beat in 0..BEATS {
+        let used: u32 = 0
+        let packs: u32 = 0
+        while packs < BEAT_PACKS[beat] {
+            let gate = roll(mut rng, 8)
+            // Every pack of a beat has its own gate, and a beat never opens where the last one ended.
+            if (used >> gate) & 1 != 0 || (packs == 0 && gate == last) { continue }
+            used |= 1u32 << gate
+            last = gate
+            let lands = BEAT_LANDS[beat] + roll(mut rng, BEAT_LOOSE)
+            let count = 4 + roll(mut rng, 3)
+            add_pack(mut w, Pack { enters: lands - ticks_from(gate, LEECH), lands, gate, kind: .Leech, count })
+            packs += 1
+        }
+    }
+    for hunt in 0..HUNTS {
+        for _ in 0..HUNT_COUNT[hunt] {
+            let enters = HUNT_ENTERS[hunt] + roll(mut rng, 40)
+            add_pack(mut w, Pack { enters, lands: enters, gate: roll(mut rng, 8), kind: .Hound, count: 1 })
+        }
+    }
+    let gate = roll(mut rng, 8)
+    let lands = GHOUL_LANDS + roll(mut rng, 80)
+    add_pack(mut w, Pack { enters: lands - ticks_from(gate, GHOUL), lands, gate, kind: .Ghoul, count: 1 })
+}

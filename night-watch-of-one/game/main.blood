@@ -1,0 +1,49 @@
+/// Night Watch of One: what the page and the scripts may call.
+namespace night_watch_of_one
+
+@export("nwo_create")
+pub fn nwo_create() -> u64 { std.hot.box_new(new_state()) }
+
+/// Lets a made-up player (see `bot.blood`) fight watch `watch` of a night, after the watches before it.
+@export("nwo_try")
+pub fn nwo_try(handle: u64, night: u32, watch: u32, player: u32, seed: u32) -> u32 {
+    if watch >= WATCHES { return 0 }
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        s.night = night
+        open_watch(mut s, watch)
+        bot_watch(mut s, Player.from_id(player), seed)
+        1
+    })
+}
+
+/// One number about the watch. In order: tick, watch, blood, tick in which the heart stopped, creatures left out,
+/// packs. From 10: kills of each fighter. From 20: falls of each fighter. From 100: blood that each pack drank.
+/// From 200: how many creatures each pack has.
+@export("nwo_world")
+pub fn nwo_world(handle: u64, what: u32) -> i32 {
+    std.hot.with_box<State, i32>(handle, |s: State| -> i32 {
+        let n = match what {
+            0 => s.w.tick,
+            1 => s.w.watch,
+            2 => s.w.blood,
+            3 => s.w.stopped,
+            4 => s.w.lost,
+            5 => s.w.pack_count,
+            i if i >= 10 && i < 16 => s.w.fighters[i - 10].kills,
+            i if i >= 20 && i < 26 => s.w.fighters[i - 20].falls,
+            i if i >= 100 && i < 140 => s.w.drunk[i - 100],
+            i if i >= 200 && i < 240 => s.w.packs[i - 200].count,
+            _ => 0,
+        }
+        n.to_i32()
+    })
+}
+
+@export("nwo_hash")
+pub fn nwo_hash(handle: u64) -> u64 {
+    std.hot.with_box<State, u64>(handle, |s: State| -> u64 { world_hash(s.w) })
+}
+
+/// Keep-alive root for the cdylib export set.
+@export("nwo_root")
+pub fn nwo_root(x: u64) -> u64 { x }

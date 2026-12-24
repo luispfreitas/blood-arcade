@@ -1,0 +1,257 @@
+/// The rules in numbers, and the records of the simulation. Every number here is part of the rules: after changing
+/// one, raise RULES in `link.blood`, or old links will play out differently.
+///
+/// The simulation uses whole numbers only. Places and speeds are in 1/256 of a pixel, directions are vectors
+/// 256 long, and distances are compared in 1/16 of a pixel, so that squares fit.
+namespace night_watch_of_one
+
+/// The picture, in pixels.
+priv const W: i32 = 384
+priv const H: i32 = 216
+priv const PIXELS: u64 = 82944
+/// The arena lies between the meters above and the night's timeline below.
+priv const TOP: i32 = 18
+priv const BOTTOM: i32 = 202
+
+/// One pixel.
+priv const ONE: i32 = 256
+
+priv const WATCHES: u32 = 6
+/// Thirty seconds at 60 Hz.
+priv const WATCH_TICKS: u32 = 1800
+/// Watches in one night's recording buffers: WATCHES * WATCH_TICKS.
+priv const TAPE_TICKS: u64 = 10800
+
+priv const HEART_X: i32 = 192
+priv const HEART_Y: i32 = 110
+/// Nobody walks closer to the middle of the heart than this, in pixels, and leeches bite from here.
+priv const HEART_R: i32 = 13
+/// The heart's blood. A leech takes a bite when it lands and then one per tick, until it is full and drops off.
+priv const BLOOD_MAX: u32 = 1800
+priv const BITE: u32 = 60
+priv const DRINK_TICKS: u32 = 120
+/// What a pack may drink and still count as held.
+priv const SPILL: u32 = 150
+/// A hound drinks this much per tick, once nobody is left standing to hunt.
+priv const HOUND_DRINKS: u32 = 3
+
+// Fighters.
+priv const WALK: i32 = 384
+priv const REACH: i32 = 17
+/// How far past its reach a strike looks for something to turn to.
+priv const AIM_EXTRA: i32 = 5
+/// How narrow a strike is: the least cosine, times 256, between it and what it hits.
+priv const ARC: i32 = 110
+priv const STRIKE_TICKS: u32 = 5
+priv const STRIKE_REST: u32 = 24
+priv const DASH: i32 = 1400
+priv const DASH_TICKS: u32 = 8
+priv const DASH_REST: u32 = 54
+/// How long a press waits for the moment it can act.
+priv const EARLY_TICKS: u32 = 8
+priv const DOWN_TICKS: u32 = 180
+/// Ticks a fallen fighter stays down even with a friend at its side.
+priv const DOWN_LEAST: u32 = 24
+/// How near a friend has to come to lift it.
+priv const LIFT_REACH: i32 = 13
+/// Ticks a fighter cannot be hurt after getting up.
+priv const SAFE_TICKS: u32 = 45
+
+// The help an earlier self gets, because the world is no longer the one it fought in.
+/// Ticks it holds back a strike that finds nothing to hit.
+priv const RAISED_TICKS: u32 = 30
+/// How much further it looks for something to strike, in pixels.
+priv const ECHO_AIM_EXTRA: i32 = 9
+/// How fast it runs back to where it belongs after a fall.
+priv const CATCH_UP: i32 = 620
+
+// Leeches.
+priv const LEECH: i32 = 190
+/// Where a pack stops walking together and spreads round the heart, in pixels from its middle.
+priv const SPREAD_R: i32 = 52
+
+// Ghouls: slow, and too tough for one.
+priv const GHOUL: i32 = 92
+priv const GHOUL_HP: u32 = 8
+priv const GHOUL_DRINKS: u32 = 4
+/// How far a blow pushes one back.
+priv const GHOUL_PUSH: i32 = 640
+
+// Hounds.
+priv const HOUND: i32 = 270
+priv const HOUND_HP: u32 = 2
+/// How near a hound has to be before it crouches, how long it does, and for how much of that its aim is fixed.
+priv const CROUCH_RANGE: i32 = 34
+priv const CROUCH_TICKS: u32 = 26
+priv const LOCKED_TICKS: u32 = 9
+priv const LEAP: i32 = 1100
+priv const LEAP_TICKS: u32 = 15
+priv const LEAP_REST: u32 = 45
+priv const BITE_REACH: i32 = 8
+/// Ticks a struck hound staggers, and how fast.
+priv const STAGGER_TICKS: u32 = 16
+priv const STAGGER: i32 = 300
+
+// Pool sizes. They match the array lengths in World.
+priv const BEASTS: u32 = 96
+priv const PACKS: u32 = 40
+priv const EVENTS: u32 = 48
+
+priv const BTN_UP: u32 = 1
+priv const BTN_DOWN: u32 = 2
+priv const BTN_LEFT: u32 = 4
+priv const BTN_RIGHT: u32 = 8
+priv const BTN_STRIKE: u32 = 16
+priv const BTN_DASH: u32 = 32
+/// Leaves the watch, once the heart has stopped.
+priv const BTN_LEAVE: u32 = 64
+/// The buttons that a fighter obeys.
+priv const PLAY_BUTTONS: u32 = 63
+
+// What a fighter did in a tick, for its later selves.
+priv const ACT_STRIKE: u8 = 1
+priv const ACT_DASH: u8 = 2
+priv const ACT_DOWN: u8 = 4
+/// The player had left this watch early.
+priv const ACT_GONE: u8 = 8
+/// The strike that began here hit something.
+priv const ACT_HIT: u8 = 16
+
+@derive(Copy)
+pub struct Fighter {
+    x: i32 = 0
+    y: i32 = 0
+    face_x: i32 = 0
+    face_y: i32 = 256
+    /// Ticks left of a strike, and until the next one.
+    strike: u32 = 0
+    rest: u32 = 0
+    /// When the last strike began.
+    struck_at: u32 = 0
+    /// Ticks left of a dash, and until the next one.
+    dash: u32 = 0
+    dash_rest: u32 = 0
+    /// Ticks for which a press that came too early is remembered. An earlier self holds a strike back with the first.
+    wants_strike: u32 = 0
+    wants_dash: u32 = 0
+    down: u32 = 0
+    safe: u32 = 0
+    /// An earlier self that a fall has taken away from where it belongs.
+    is_lost: bool = false
+    kills: u32 = 0
+    falls: u32 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Kind { Leech, Hound, Ghoul }
+
+pub fn Kind.id(k: Kind) -> u32 {
+    match k {
+        .Leech => 1,
+        .Hound => 2,
+        .Ghoul => 3,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Mood { Gone, Walk, Drink, Crouch, Leap, Rest, Stagger }
+
+pub fn Mood.id(m: Mood) -> u32 {
+    match m {
+        .Gone => 0,
+        .Walk => 1,
+        .Drink => 2,
+        .Crouch => 3,
+        .Leap => 4,
+        .Rest => 5,
+        .Stagger => 6,
+    }
+}
+
+@derive(Copy)
+pub struct Beast {
+    kind: Kind = .Leech
+    mood: Mood = .Gone
+    x: i32 = 0
+    y: i32 = 0
+    /// Where it is heading: a leech's place on the heart, or a hound's leap.
+    to_x: i32 = 0
+    to_y: i32 = 0
+    /// Where a leech leaves its pack.
+    via_x: i32 = 0
+    via_y: i32 = 0
+    has_spread: bool = false
+    timer: u32 = 0
+    hp: u32 = 1
+    pack: u32 = 0
+    /// One bit per fighter whose strike under way has already hit it.
+    struck_by: u32 = 0
+}
+
+/// Creatures that come in together through one gate.
+@derive(Copy)
+pub struct Pack {
+    /// The tick in which they appear.
+    enters: u32 = 0
+    /// The tick in which they reach the heart if nobody stops them.
+    lands: u32 = 0
+    gate: u32 = 0
+    kind: Kind = .Leech
+    count: u32 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Happening { None, Swing, Hit, Kill, Latch, Full, Crouch, Leap, Fall, Lift, Rise, Dash, Stopped, Dawn }
+
+/// Something for the picture and the sound to show. The rules never read these.
+@derive(Copy)
+pub struct Event {
+    what: Happening = .None
+    x: i32 = 0
+    y: i32 = 0
+    who: u32 = 0
+}
+
+/// One watch as it is being fought. This is everything the rules know.
+@derive(Copy)
+pub struct World {
+    tick: u32 = 0
+    /// Which watch this is, from 0. Fighter `watch` is the player and those before it are the earlier selves.
+    watch: u32 = 0
+    blood: u32 = BLOOD_MAX
+    /// The tick in which the heart stopped, or 0 while it beats.
+    stopped: u32 = 0
+    held: u32 = 0
+    is_gone: bool = false
+    fighters: [Fighter; 6] = [Fighter {}; 6]
+    beasts: [Beast; 96] = [Beast {}; 96]
+    packs: [Pack; 40] = [Pack {}; 40]
+    pack_count: u32 = 0
+    /// Blood that each pack has drunk in this watch.
+    drunk: [u32; 40] = [0; 40]
+    /// Creatures that found no room in the pool. A test says this stays 0.
+    lost: u32 = 0
+    events: [Event; 48] = [Event {}; 48]
+    event_count: u32 = 0
+}
+
+/// What the fighters of a night did, tick by tick: watch * WATCH_TICKS + tick. Only the buttons travel in a link;
+/// the rest comes out of fighting the watch again.
+pub struct Tape {
+    buttons: Vec<u8>
+    x: Vec<i32>
+    y: Vec<i32>
+    acts: Vec<u8>
+}
+
+pub fn Tape.new() -> Tape {
+    Tape {
+        buttons: Vec.filled<u8>(TAPE_TICKS, 0),
+        x: Vec.filled<i32>(TAPE_TICKS, 0),
+        y: Vec.filled<i32>(TAPE_TICKS, 0),
+        acts: Vec.filled<u8>(TAPE_TICKS, 0),
+    }
+}
+
+/// Where one tick of one watch is on the tape.
+priv fn spot(watch: u32, tick: u32) -> u64 { (watch * WATCH_TICKS + tick).to_u64() }

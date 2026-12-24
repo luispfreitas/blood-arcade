@@ -1,0 +1,28 @@
+/// A night: up to six watches over the same creatures, each with all the earlier selves.
+namespace night_watch_of_one
+
+/// Everything the core keeps between two calls.
+pub struct State {
+    night: u32 = 0
+    w: World = World {}
+    tape: Tape
+    /// What each pack drank in the watch before this one.
+    drunk: [u32; 40] = [0; 40]
+    bot: Bot = Bot {}
+}
+
+priv fn new_state() -> State { State { tape: Tape.new() } }
+
+priv fn open_watch(mut s: State, watch: u32) {
+    if watch > 0 { s.drunk = s.w.drunk }
+    begin_watch(mut s.w, s.night, watch)
+}
+
+/// Lets a made-up player fight one watch to the end.
+priv fn bot_watch(mut s: State, player: Player, seed: u32) {
+    s.bot = Bot { player, rng: rng_step(seed + 77) }
+    while s.w.tick < WATCH_TICKS {
+        let buttons = think(mut s.bot, s.w, s.drunk)
+        tick(mut s.w, mut s.tape, buttons)
+    }
+}

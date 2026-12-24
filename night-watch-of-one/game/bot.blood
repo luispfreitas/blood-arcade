@@ -1,0 +1,163 @@
+/// Made-up players. They measure how hard a night is, and one of them plays behind the title.
+///
+/// They only know what a person sees: the creatures on the screen, and which packs got in during the last watch.
+///   idler     does nothing: what it holds, the earlier selves hold
+///   careless  runs about and strikes at random
+///   camper    stands at the heart and strikes at whatever comes near
+///   novice    runs to the nearest creature and strikes late
+///   steady    goes for what will reach the heart first, and leaves alone what an earlier self took last time
+///   expert    like steady, with quick hands and the dash, and steps out of the way of hounds
+namespace night_watch_of_one
+
+@derive(Copy, Eq)
+pub enum Player { Idler, Careless, Camper, Novice, Steady, Expert }
+
+pub fn Player.from_id(id: u32) -> Player {
+    match id {
+        1 => .Careless,
+        2 => .Camper,
+        3 => .Novice,
+        4 => .Steady,
+        5 => .Expert,
+        _ => .Idler,
+    }
+}
+
+@derive(Copy)
+pub struct Bot {
+    player: Player = .Idler
+    rng: u32 = 1
+    way: u32 = 0
+    wait: u32 = 0
+    /// Ticks for which something has been within reach.
+    seen: u32 = 0
+    is_pressing: bool = false
+}
+
+/// How often it changes its mind, how long it takes to strike, and how sure its aim for the reach is, in pixels.
+priv fn Player.habits(p: Player) -> (u32, u32, i32) {
+    match p {
+        .Idler => (60, 999, 0),
+        .Careless => (30, 0, 0),
+        .Camper => (20, 10, 18),
+        .Novice => (22, 13, 17),
+        .Steady => (14, 7, 20),
+        .Expert => (7, 2, 22),
+    }
+}
+
+/// The buttons this player holds in the next tick. `drunk` is what each pack drank in the watch before this one.
+priv fn think(mut b: Bot, w: World, drunk: [u32; 40]) -> u32 {
+    if b.player is .Idler { return 0 }
+    let (every, delay, reach) = b.player.habits()
+    let me = w.fighters[w.watch]
+    if b.wait == 0 {
+        b.wait = every / 2 + roll(mut b.rng, every)
+        b.way = if b.player is .Careless { roll(mut b.rng, 16) } else { choose_way(mut b, w, drunk, me) }
+    }
+    b.wait -= 1
+    let buttons = b.way
+    b.is_pressing = !b.is_pressing
+    if !b.is_pressing { return buttons & ~(BTN_STRIKE | BTN_DASH) }
+    if b.player is .Careless {
+        if roll(mut b.rng, 8) == 0 { buttons |= BTN_STRIKE }
+        if roll(mut b.rng, 60) == 0 { buttons |= BTN_DASH }
+        return buttons
+    }
+    let is_near = me.rest == 0 && nearest_beast(w, me, reach) is .Some(_)
+    b.seen = if is_near { b.seen + 2 } else { 0 }
+    if is_near && b.seen >= delay {
+        b.seen = 0
+        buttons |= BTN_STRIKE
+    }
+    buttons
+}
+
+/// The buttons that lead from the fighter to a place, or none when it is there.
+priv fn buttons_to(me: Fighter, x: i32, y: i32, near: i32) -> u32 {
+    let dx = x - me.x
+    let dy = y - me.y
+    if far(dx, dy) <= near * 16 { return 0 }
+    let (ux, uy) = toward(dx, dy)
+    let across = if ux > 98 { BTN_RIGHT } else if ux < -98 { BTN_LEFT } else { 0 }
+    let down = if uy > 98 { BTN_DOWN } else if uy < -98 { BTN_UP } else { 0 }
+    across | down
+}
+
+priv fn choose_way(mut b: Bot, w: World, drunk: [u32; 40], me: Fighter) -> u32 {
+    if b.player is .Camper {
+        let (x, y) = post(w.watch)
+        return buttons_to(me, x, y, 3)
+    }
+    let is_quick = b.player is .Expert
+    let is_wary = is_quick || b.player is .Steady
+    // A hound about to leap: step across its way.
+    if is_wary {
+        for h in w.beasts {
+            if !(h.kind is .Hound) || !(h.mood is .Crouch | .Leap) { continue }
+            let dx = me.x - h.x
+            let dy = me.y - h.y
+            if far(dx, dy) > 60 * 16 { continue }
+            let side: i32 = if h.pack % 2 == 0 { 1 } else { -1 }
+            let away = buttons_to(me, me.x - dy * side, me.y + dx * side, 0)
+            return if is_quick && h.timer <= LOCKED_TICKS { away | BTN_DASH } else { away }
+        }
+    }
+    let best: Option<u32> = .None
+    let best_cost: i32 = 1000000
+    for i in 0..BEASTS {
+        let c = w.beasts[i]
+        if c.mood is .Gone { continue }
+        let cost = cost_of(b.player, w, drunk, me, c)
+        if cost < best_cost {
+            best = .Some(i)
+            best_cost = cost
+        }
+    }
+    let .Some(i) = best else { return wait_for_next(is_wary, w, drunk, me) }
+    let c = w.beasts[i]
+    let (x, y) = meet(me, c)
+    let way = buttons_to(me, x, y, if c.mood is .Drink { 16 } else { 9 })
+    if is_quick && me.dash_rest == 0 && far(x - me.x, y - me.y) > 62 * 16 { way | BTN_DASH } else { way }
+}
+
+/// Where to meet a creature that keeps walking while the fighter runs to it.
+priv fn meet(me: Fighter, c: Beast) -> (i32, i32) {
+    if !(c.mood is .Walk) || c.kind is .Hound { return (c.x, c.y) }
+    let speed = if c.kind is .Ghoul { GHOUL } else { LEECH }
+    let ticks = far(c.x - me.x, c.y - me.y) * 16 / (WALK + speed)
+    let (x, y, _) = walk_to(c.x, c.y, c.to_x, c.to_y, speed * ticks)
+    (x, y)
+}
+
+/// How little a player wants to go for a creature next, in ticks.
+priv fn cost_of(p: Player, w: World, drunk: [u32; 40], me: Fighter, c: Beast) -> i32 {
+    let way = far(c.x - me.x, c.y - me.y) * 16 / WALK
+    if p is .Novice { return way }
+    if c.kind is .Hound { return if way < 40 { way } else { way + 260 } }
+    // An earlier self has this pack, unless some of it is about to get through.
+    let left = far(c.x - HEART_X * ONE, c.y - HEART_Y * ONE) * 16 / (if c.kind is .Ghoul { GHOUL } else { LEECH })
+    let is_taken = w.watch > 0 && drunk[c.pack] < SPILL && left > 60
+    way + (if c.mood is .Drink { 20 } else { left / 2 }) + (if is_taken { 400 } else { 0 })
+}
+
+/// Nothing to do: back to the heart, or towards the gate of the next pack that got in last time.
+priv fn wait_for_next(is_wary: bool, w: World, drunk: [u32; 40], me: Fighter) -> u32 {
+    if is_wary && w.watch > 0 {
+        let next: Option<u32> = .None
+        let soonest = WATCH_TICKS
+        for i in 0..w.pack_count {
+            let p = w.packs[i]
+            if p.enters <= w.tick || p.enters >= soonest || drunk[i] < SPILL { continue }
+            next = .Some(i)
+            soonest = p.enters
+        }
+        if next is .Some(i) {
+            let g = w.packs[i].gate
+            let (ux, uy) = toward(GATE_X[g] * ONE - HEART_X * ONE, GATE_Y[g] * ONE - HEART_Y * ONE)
+            return buttons_to(me, HEART_X * ONE + ux * 60, HEART_Y * ONE + uy * 60, 6)
+        }
+    }
+    let (x, y) = post(w.watch)
+    buttons_to(me, x, y, 6)
+}
