@@ -30,6 +30,9 @@ Run from this folder. Toolchain and commands are in `README.md`.
   it. Never add a second idea of where the shade is.
 - **The vampire casts no shadow.** `put_people` leaves it out, or it would shade itself.
 - **Every day starts in the shade**, and that shade lasts at least `START_SHADE_TICKS`. Both kinds of test check it.
+- **Points are for those who use the shade.** Without `HIDE_TICKS` of shade since the last bite, a bite is worth
+  `OPEN_POINTS` and leaves the chain alone. After tuning, `greedy` in `scripts/bots.mjs` must still make clearly fewer
+  points than `careful`: a bite cools, so heat alone does not tell who ignores the sun.
 - **Nothing is allocated while playing.** The page owns the five pixel buffers and passes them in. Pools are fixed
   arrays in `State`; their lengths match the constants in `types.blood`.
 - **The numbers of `bn_get`, `bn_person` and the `EV_*` bits** are repeated in `web/app.js` and `scripts/core.mjs`.

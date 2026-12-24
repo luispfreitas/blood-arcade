@@ -10,7 +10,7 @@ export const PEOPLE = 24;
 export const BTN = { UP: 1, DOWN: 2, LEFT: 4, RIGHT: 8, LUNGE: 16 };
 export const GET = {
   PHASE: 0, TICK: 1, BLOOD: 2, HEAT: 3, SCORE: 4, CHAIN: 5, BITES: 6, EXPOSURE: 7,
-  X: 8, Y: 9, REST: 10, DRINK: 11, BURNED: 12, DARING: 13,
+  X: 8, Y: 9, REST: 10, DRINK: 11, BURNED: 12, DARING: 13, HIDE: 14,
 };
 export const PERSON = { MOOD: 0, X: 1, Y: 2, PARASOL: 3 };
 export const PHASE = { DAY: 0, ASH: 1, NIGHT: 2 };

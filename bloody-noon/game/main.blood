@@ -44,7 +44,7 @@ pub fn bn_draw(handle: u64, tall: [u8], mat: [u8], shade: [i32], mut frame: [u32
 
 /// One number about the day. In order: phase (0 day, 1 ash, 2 night), tick, blood, heat, score, chain, bites,
 /// exposure, x and y (times 16), ticks until the next lunge, ticks left of a drink, whether it was the sun that
-/// killed, bites in the sun. Heat and exposure are out of 1000.
+/// killed, bites in the sun, ticks of shade until a bite counts in full. Heat and exposure are out of 1000.
 @export("bn_get")
 pub fn bn_get(handle: u64, what: u32) -> i32 {
     std.hot.with_box<State, i32>(handle, |s: State| -> i32 {
@@ -63,6 +63,7 @@ pub fn bn_get(handle: u64, what: u32) -> i32 {
             11 => s.v.drink.to_i32(),
             12 => if s.burned { 1 } else { 0 },
             13 => s.daring.to_i32(),
+            14 => (HIDE_TICKS - s.hidden).to_i32(),
             _ => 0,
         }
     })

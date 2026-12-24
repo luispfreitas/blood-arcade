@@ -33,6 +33,8 @@ python3 -m http.server 8080 --directory web
 - **Whoever sees a bite runs.**
 - **Points:** 100 a bite, up to five times that in a chain, and 200 more for a bite in the sun. Seeing the sunset
   doubles everything.
+- **Hide between bites.** Your cloak turns white after a bite and red again after three quarters of a second in the
+  shade. A bite in a white cloak still feeds you, but it is worth 50 and does nothing for the chain.
 
 ## Build and test
 
@@ -50,14 +52,15 @@ The wasm is 49 KB (20 KB gzipped). In Node, a tick and its picture take about 0.
 
 ## How hard it is
 
-Four made-up players, 48 towns each, with `node scripts/bots.mjs` (about half a minute):
+Five made-up players, 48 towns each, with `node scripts/bots.mjs` (under a minute):
 
 | Player | Sees the sunset | Median points |
 |---|---|---|
-| Hides in the shade | 0% | 700 |
-| Ignores the sun | 29% | 28,100 |
-| Careful | 42% | 9,400 |
-| Takes risks for a chain | 35% | 8,000 |
+| Hides in the shade | 0% | 600 |
+| Ignores the sun | 29% | 3,450 |
+| Ignores the sun, but hides between bites | 15% | 11,200 |
+| Careful | 42% | 7,250 |
+| Takes risks for a chain | 33% | 7,850 |
 
 They have perfect reflexes and no feelings, so they show the shape of a day, not whether it is fun.
 
@@ -70,7 +73,8 @@ scripts/try.sh 24 careful,hunter "HUNGER=0.85" "HUNGER=0.95 SUN_HOT=5.5"
 ## What is still open
 
 - **People have not played it enough.** Whether noon is tense or only frustrating is for them to say.
-- **Ignoring the sun pays too well:** about three times the points of careful play.
+- **Is boldness paid right?** Running into the sun without fear and hiding only between bites makes about half as many
+  points again as careful play, and sees the sunset about a third as often.
 - **The careful player stands still** for more than half of the morning.
 - **No touch controls**, and it is not in an arcade page yet: there is no `web/site-adapter.js`.
 - **The sounds are made by the page.** In the finished game they belong in the Blood core.

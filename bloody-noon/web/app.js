@@ -19,7 +19,7 @@ const KEYS = {
   Space: BTN.LUNGE, KeyJ: BTN.LUNGE, KeyZ: BTN.LUNGE,
 };
 // What bn_get and bn_step answer: see game/main.blood and the EV_* bits in game/types.blood.
-const GET = { PHASE: 0, TICK: 1, HEAT: 3, SCORE: 4, CHAIN: 5, BITES: 6, EXPOSURE: 7, X: 8, Y: 9, BURNED: 12, DARING: 13 };
+const GET = { PHASE: 0, TICK: 1, HEAT: 3, SCORE: 4, CHAIN: 5, BITES: 6, EXPOSURE: 7, X: 8, Y: 9, BURNED: 12, DARING: 13, HIDE: 14 };
 const PHASE = { DAY: 0, NIGHT: 2 };
 const EVENT = { BITE: 2, LUNGE: 1, SCREAM: 4, NOON: 8, ASH: 16, NIGHT: 32, DARING: 64 };
 
@@ -277,6 +277,7 @@ function frame(now) {
   canvas.putImageData(core.picture(), 0, 0);
   const chain = core.get(GET.CHAIN);
   el('chain').textContent = chain > 1 ? `x${chain}` : '';
+  el('chain').classList.toggle('waits', core.get(GET.HIDE) > 0);
   el('hour').textContent = hourOf(core.get(GET.TICK));
   el('score').textContent = core.get(GET.SCORE);
   if (now > flashUntil) el('flash').textContent = '';

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // How a day goes for different kinds of player, hour by hour.
-// Usage: node scripts/bots.mjs [towns=48] [camper,greedy,careful,hunter]     Env: JOBS=worker threads
+// Usage: node scripts/bots.mjs [towns=48] [camper,greedy,bold,careful,hunter]     Env: JOBS=worker threads
 import os from 'node:os';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { load } from './core.mjs';

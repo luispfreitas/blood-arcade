@@ -38,6 +38,8 @@ body {
 }
 
 #chain { color: var(--sun); }
+/* The next bite leaves the chain as it is, until there has been enough shade. */
+#chain.waits { color: #9686aa; }
 
 #flash {
   position: absolute;
