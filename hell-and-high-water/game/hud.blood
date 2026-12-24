@@ -341,14 +341,14 @@ priv fn draw_title(s: State, mut frame: [u32]) {
     draw_logo(mut frame, 256, 62, "HIGH WATER", 5, WATER_TOP, WATER_LOW, decor(s))
     shade(mut frame, 136, 118, 240, 102, INK, 110)
     draw_row(mut frame, s, 126, TITLE_FLY, "FLY")
-    draw_row(mut frame, s, 149, TITLE_VALLEY, "VALLEY     ")
+    draw_row(mut frame, s, 149, TITLE_VALLEY, "VALLEY   ")
     // The number belongs to the row, with arrows that say it can be changed.
     let is_chosen = s.row == TITLE_VALLEY
     let col = if is_chosen { YELLOW } else { WHITE }
-    let end = draw_u32_edge(mut frame, 288, 149, s.valley, col, 2)
+    let end = draw_u32_edge(mut frame, 299, 149, s.valley, col, 2)
     if is_chosen {
         for i in 0i32..5 {
-            rect(mut frame, 276 + i, 156 - i, 1, i * 2 + 1, YELLOW)
+            rect(mut frame, 287 + i, 156 - i, 1, i * 2 + 1, YELLOW)
             rect(mut frame, end + 8 - i, 156 - i, 1, i * 2 + 1, YELLOW)
         }
     }
@@ -356,7 +356,7 @@ priv fn draw_title(s: State, mut frame: [u32]) {
     draw_row(mut frame, s, 195, TITLE_SOUND, sound_text(s))
     let best = s.bests[s.valley]
     if best > 0 {
-        let x = 256 - (points_w(best, 2) + 70) / 2
+        let x = 256 - (points_w(best, 2) + 58) / 2
         draw_text_edge(mut frame, x, 226, "BEST", GREY, 2)
         let _ = draw_points(mut frame, x + 58, 226, best, WHITE, 2)
     }

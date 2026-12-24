@@ -235,6 +235,9 @@ priv fn start_lesson(mut s: State) {
     if s.lesson is .Off { s.valley_kept = s.valley }
     prepare(mut s, LESSON_VALLEY)
     go(mut s, .Flying)
+    // Below the text.
+    s.heli.y = 130.0
+    s.heli.by = 130.0 + ROPE + 6.0
     s.lesson = .Fill
     take_off(mut s)
     s.lesson_ticks = 0
