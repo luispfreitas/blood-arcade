@@ -4,7 +4,7 @@
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { load, GET, PHASE } from './core.mjs';
 
-export const PLAYERS = ['nobody', 'random', 'careless', 'fair', 'good', 'near5', 'big6'];
+export const PLAYERS = ['nobody', 'random', 'careless', 'fair', 'good'];
 
 if (isMainThread) {
   const valleys = Number(process.argv[2] ?? 24);

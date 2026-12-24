@@ -24,8 +24,6 @@ priv enum Pick {
     Anywhere
     /// The nearest flames.
     Nearest
-    /// Where most is burning.
-    Biggest
     /// Whatever a house needs most, and the head of the fire otherwise.
     Houses
     /// Burning houses first, then the fire that can be put out soonest, one at a time.
@@ -38,8 +36,6 @@ priv fn skill(kind: u32) -> Skill {
         1 => Skill { look: 60, miss: 30.0, leads: false, above: 90.0, pick: .Anywhere, rescues: false },
         2 => Skill { look: 45, miss: 26.0, leads: false, above: 80.0, pick: .Nearest, rescues: false },
         3 => Skill { look: 30, miss: 14.0, leads: true, above: 62.0, pick: .Houses, rescues: false },
-        5 => Skill { look: 12, miss: 5.0, leads: true, above: 46.0, pick: .Nearest, rescues: true },
-        6 => Skill { look: 12, miss: 5.0, leads: true, above: 46.0, pick: .Biggest, rescues: true },
         _ => Skill { look: 12, miss: 5.0, leads: true, above: 46.0, pick: .Plan, rescues: true },
     }
 }
@@ -66,6 +62,14 @@ priv fn decide(mut s: State, k: Skill) {
     let was = p.errand
     // A bucket is filled to the brim, and used up before the next one.
     if s.heli.water == 0 { p.errand = .Fill } else if s.heli.water == BUCKET { p.errand = .Attack }
+    if p.errand is .Fill && k.rescues && people_near(s) is .Some(house) {
+        // With an empty bucket there is still room for people.
+        p.errand = .Rescue
+        p.x = (s.houses[house].x + HOUSE_W / 2).to_f32()
+        p.y = (s.houses[house].y - 38).to_f32()
+        s.pilot = p
+        return
+    }
     if p.errand is .Fill {
         let edge = 26.0
         p.x = std.num.clamp(s.heli.x, s.lake_l.to_f32() + edge, s.lake_r.to_f32() - edge)
@@ -86,12 +90,25 @@ priv fn decide(mut s: State, k: Skill) {
     s.pilot.y = y
 }
 
+/// A house close by with people on its roof.
+priv fn people_near(s: State) -> Option<u32> {
+    let best: Option<u32> = .None
+    let least: f32 = 200.0
+    for k in 0..HOUSE_COUNT {
+        let h = s.houses[k]
+        let far = ((h.x + HOUSE_W / 2).to_f32() - s.heli.x).abs()
+        if h.lost || h.roof == 0 || far >= least { continue }
+        least = far
+        best = .Some(k)
+    }
+    best
+}
+
 /// Where the water should land.
 priv fn target(mut s: State, k: Skill) -> Option<(f32, f32)> {
     match k.pick {
         .Anywhere => .Some((30.0 + pilot_rnd(mut s) * (W - 60).to_f32(), 150.0)),
         .Nearest => nearest_fire(s, s.heli.x, 0.0),
-        .Biggest => biggest_fire(s),
         .Plan => plan(s),
         .Houses => if house_in_need(s) is .Some(spot) { .Some(spot) } else { head_of_fire(s) },
     }
@@ -112,17 +129,6 @@ priv fn nearest_fire(s: State, x: f32, reach: f32) -> Option<(f32, f32)> {
             best_far = far
             best = .Some((cx, cy))
         }
-    }
-    best
-}
-
-priv fn biggest_fire(s: State) -> Option<(f32, f32)> {
-    let best: Option<(f32, f32)> = .None
-    let most: u32 = 3
-    for c in 0u32..96 {
-        if s.glow[c] <= most { continue }
-        most = s.glow[c]
-        best = .Some(stripe(s, c))
     }
     best
 }
@@ -183,13 +189,16 @@ priv fn steer(s: State, k: Skill) -> u32 {
     let is_filling = p.errand is .Fill
     let far = (p.x - h.x).abs()
     // High on the way, low at work.
-    let y = if is_filling {
+    let is_rescue = p.errand is .Rescue
+    let y = if is_rescue {
+        p.y - ROPE - 6.0
+    } else if is_filling {
         if far < 90.0 { p.y - ROPE - 6.0 } else { 110.0 }
     } else {
         std.num.max(p.y - k.above - ROPE, 44.0)
     }
     let floor = ground_under(s, h.x + h.vx * 24.0) - 74.0
-    if !is_filling { y = std.num.min(y, floor) }
+    if !is_filling && !is_rescue { y = std.num.min(y, floor) }
     let keys: u32 = 0
     let want_x = std.num.clamp((p.x - h.x) * 0.045, -3.2, 3.2)
     if want_x > h.vx + 0.12 { keys |= BTN_RIGHT }
@@ -197,7 +206,7 @@ priv fn steer(s: State, k: Skill) -> u32 {
     let want_y = std.num.clamp((y - h.y) * 0.06, -1.6, 1.6)
     if want_y > h.vy + 0.1 { keys |= BTN_DOWN }
     if want_y < h.vy - 0.1 { keys |= BTN_UP }
-    if is_filling || h.water == 0 { return keys }
+    if is_filling || is_rescue || h.water == 0 { return keys }
     // The water flies on while it falls.
     let fall = std.num.max(p.y - h.by, 4.0)
     let ticks = (fall / 0.07).sqrt() * 0.86
