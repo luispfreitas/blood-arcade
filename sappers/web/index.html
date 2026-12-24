@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sappers</title>
+  <meta name="description" content="Sappers: two miners blast tunnels, swing on hooks and bring the roof down on each other in a cavern that keeps its scars. Written in Blood.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#140c12">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%23140c12'/%3E%3Ccircle cx='7' cy='10' r='5' fill='%23f8b420'/%3E%3Cpath d='M10 5h2V3h2V1h1v3h-2v2h-2z' fill='%23fff4b8'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main id="stage">
+    <canvas id="game" width="512" height="288" aria-label="Sappers, a game for one or two players">Your browser cannot show the canvas that Sappers needs.</canvas>
+    <p id="trouble" role="alert" hidden></p>
+    <div id="touch">
+      <div class="steer" data-way="0" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div class="act">
+        <button type="button" class="hop" data-bit="16">Jump</button>
+        <button type="button" class="fire" data-bit="32">Fire</button>
+      </div>
+      <button type="button" id="touch-pause" class="small">Pause</button>
+      <button type="button" id="touch-mute" class="small">Sound on</button>
+    </div>
+  </main>
+  <footer>
+    <p><b>1 player</b> arrows or WASD, Space jump and hook, X fire &nbsp; <b>2 players</b> WASD F G against arrows K L</p>
+    <p id="note" hidden>This browser does not know the buttons of your gamepad.</p>
+    <span><button type="button" id="pause" class="small">Pause</button> <button type="button" id="mute" class="small">Sound on</button></span>
+  </footer>
+  <noscript><p>Sappers needs JavaScript and WebAssembly to run.</p></noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
