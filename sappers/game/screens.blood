@@ -1,0 +1,307 @@
+/// Words on the picture: the score, the title, the lessons, pause and result.
+namespace sappers
+
+priv const WHITE: u32 = 0xffffffff
+priv const PALE: u32 = 0xffb8a8b0
+priv const DIM: u32 = 0xff7c6c74
+priv const GOLD: u32 = 0xff60d8ff
+priv const LEVEL_NAMES: [str; 3] = ["EASY", "NORMAL", "HARD"]
+priv const LEVEL_COLORS: [u32; 3] = [0xff80e090, 0xff60d0ff, 0xff5858ff]
+
+priv fn draw_words(s: State, mut frame: [u32]) {
+    if s.mode is .Title {
+        draw_title(s, mut frame)
+        return
+    }
+    draw_score(s, mut frame)
+    if s.mode is .Learn { draw_lesson(s, mut frame) } else if !s.is_paused { draw_calls(s, mut frame) }
+    if s.phase is .Result && !(s.mode is .Script) { draw_result(s, mut frame) }
+    if s.is_paused { draw_pause(s, mut frame) }
+}
+
+// ---------------------------------------------------------------------------
+// Names of players and buttons
+// ---------------------------------------------------------------------------
+
+priv fn name_of(s: State, who: u32) -> str {
+    if s.mode is .Alone { return if who == 0 { "YOU" } else { "COMPUTER" } }
+    if who == 0 { "AMBER" } else { "BLUE" }
+}
+
+priv fn hop_name(s: State, who: u32) -> str {
+    match s.devices[who] {
+        .Pad => "_",
+        .Touch => "JUMP",
+        .Keys => if s.mode is .Two { if who == 0 { "F" } else { "K" } } else { "SPACE" },
+    }
+}
+
+priv fn fire_name(s: State, who: u32) -> str {
+    match s.devices[who] {
+        .Pad => "<",
+        .Touch => "FIRE",
+        .Keys => if s.mode is .Two { if who == 0 { "G" } else { "L" } } else { "X" },
+    }
+}
+
+priv fn move_name(s: State, who: u32) -> str {
+    match s.devices[who] {
+        .Pad => "THE STICK",
+        .Touch => "THE PAD",
+        .Keys => if s.mode is .Two { if who == 0 { "WASD" } else { "ARROWS" } } else { "ARROWS OR WASD" },
+    }
+}
+
+/// Draws a text round a middle, with ~ $ @ replaced by the names of a player's move, jump and fire buttons.
+priv fn say(s: State, mut frame: [u32], who: u32, cx: i32, y: i32, text: str, color: u32, scale: i32) {
+    let wide = 0i32
+    for i in 0..text.len() {
+        let ch = text.byte(i)
+        wide += if button_name(s, who, ch) is .Some(name) { text_w(name, scale) + scale } else { advance(ch) * scale }
+    }
+    let x = cx - (wide - scale) / 2
+    for i in 0..text.len() {
+        let ch = text.byte(i)
+        if button_name(s, who, ch) is .Some(name) {
+            x = draw_text(mut frame, x, y, name, GOLD, scale)
+        } else {
+            draw_char(mut frame, x, y, glyph_index(ch), color, scale)
+            x += 6 * scale
+        }
+    }
+}
+
+priv fn button_name(s: State, who: u32, ch: u8) -> Option<str> {
+    match ch {
+        '~' => .Some(move_name(s, who)),
+        '$' => .Some(hop_name(s, who)),
+        '@' => .Some(fire_name(s, who)),
+        _ => .None,
+    }
+}
+
+/// Darkens a part of the picture; 256 is black.
+@inline(never)
+priv fn shade(mut frame: [u32], x: i32, y: i32, w: i32, h: i32, f: u32) {
+    for py in std.num.max(y, 0)..std.num.min(y + h, H) {
+        for px in std.num.max(x, 0)..std.num.min(x + w, W) { frame[at(px, py)] = mix(frame[at(px, py)], 0xff100810, f) }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// In play
+// ---------------------------------------------------------------------------
+
+/// The strip on top: rounds won, names, helmets and the round.
+priv fn draw_score(s: State, mut frame: [u32]) {
+    rect(mut frame, 0, 0, W, 15, 0xff140c12)
+    rect(mut frame, 0, 15, W, 1, 0xff50404a)
+    if s.mode is .Learn {
+        draw_text_c(mut frame, W / 2, 4, "LEARN TO PLAY", PALE, 1)
+        return
+    }
+    for who in 0u32..2 {
+        let side: i32 = if who == 0 { 1 } else { -1 }
+        let x = if who == 0 { 8i32 } else { W - 9 }
+        for k in 0i32..WINS.to_i32() {
+            let is_won = k.to_u32() < s.wins[who]
+            disc(mut frame, x + side * (k * 12 + 4), 7, 4, if is_won { RIM[who] } else { 0xff40343c })
+            disc(mut frame, x + side * (k * 12 + 4), 7, 3, if is_won { SUIT[who] } else { 0xff20161c })
+        }
+        let name = name_of(s, who)
+        if who == 0 { let _ = draw_text(mut frame, 52, 4, name, SUIT[who], 1) } else { draw_text_right(mut frame, W - 53, 4, name, SUIT[who], 1) }
+        if s.mode is .Alone && who == 1 {
+            draw_text_right(mut frame, W - 53 - text_w(name, 1) - 7, 4, LEVEL_NAMES[s.level], LEVEL_COLORS[s.level], 1)
+        }
+    }
+    draw_text_c(mut frame, W / 2 - 6, 4, "ROUND", PALE, 1)
+    let _ = draw_u32(mut frame, W / 2 + 14, 4, s.round, WHITE, 1)
+}
+
+/// What is called out at the start and the end of a round and when the magma comes.
+priv fn draw_calls(s: State, mut frame: [u32]) {
+    match s.phase {
+        .Ready => {
+            draw_text_outline_c(mut frame, W / 2 - 12, 58, "ROUND", WHITE, INK, 3)
+            let _ = draw_u32(mut frame, W / 2 + 42, 58, s.round, GOLD, 3)
+            if s.round == 1 { draw_hints(s, mut frame) }
+        },
+        .Play => {
+            if s.phase_tick < 34 { draw_text_outline_c(mut frame, W / 2, 54, "DIG IN!", GOLD, INK, 4) }
+            let since = s.round_tick.to_i32() - MAGMA_WAIT.to_i32()
+            if since >= 0 && since < 130 && (s.is_calm || since % 32 < 22) {
+                draw_text_outline_c(mut frame, W / 2, 26, "THE MAGMA RISES", 0xff40a0ff, INK, 2)
+            }
+        },
+        .Over => {
+            if s.phase_tick < BOTH_TICKS { return }
+            if s.taken_by == 2 {
+                draw_text_outline_c(mut frame, W / 2, 54, "NOBODY", WHITE, INK, 3)
+                draw_text_outline_c(mut frame, W / 2, 82, "THE ROUND DOES NOT COUNT", PALE, INK, 1)
+                return
+            }
+            let lost = 1 - s.taken_by
+            draw_text_outline_c(mut frame, W / 2, 54, fate(s.miners[lost].cause), WHITE, INK, 3)
+            let whose = if !(s.mode is .Alone) { if s.taken_by == 0 { "AMBER TAKES THE ROUND" } else { "BLUE TAKES THE ROUND" } }
+                else if s.taken_by == 0 { "YOU TAKE THE ROUND" } else { "THE COMPUTER TAKES THE ROUND" }
+            draw_text_outline_c(mut frame, W / 2, 82, whose, RIM[s.taken_by], INK, 1)
+        },
+        .Result => {},
+    }
+}
+
+priv fn fate(cause: Cause) -> str {
+    match cause {
+        .Blast => "BLOWN UP",
+        .Drill => "DRILLED",
+        .Rubble => "BURIED",
+        .Magma => "BURNED",
+    }
+}
+
+/// The buttons, before the first round.
+priv fn draw_hints(s: State, mut frame: [u32]) {
+    shade(mut frame, 0, 228, W, 46, 190)
+    if s.mode is .Two {
+        for who in 0u32..2 {
+            let cx = if who == 0 { W / 4 } else { W * 3 / 4 }
+            say(s, mut frame, who, cx, 233, "~ RUN AND AIM", SUIT[who], 1)
+            say(s, mut frame, who, cx, 246, "$ JUMP, IN THE AIR: HOOK", PALE, 1)
+            say(s, mut frame, who, cx, 259, "@ BOMB, HOLD: DRILL", PALE, 1)
+        }
+        return
+    }
+    if !(s.mode is .Alone) { return }
+    say(s, mut frame, 0, W / 2, 233, "~ RUN AND AIM", WHITE, 1)
+    say(s, mut frame, 0, W / 2, 246, "$ JUMP, AND IN THE AIR THE HOOK", PALE, 1)
+    say(s, mut frame, 0, W / 2, 259, "@ BOMB, HELD A DRILL, NEXT TO EARTH THE PICKAXE", PALE, 1)
+}
+
+priv fn draw_lesson(s: State, mut frame: [u32]) {
+    let (first, second) = LESSONS[s.lesson]
+    shade(mut frame, 0, 20, W, 40, 200)
+    if !s.miners[0].is_alive {
+        draw_text_c(mut frame, W / 2, 36, "ONCE MORE", WHITE, 1)
+        return
+    }
+    let is_done = s.done_tick > 0 && s.lesson != LESSON_END
+    say(s, mut frame, 0, W / 2, 24, first, if is_done { DIM } else { WHITE }, if s.lesson == LESSON_END { 1 } else { 2 })
+    if is_done {
+        draw_text_c(mut frame, W / 2, 45, "GOOD!", 0xff80e090, 1)
+    } else {
+        say(s, mut frame, 0, W / 2, 45, second, PALE, 1)
+    }
+    // How many lessons are done.
+    for k in 0..LESSON_END {
+        let is_past = k < s.lesson || (k == s.lesson && is_done)
+        rect(mut frame, W / 2 - 48 + k.to_i32() * 14, 57, 10, 2, if is_past { 0xff80e090 } else { 0xff50404a })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Menus
+// ---------------------------------------------------------------------------
+
+/// A line of a menu. The one picked is bright and has an arrow on each side.
+priv fn draw_line(mut frame: [u32], cx: i32, y: i32, text: str, is_picked: bool) {
+    draw_text_c(mut frame, cx, y, text, if is_picked { WHITE } else { DIM }, 2)
+    if is_picked {
+        let far = text_w(text, 2) / 2 + 10
+        draw_arrow(mut frame, cx - far, y + 7, 1, GOLD)
+        draw_arrow(mut frame, cx + far, y + 7, -1, GOLD)
+    }
+}
+
+/// A small triangle that points right (1) or left (-1).
+priv fn draw_arrow(mut frame: [u32], x: i32, y: i32, side: i32, color: u32) {
+    for k in 0i32..5 { rect(mut frame, x + side * (k - 2), y - (4 - k), 1, (4 - k) * 2 + 1, color) }
+}
+
+priv fn draw_title(s: State, mut frame: [u32]) {
+    shade(mut frame, 0, 0, W, H, 118)
+    // The name, with earth on top of the letters and magma light below.
+    let bob = 0i32
+    draw_text_outline_c(mut frame, W / 2, 40 + bob, "SAPPERS", INK, INK, 9)
+    draw_text_c(mut frame, W / 2, 43 + bob, "SAPPERS", 0xff1838b0, 9)
+    draw_text_c(mut frame, W / 2, 40 + bob, "SAPPERS", 0xff40b0f8, 9)
+    for y in 40i32..103 {
+        // The letters go from pale yellow to orange, and the lowest rows are red hot.
+        let tone = mix(0xffc0f4ff, 0xff2060f0, ((y - 40) * 4).to_u32())
+        for x in 40i32..W - 40 { if frame[at(x, y)] == 0xff40b0f8 { frame[at(x, y)] = tone } }
+    }
+    draw_text_c(mut frame, W / 2, 116, "TWO MINERS. ONE CAVERN. IT KEEPS ITS SCARS.", 0xffd8c8d0, 1)
+
+    shade(mut frame, W / 2 - 128, 138, 256, 106, 150)
+    draw_line(mut frame, W / 2, 148, "1 PLAYER", s.choice == 0)
+    let k = s.level
+    let y = 168i32
+    draw_text_c(mut frame, W / 2, y, LEVEL_NAMES[k], if s.choice == 0 { LEVEL_COLORS[k] } else { DIM }, 1)
+    if s.choice == 0 {
+        if k > 0 { draw_arrow(mut frame, W / 2 - 34, y + 3, -1, PALE) }
+        if k < 2 { draw_arrow(mut frame, W / 2 + 34, y + 3, 1, PALE) }
+    }
+    draw_line(mut frame, W / 2, 186, "2 PLAYERS", s.choice == 1)
+    draw_line(mut frame, W / 2, 212, "LEARN TO PLAY", s.choice == 2)
+
+    if s.bests[k] > 0 && s.choice == 0 {
+        let x = draw_text(mut frame, W / 2 - 62, 250, "MOST WINS IN A ROW: ", PALE, 1)
+        let _ = draw_u32(mut frame, x, 250, s.bests[k], GOLD, 1)
+    }
+    let how = match s.devices[0] {
+        .Keys => "ARROWS TO PICK, SPACE OR ENTER TO START, M FOR SOUND",
+        .Pad => "STICK TO PICK, _ TO START",
+        .Touch => "TAP A LINE TO START IT",
+    }
+    draw_text_c(mut frame, W / 2, 270, how, DIM, 1)
+}
+
+priv fn draw_pause(s: State, mut frame: [u32]) {
+    shade(mut frame, 0, 0, W, H, 150)
+    draw_text_outline_c(mut frame, W / 2, 62, "PAUSED", WHITE, INK, 5)
+    draw_line(mut frame, W / 2, 128, "GO ON", s.choice == 0)
+    draw_line(mut frame, W / 2, 154, "BACK TO THE TITLE", s.choice == 1)
+    shade(mut frame, 0, 196, W, 66, 120)
+    let two = s.mode is .Two
+    for who in 0u32..(if two { 2 } else { 1 }) {
+        let cx = if !two { W / 2 } else if who == 0 { W / 4 } else { W * 3 / 4 }
+        let head = if two { SUIT[who] } else { WHITE }
+        say(s, mut frame, who, cx, 202, "~ RUN AND AIM", head, 1)
+        say(s, mut frame, who, cx, 216, "$ JUMP, IN THE AIR: HOOK", PALE, 1)
+        say(s, mut frame, who, cx, 230, "@ BOMB, HOLD: DRILL", PALE, 1)
+        say(s, mut frame, who, cx, 244, "@ NEXT TO EARTH: PICKAXE", PALE, 1)
+    }
+}
+
+priv const BLOW_NAMES: [str; 4] = ["BOMBS", "DRILLS", "RUBBLE", "MAGMA"]
+
+priv fn draw_result(s: State, mut frame: [u32]) {
+    if s.phase_tick < 20 { return }
+    shade(mut frame, 0, 16, W, H - 16, 160)
+    let who = winner(s)
+    let head = if who == 2 { "A DRAW" } else if s.mode is .Alone { if who == 0 { "YOU WIN" } else { "YOU LOSE" } } else if who == 0 { "AMBER WINS" } else { "BLUE WINS" }
+    draw_text_outline_c(mut frame, W / 2, 34, head, if who == 2 { WHITE } else { SUIT[who] }, INK, 5)
+    let _ = draw_u32(mut frame, W / 2 - 34, 78, s.wins[0], RIM[0], 3)
+    draw_text_c(mut frame, W / 2, 78, "-", PALE, 3)
+    let _ = draw_u32(mut frame, W / 2 + 20, 78, s.wins[1], RIM[1], 3)
+
+    // What each of them was hit by.
+    draw_text_c(mut frame, W / 2, 110, "HIT BY", DIM, 1)
+    draw_text_right(mut frame, W / 2 - 50, 110, name_of(s, 0), SUIT[0], 1)
+    let _ = draw_text(mut frame, W / 2 + 50, 110, name_of(s, 1), SUIT[1], 1)
+    for k in 0u32..4 {
+        let y = 123 + k.to_i32() * 11
+        draw_text_c(mut frame, W / 2, y, BLOW_NAMES[k], PALE, 1)
+        let _ = draw_u32(mut frame, W / 2 - 62, y, s.blows[k], WHITE, 1)
+        let _ = draw_u32(mut frame, W / 2 + 56, y, s.blows[4 + k], WHITE, 1)
+    }
+    if s.mode is .Alone {
+        let x = draw_text(mut frame, W / 2 - 88, 172, "WINS IN A ROW: ", PALE, 1)
+        let after = draw_u32(mut frame, x, 172, s.streaks[s.level], WHITE, 1)
+        let most = draw_text(mut frame, after + 14, 172, "MOST: ", PALE, 1)
+        let end = draw_u32(mut frame, most, 172, s.bests[s.level], GOLD, 1)
+        if s.is_new_best { let _ = draw_text(mut frame, end + 8, 172, "NEW!", 0xff80e090, 1) }
+    }
+    if s.phase_tick < 45 { return }
+    draw_line(mut frame, W / 2, 196, "ANOTHER CAVERN", s.choice == 0)
+    draw_line(mut frame, W / 2, 222, "BACK TO THE TITLE", s.choice == 1)
+}

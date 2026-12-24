@@ -1,0 +1,110 @@
+/// The lessons: a cavern to oneself, and one thing to do at a time.
+namespace sappers
+
+priv const LESSON_RIVAL: u32 = 5
+priv const LESSON_MAGMA: u32 = 6
+priv const LESSON_END: u32 = 7
+/// Ticks between doing what a lesson asks and the next one, and ticks the magma has to be survived.
+priv const LESSON_PAUSE: u32 = 70
+priv const MAGMA_LESSON_TICKS: u32 = 420
+
+/// What each lesson says, in two lines. ~ stands for the buttons that move, $ for the jump button and @ for fire.
+priv const LESSONS: [(str, str); 8] = [
+    ("RUN WITH ~", "JUMP WITH $"),
+    ("JUMP, THEN HOLD $ IN THE AIR", "THE HOOK PULLS YOU UP. LET GO TO SWING OFF"),
+    ("HOLD @ NEXT TO EARTH", "THE PICKAXE DIGS THE WAY YOU AIM"),
+    ("TAP @ WITH ROOM AHEAD OF YOU", "A BOMB FLIES THE WAY YOU AIM: TRY UP TOO"),
+    ("HOLD @, THEN LET GO", "A DRILL GOES THROUGH EARTH AND BOUNCES OFF STONE"),
+    ("HIT THE RIVAL TWICE", "FIRST THE HELMET GOES, THEN THE LIFE"),
+    ("THE MAGMA RISES IN EVERY ROUND", "CLIMB AND STAY OUT OF IT"),
+    ("THAT IS ALL. BRING THE ROOF DOWN ON THEM!", "PRESS @ TO GO BACK TO THE TITLE"),
+]
+
+priv fn start_lessons(mut s: State, mut cells: [u8], mut back: [u8]) {
+    s.mode = .Learn
+    s.cpu = [.None; 2]
+    s.lesson = 0
+    start_match(mut s, mut cells, mut back)
+    start_lesson(mut s)
+}
+
+/// The rival is only there when there is something to learn from it.
+priv fn start_lesson(mut s: State) {
+    s.phase = .Play
+    s.progress = 0
+    s.done_tick = 0
+    s.miners[1].is_alive = s.lesson == LESSON_RIVAL
+    if s.lesson == LESSON_MAGMA { s.round_tick = MAGMA_WAIT - 30 }
+}
+
+/// Runs after each tick of the world.
+priv fn teach(mut s: State, mut cells: [u8], mut back: [u8]) {
+    if s.lesson != LESSON_MAGMA {
+        s.round_tick = 0
+        s.magma = std.num.min(s.magma + MAGMA_SINK, MAGMA_LOW)
+    }
+    if s.lesson == LESSON_END {
+        s.done_tick += 1
+        if s.done_tick > 30 && s.miners[0].charge > 0 { open_title(mut s, mut cells, mut back) }
+        return
+    }
+    let m = s.miners[0]
+    if !m.is_alive {
+        // Once more, from the plank.
+        s.done_tick += 1
+        if s.done_tick > 90 {
+            start_round(mut s, mut cells)
+            start_lesson(mut s)
+        }
+        return
+    }
+    if s.done_tick > 0 {
+        s.done_tick += 1
+        if s.done_tick > LESSON_PAUSE {
+            s.lesson += 1
+            if s.lesson == LESSON_RIVAL { place_rival(mut s, mut cells) }
+            start_lesson(mut s)
+        }
+        return
+    }
+    if is_learnt(mut s, m) {
+        s.done_tick = 1
+        sound_learnt(mut s)
+    }
+}
+
+/// Whether the lesson's thing is done. `progress` counts towards it.
+priv fn is_learnt(mut s: State, m: Miner) -> bool {
+    match s.lesson {
+        0 => {
+            if m.stride > 60.0 { s.progress |= 1 }
+            if m.is_leaping { s.progress |= 2 }
+            s.progress == 3
+        },
+        1 => {
+            if m.hook.state is .Holding { s.progress += 1 }
+            s.progress >= 45
+        },
+        2 => {
+            if m.is_digging { s.progress += 1 }
+            s.progress >= 50
+        },
+        3 => {
+            for f in s.flashes { if f.life > 0 && f.r >= BLAST_R { s.progress = 1 } }
+            s.progress > 0
+        },
+        4 => {
+            for p in s.shots { if p.kind is .Drill && p.age > 30 { s.progress = 1 } }
+            s.progress > 0
+        },
+        LESSON_RIVAL => !s.miners[1].is_alive,
+        _ => s.round_tick > MAGMA_WAIT + MAGMA_LESSON_TICKS,
+    }
+}
+
+/// Puts the rival on its plank, facing the wrong way.
+priv fn place_rival(mut s: State, mut cells: [u8]) {
+    let cx = W - 1 - SPAWN_X
+    lay_plank(mut s, mut cells, cx)
+    s.miners[1] = Miner { x: cx.to_f32() + 0.5, y: SPAWN_Y.to_f32() + 0.5, face: 1, aim_x: 1, on_ground: true }
+}
