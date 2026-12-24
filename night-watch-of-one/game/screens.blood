@@ -43,7 +43,7 @@ pub fn Hand.move_with(h: Hand) -> str {
     match h {
         .Keys => "ARROWS",
         .Pad => "STICK",
-        .Touch => "PAD",
+        .Touch => "ARROWS",
     }
 }
 
@@ -218,8 +218,10 @@ priv fn draw_ready(mut frame: [u32], s: State) {
 /// A line of help over the fight: the lesson, a stopped heart, or whose night it is.
 priv fn draw_advice(mut frame: [u32], s: State) {
     if s.mode is .Replay {
-        dim(mut frame, 18, 32, 130)
-        words(mut frame, 192, 21, "REPLAY: LEFT AND RIGHT CHANGE THE WATCH, ${s.hand.strike()} PLAYS THIS NIGHT", COL_BONE, 1)
+        if s.w.tick > 240 { return words(mut frame, 192, 21, "REPLAY", COL_GREY, 1) }
+        dim(mut frame, 18, 56, 110)
+        words(mut frame, 192, 21, "LEFT, RIGHT: OTHER WATCHES", COL_BONE, 2)
+        words(mut frame, 192, 40, "${s.hand.strike()}: PLAY THIS NIGHT", COL_BONE, 2)
         return
     }
     if s.mode is .Lesson { return draw_lesson(mut frame, s) }
@@ -237,8 +239,9 @@ pub fn State.lesson_line(s: State) -> (str, str) {
     let t = s.w.tick
     if s.w.watch == 0 {
         if !s.view.has_moved { return ("MOVE: ${s.hand.move_with()}", "") }
-        if t < 420 && !s.view.has_struck { return ("LEECHES COME FROM THE WEST", "STRIKE THEM: ${s.hand.strike()}") }
-        if t < 420 { return ("GOOD. STRIKE: ${s.hand.strike()}", "DASH: ${s.hand.dash()}") }
+        if t < 420 && !s.view.has_struck { return ("LEECHES COME FROM THE WEST", "PRESS ${s.hand.strike()}") }
+        if t < 420 && !s.view.has_dashed { return ("DASH TO GET THERE FASTER", "PRESS ${s.hand.dash()}") }
+        if t < 420 { return ("HOLD THEM OFF", "") }
         if t < 800 { return ("NOW FROM THREE SIDES AT ONCE", "TAKE ONE. YOU GET ANOTHER GO") }
         if s.w.blood == BLOOD_MAX { return ("ALL HELD! A NIGHT IS HARDER", "SO MEET YOUR HELP") }
         return ("YOU CANNOT BE EVERYWHERE", "BUT YOU CAN COME BACK")
@@ -341,8 +344,9 @@ priv fn draw_pause(mut frame: [u32], s: State) {
     menu_line(mut frame, 111, if s.mode is .Lesson { "START AGAIN" } else { "START THE NIGHT AGAIN" }, s.menu == 1)
     menu_line(mut frame, 134, "LEAVE", s.menu == 2)
     words(mut frame, 192, 172, if s.mode is .Lesson { "THE LESSON" } else { "THE NIGHT OF ${night_name(s.night)}" }, COL_GREY, 1)
-    let hint = "MOVE ${s.hand.move_with()}   STRIKE ${s.hand.strike()}   DASH ${s.hand.dash()}"
-    words(mut frame, 192, 186, hint, COL_GREY, 1)
+    // The touch controls have it written on them.
+    if s.hand is .Touch { return }
+    words(mut frame, 192, 186, "MOVE: ${s.hand.move_with()}   STRIKE: ${s.hand.strike()}   DASH: ${s.hand.dash()}", COL_GREY, 1)
 }
 
 priv fn draw_welcome(mut frame: [u32], s: State) {

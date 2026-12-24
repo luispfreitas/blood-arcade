@@ -192,6 +192,7 @@ priv fn open_title(mut s: State) {
     show_watch(mut s)
     s.night = s.today
     s.count = 0
+    s.menu = if s.has_learned { 0 } else { 1 }
     go_to(mut s, .Title)
 }
 
@@ -218,11 +219,11 @@ priv fn step(mut s: State, buttons: u32) {
         .Title => title(mut s, fresh),
         .Ready => {
             if fresh & BTN_BACK != 0 { return pause(mut s) }
-            if s.since >= READY_TICKS { go_to(mut s, .Watch) }
+            if s.since >= READY_TICKS || fresh & BTN_START != 0 { go_to(mut s, .Watch) }
         }
         .Watch => watch(mut s, buttons, fresh),
         .Lost => {
-            if s.since < LOST_TICKS { return }
+            if s.since < LOST_TICKS && fresh & BTN_START == 0 { return }
             if s.w.watch + 1 < s.watches() { go_to(mut s, .Rewind) } else { finish(mut s) }
         }
         .Rewind => rewind(mut s, fresh),
@@ -303,11 +304,12 @@ priv fn fight(mut s: State, buttons: u32) {
 }
 
 priv fn watch(mut s: State, buttons: u32, fresh: u32) {
-    if fresh & BTN_BACK != 0 { return pause(mut s) }
+    // START pauses too, as on most games, until the heart has stopped. Then it is the way to the next watch.
+    if fresh & BTN_BACK != 0 || (fresh & BTN_START != 0 && s.w.stopped == 0) { return pause(mut s) }
     if s.mode is .Replay {
         if fresh & BTN_LEFT != 0 && s.w.watch > 0 { return begin(mut s, s.w.watch - 1) }
         if fresh & BTN_RIGHT != 0 && s.w.watch + 1 < s.count { return begin(mut s, s.w.watch + 1) }
-        if fresh & BTN_CONFIRM != 0 { return start_night(mut s, .Own, 0) }
+        if fresh & BTN_STRIKE != 0 { return start_night(mut s, .Own, 0) }
         fight(mut s, s.tape.buttons[spot(s.w.watch, s.w.tick)].to_u32())
     } else {
         // Directions count from the first tick. Anything else held from before has to be let go first.
@@ -328,7 +330,7 @@ priv fn watch(mut s: State, buttons: u32, fresh: u32) {
 
 priv fn rewind(mut s: State, fresh: u32) {
     if fresh & BTN_BACK != 0 { return pause(mut s) }
-    if s.since < REWIND_TICKS {
+    if s.since < REWIND_TICKS && fresh & BTN_START == 0 {
         read_past(mut s)
         return
     }
@@ -342,7 +344,7 @@ priv fn finish(mut s: State) {
         s.is_best = score > s.best
         s.best = std.num.max(s.best, score)
     }
-    if s.mode is .Lesson { s.has_learned = true }
+    if !(s.mode is .Replay) { s.has_learned = true }
 }
 
 /// What a night is worth: a held one 100 for each self that was not needed plus one and the share of blood left, a
@@ -355,11 +357,7 @@ pub fn State.score(s: State) -> u32 {
 
 priv fn result(mut s: State, fresh: u32) {
     if s.since < DEAF_TICKS { return }
-    if fresh & BTN_BACK != 0 {
-        s.menu = 0
-        open_title(mut s)
-        return
-    }
+    if fresh & BTN_BACK != 0 { return open_title(mut s) }
     if s.mode is .Replay {
         if fresh & BTN_LEFT != 0 && s.w.watch > 0 { return begin(mut s, s.w.watch - 1) }
         if fresh & BTN_RIGHT != 0 && s.w.watch + 1 < s.count { return begin(mut s, s.w.watch + 1) }
@@ -400,10 +398,7 @@ priv fn paused(mut s: State, fresh: u32) {
             let first = s.first
             if mode is .Replay { begin(mut s, 0) } else { start_night(mut s, mode, first) }
         }
-        _ => {
-            s.menu = 0
-            open_title(mut s)
-        }
+        _ => open_title(mut s),
     }
 }
 

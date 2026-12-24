@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Night Watch of One</title>
+  <meta name="description" content="Hold a beating heart until dawn, with a squad made of your own earlier attempts. A browser game written in Blood.">
+  <meta name="theme-color" content="#0e0c18">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%230e0c18'/%3E%3Cpath d='M3 4h4v1h2V4h4v1h1v4h-1v1h-1v1h-1v1h-1v1H9v1H7v-1H6v-1H5v-1H4v-1H3V9H2V5h1z' fill='%23ff4650'/%3E%3Cpath d='M4 5h2v2H4z' fill='%23ffd6c8'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main class="page">
+    <header class="masthead">
+      <h1>Night Watch of One</h1>
+      <p>Hold the heart until dawn. Your only help is you.</p>
+      <button id="btn-sound" class="chip" type="button" aria-pressed="false">Sound on</button>
+    </header>
+
+    <div id="stage" class="stage">
+      <div id="screen" class="screen">
+        <canvas id="game" width="384" height="216" tabindex="-1" aria-label="Night Watch of One. The game is drawn here.">Your browser cannot display the canvas needed to play Night Watch of One.</canvas>
+        <div id="loading" class="cover" role="status"><p>Lighting the lamps</p></div>
+        <div id="error" class="cover" role="alert" hidden>
+          <p>The game could not start</p>
+          <p id="error-message" class="small"></p>
+          <p class="small">Open this folder through a web server, for example with <code>python3 -m http.server</code>, and reload.</p>
+        </div>
+      </div>
+
+      <div id="links" class="links" role="group" aria-label="Links to this night" hidden>
+        <button id="btn-replay" class="chip" type="button">Copy replay</button>
+        <button id="btn-relay" class="chip" type="button">Copy relay</button>
+      </div>
+
+      <div id="touch" class="touch" aria-label="Touch controls">
+        <div class="t-system">
+          <button class="tbtn" type="button" data-press="back" aria-label="Pause" tabindex="-1">II</button>
+          <button id="touch-sound" class="tbtn" type="button" aria-label="Sound" tabindex="-1">SOUND</button>
+        </div>
+        <button id="touch-start" class="tbtn t-start" type="button" data-press="start" tabindex="-1">START</button>
+        <div id="dpad" class="dpad" role="group" aria-label="Move">
+          <span class="arrow a-up" data-way="1">▲</span>
+          <span class="arrow a-left" data-way="4">◀</span>
+          <span class="arrow a-right" data-way="8">▶</span>
+          <span class="arrow a-down" data-way="2">▼</span>
+        </div>
+        <button class="tbtn t-dash" type="button" data-hold="dash" tabindex="-1">DASH</button>
+        <button class="tbtn t-strike" type="button" data-hold="strike" tabindex="-1">STRIKE</button>
+      </div>
+    </div>
+    <p id="said" class="said" role="status" aria-live="polite"></p>
+
+    <footer class="help">
+      <section>
+        <h2>The rules</h2>
+        <p>A night lasts 30 seconds, and you get six watches at it. The creatures are the same every time. In each watch all your earlier selves fight again, just as you did.</p>
+        <p>See where the creatures got in, and stand there next time. Hounds hunt whoever is standing: lift the fallen by going to them. The fewer watches you need, the better.</p>
+      </section>
+      <section>
+        <h2>Keys</h2>
+        <p><kbd>Arrows</kbd> or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Space</kbd> or <kbd>J</kbd> strike, <kbd>X</kbd> or <kbd>K</kbd> dash, <kbd>Enter</kbd> rewind, <kbd>Esc</kbd> pause, <kbd>M</kbd> sound, <kbd>C</kbd> copy replay, <kbd>R</kbd> copy relay.</p>
+        <p>Gamepad: stick, bottom button to strike, right button to dash, Start.</p>
+      </section>
+      <section>
+        <h2>With a friend</h2>
+        <p>A <b>replay</b> link shows your whole night. A <b>relay</b> link hands your first three watches to a friend, who fights the other three beside them. The night is in the link itself: nothing is sent to a server.</p>
+      </section>
+    </footer>
+  </main>
+  <noscript><p class="said">Night Watch of One needs JavaScript and WebAssembly to run.</p></noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

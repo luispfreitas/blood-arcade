@@ -119,10 +119,7 @@ pub fn nwo_open(handle: u64, text: [u8]) -> u32 {
     std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
         let letters: [u8] = text
         let said = open_link(mut s, letters)
-        if said > LINK_OPEN {
-            s.menu = 0
-            open_title(mut s)
-        }
+        if said > LINK_OPEN { open_title(mut s) }
         s.link_said = said
         said
     })
