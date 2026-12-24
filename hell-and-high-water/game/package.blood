@@ -1,0 +1,9 @@
+/// Hell & High Water: freestanding, zero-import Blood wasm core.
+Package {
+    name: "hell_and_high_water"
+    version: "1.0.0"
+    src: "."
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["hw_*"] }
+}

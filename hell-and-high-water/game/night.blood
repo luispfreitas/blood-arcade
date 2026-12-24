@@ -1,0 +1,152 @@
+/// One night in the valley: the wind, the lightning, the houses, the rain and the count.
+namespace hell_and_high_water
+
+priv fn start_night(mut s: State, valley: u32) {
+    s.valley = valley
+    s.rng = rng_step(valley.wrapping_mul(2654435761) ^ 0x5bd1e995)
+    s.tick = 0
+    s.clock = NIGHT_TICKS
+    s.phase = .Flying
+    grow(mut s)
+    let middle = ((s.lake_l + s.lake_r) / 2).to_f32()
+    s.heli = Heli { x: middle, y: 120.0, bx: middle, by: 140.0 }
+    for d in mut s.drops { d.live = false }
+    s.safe = 0
+    s.lost_people = 0
+    s.trees_burned = 0
+    s.pilot = Pilot { rng: valley | 1 }
+    // The first fire starts near one end, and the wind takes it into the valley.
+    let is_left = rnd(mut s, 2) == 0
+    let from_edge = 40 + rnd(mut s, 70)
+    s.wind = (if is_left { 1.0 } else { -1.0 }) * (0.35 + rnd_f(mut s) * 0.25)
+    s.wind_to = s.wind
+    s.wind_left = WIND_HOLDS + rnd(mut s, WIND_LUCK)
+    s.strikes = 0
+    s.since_strike = 9999
+    s.cam = middle - 256.0
+    s.strike_left = STRIKE_FIRST + rnd(mut s, STRIKE_LUCK)
+    ignite(mut s, if is_left { from_edge } else { W - from_edge })
+}
+
+priv fn night_tick(mut s: State, keys: u32) {
+    s.tick += 1
+    s.age += 1
+    wind_tick(mut s)
+    if s.phase is .Flying { strike_tick(mut s) }
+    heli_tick(mut s, keys)
+    drops_tick(mut s)
+    fire_tick(mut s)
+    for h in mut s.houses { house_tick(mut h, mut s.lost_people) }
+    fill_lake(mut s)
+    smoke_tick(mut s.land.smoke, s.land.flame, s.land.fire_awake, s.wind, s.tick)
+    follow(mut s)
+    if s.since_strike < 9999 { s.since_strike += 1 }
+    if s.clock > 0 { s.clock -= 1 }
+    if s.phase is .Rain { rain(mut s) }
+    if s.clock == 0 {
+        if s.phase is .Flying {
+            s.phase = .Rain
+            s.clock = RAIN_TICKS
+        } else if s.phase is .Rain {
+            s.phase = .Result
+        }
+    }
+}
+
+/// How much of the night is over, in percent.
+priv fn gone(s: State) -> u32 { if s.phase is .Flying { 100 - s.clock * 100 / NIGHT_TICKS } else { 100 } }
+
+priv fn wind_tick(mut s: State) {
+    s.wind += (s.wind_to - s.wind) * 0.006
+    if s.wind_left > 0 {
+        s.wind_left -= 1
+        return
+    }
+    s.wind_left = WIND_HOLDS + rnd(mut s, WIND_LUCK)
+    let strength = WIND_LEAST + rnd_f(mut s) * WIND_MORE + gone(s).to_f32() * 0.01 * WIND_STORM
+    let turns = rnd(mut s, 100) < WIND_TURNS
+    let is_left = (s.wind_to < 0.0) != turns
+    s.wind_to = if is_left { -strength } else { strength }
+}
+
+/// Lightning strikes a tree somewhere in the forest that has not burned.
+priv fn strike_tick(mut s: State) {
+    if s.clock < STRIKE_LAST { return }
+    if s.fires < QUIET_FIRES { s.strike_left = std.num.min(s.strike_left, QUIET_TICKS) }
+    if s.strike_left > 0 { s.strike_left -= 1 }
+    if s.strike_left > 0 { return }
+    s.strikes += 1
+    s.strike_left = (STRIKE_EVERY + rnd(mut s, STRIKE_LUCK)) * (100 - STRIKE_STORM * gone(s) / 100) / 100
+    for _ in 0u32..60 {
+        let x = 30 + rnd(mut s, W - 60)
+        let top = s.land.ground[x].to_u32()
+        if s.land.fuel[at(x, top - 9)] != WOOD || s.glow[x / 16] > 0 || near_house(s, x, 50) { continue }
+        s.strike_x = x
+        s.since_strike = 0
+        ignite(mut s, x)
+        return
+    }
+}
+
+priv fn near_house(s: State, x: u32, far: u32) -> bool {
+    for h in s.houses { if x + far > h.x && x < h.x + HOUSE_W + far { return true } }
+    false
+}
+
+priv fn house_tick(mut h: House, mut lost_people: u32) {
+    if h.lost { return }
+    if h.burning > 0 { h.scarred = true }
+    if h.burning > ROOF_FIRE && h.inside > 0 {
+        h.roof = h.inside
+        h.inside = 0
+    }
+    if h.burning == 0 && h.roof > 0 {
+        h.inside = h.roof
+        h.roof = 0
+    }
+    if h.left * 100 < h.whole * HOUSE_STANDS {
+        h.lost = true
+        lost_people += h.inside + h.roof
+        h.inside = 0
+        h.roof = 0
+    }
+}
+
+/// Springs fill the lake up again, about as fast as one bucket empties it.
+priv fn fill_lake(mut s: State) {
+    let x = s.lake_l + 3 + rnd(mut s, s.lake_r - s.lake_l - 6)
+    if s.land.kind[at(x, s.lake_y)] != AIR { return }
+    let y = s.lake_y
+    while s.land.kind[at(x, y + 1)] == AIR { y += 1 }
+    s.land.kind[at(x, y)] = WATER
+    wake(mut s.land.flow_awake, x, y)
+}
+
+priv fn rain(mut s: State) {
+    for _ in 0u32..44 {
+        let x = 8 + rnd(mut s, W - 16)
+        let y = 4 + rnd(mut s, 6)
+        if s.land.kind[at(x, y)] == AIR { s.land.kind[at(x, y)] = WATER }
+        wake(mut s.land.flow_awake, x, y)
+    }
+}
+
+priv fn houses_standing(s: State) -> u32 {
+    let n: u32 = 0
+    for h in s.houses { if !h.lost { n += 1 } }
+    n
+}
+
+priv fn people_safe(s: State) -> u32 {
+    let n = s.safe
+    for h in s.houses { n += h.inside + h.roof }
+    n
+}
+
+/// What is left of the forest, out of 1000.
+priv fn forest_left(s: State) -> u32 { (s.trees - s.trees_burned) * 1000 / s.trees }
+
+priv fn points(s: State) -> u32 {
+    let forest = (s.trees - s.trees_burned) * FOREST_POINTS / s.trees
+    forest + houses_standing(s) * HOUSE_POINTS + people_safe(s) * PERSON_POINTS
+}

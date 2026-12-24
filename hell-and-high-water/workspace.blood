@@ -1,0 +1,5 @@
+/// Hell & High Water: single-package workspace pinned to Blood 0.0.19.
+Workspace {
+    members: ["game"]
+    toolchain: "0.0.19"
+}
