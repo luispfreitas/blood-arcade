@@ -1,0 +1,26 @@
+/* Bloody Noon — the AudioWorklet processor that plays what the core synthesizes.
+ *
+ * sound.js posts one Int16Array (left and right in turns) per tick, at 32768 Hz. AudioFifo turns that uneven stream
+ * into continuous sound. A boolean sets AudioFifo's `quiet` instead.
+ */
+
+import { AudioFifo } from './audio-fifo.js';
+
+class NoonAudio extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.fifo = new AudioFifo(sampleRate);
+    this.port.onmessage = ({ data }) => {
+      if (data instanceof Int16Array) this.fifo.push(data);
+      else this.fifo.quiet = data;
+    };
+  }
+
+  process(inputs, outputs) {
+    const out = outputs[0];
+    if (out && out.length > 1) this.fifo.pull(out[0], out[1]);
+    return true;
+  }
+}
+
+registerProcessor('noon-audio', NoonAudio);
