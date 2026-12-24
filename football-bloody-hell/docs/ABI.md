@@ -48,13 +48,14 @@ invalid, stale or double-destroyed handle traps (`unreachable`); callers must no
 | `fbh_abi_version` | `() -> u32` | returns `1` |
 | `fbh_create` | `() -> u64` | allocates one game initialized like `fbh_reset(handle, 0)`, returns non-zero handle |
 | `fbh_destroy` | `(handle: u64) -> u32` | frees handle, returns `1` |
-| `fbh_reset` | `(handle: u64, seed: u32) -> u32` | full reset to title (1P, Normal, mute off, reduced motion off, seed stored, match serial 0, frame count 0, audio carry 0), returns `1` |
+| `fbh_reset` | `(handle: u64, seed: u32) -> u32` | full reset to title (1P, Normal, mute off, reduced motion off, all controls keyboard, seed stored, match serial 0, frame count 0, audio carry 0), returns `1` |
 | `fbh_set_buttons` | `(handle: u64, mask: u32) -> u32` | latches the held-button mask for the next step (`mask & 0xFFFFF`), returns the masked value. Does **not** consume edges |
 | `fbh_step` | `(handle: u64, framePtr: u32, frameWords: u32, audioPtr: u32, audioSamples: u32) -> u32` | advances exactly one 1/60 s tick; fills all frame words and writes stereo `i16` audio; returns audio frames written (0..1024) |
 | `fbh_state_hash` | `(handle: u64) -> u64` | canonical FNV-1a-style 64-bit word-mixing hash (see below) |
 | `fbh_start_match` | `(handle: u64, mode: u32, difficulty: u32) -> u32` | starts a fresh match from any phase (`mode`: 0 = 1P, 1 = 2P; `difficulty`: 0 Practice, 1 Normal, 2 Brutal); invalid args return `0` and change nothing; valid returns `1` |
 | `fbh_set_muted` | `(handle: u64, muted: u32) -> u32` | sets mute (`0`/`1`) in any phase, returns effective value (0/1); no effect on state hash |
 | `fbh_set_reduced_motion` | `(handle: u64, reduced: u32) -> u32` | sets reduced motion (`0`/`1`) in any phase, returns effective value (0/1); changes only the picture (below), no effect on state hash or audio |
+| `fbh_set_controls` | `(handle: u64, alone: u32, first: u32, second: u32) -> u32` | what the players have in hand, in any phase: 0 keyboard, 1 gamepad, 2 touch; returns `1`, or `0` for any other value without changing anything; changes only the texts on the menu screens (below), no effect on state hash or audio |
 | `fbh_set_difficulty` | `(handle: u64, difficulty: u32) -> u32` | sets difficulty in `TITLE` (`0..2`), updates the menu row; returns `1` on success, `0` if rejected (wrong phase or value > 2) without changing state |
 | `fbh_get_phase` | `(handle: u64) -> u32` | current screen/phase, see below |
 | `fbh_get_score` | `(handle: u64, team: u32) -> u32` | team 0 = Vampire FC, team 1 = Plasma FC; invalid team returns 0 |
@@ -74,6 +75,13 @@ instead of flashing, the scorers hold their arms up instead of hopping, a full m
 flare and the countdown in the last ten seconds of a half does not flash. Players, the Heart, its trail,
 particles, timers and the rage tint are drawn as usual, and the game plays exactly the same. The shell sets
 it from `prefers-reduced-motion` on load and whenever that setting changes; there is no button bit for it.
+
+Controls: TITLE, HALF_TIME, PAUSED and RESULT name the buttons of what is in hand. `alone` is what player 1 uses in a
+match for one, and for the prompt on TITLE; `first` and `second` are what each player has in a match for two, or would
+have if the title's highlighted row starts one. Gamepad buttons are drawn as four dots with one lit, because their
+letters differ from pad to pad. Everything keyboard is the default. The input bits mean the same whatever is set. The
+shell keeps it up to date: the last thing that player 1 used counts, touch only while the touch controls are on
+screen, and a gamepad only while it is connected.
 
 `fbh_step` slice rules:
 - The handle is claimed first, so an invalid/stale handle traps even if the frame slice is also
@@ -234,9 +242,9 @@ fields (x, y, vx, vy, life, max_life, color, size), full stain fields (x, y, r, 
 seed), trail ring and counters, commentary buffers/counters, shake/hit-stop, deterministic
 audio-synth state (cadence carry, voices, noise, crowd, music timer and step, how far each full
 meter's call has got) and the input latches with the MUTE bit masked off. Excluded: the mute and
-reduced-motion flags, handle, host-owned
-frame/audio output buffers, and shell localStorage. Toggling mute or using `fbh_set_muted` or
-`fbh_set_reduced_motion` must never change the hash or advance simulation; muted audio is exactly
+reduced-motion flags, the controls, handle, host-owned
+frame/audio output buffers, and shell localStorage. Toggling mute or using `fbh_set_muted`,
+`fbh_set_reduced_motion` or `fbh_set_controls` must never change the hash or advance simulation; muted audio is exactly
 zero samples with unchanged frame counts. Unbounded uptime counters (`tick`, `match_serial`,
 title/result dwell, golden-goal clock, charge ticks) wrap modulo 2^32 without trapping.
 

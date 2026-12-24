@@ -109,7 +109,7 @@ if command -v node >/dev/null 2>&1; then
       "memory", "blood_alloc", "blood_free",
       "fbh_abi_version", "fbh_create", "fbh_destroy", "fbh_reset", "fbh_set_buttons", "fbh_step",
       "fbh_state_hash", "fbh_start_match", "fbh_set_muted", "fbh_set_difficulty",
-      "fbh_set_reduced_motion",
+      "fbh_set_reduced_motion", "fbh_set_controls",
       "fbh_get_phase", "fbh_get_score", "fbh_get_mode", "fbh_get_difficulty", "fbh_get_flags",
       "fbh_get_clock", "fbh_get_team_blood", "fbh_get_frame_count", "fbh_root",
     ];

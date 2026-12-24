@@ -80,6 +80,18 @@ pub fn fbh_set_reduced_motion(handle: u64, reduced: u32) -> u32 {
     })
 }
 
+@export("fbh_set_controls")
+pub fn fbh_set_controls(handle: u64, alone: u32, first: u32, second: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        let .Some(new_alone) = Control.from_id(alone) else { return 0 }
+        let .Some(new_first) = Control.from_id(first) else { return 0 }
+        let .Some(new_second) = Control.from_id(second) else { return 0 }
+        s.alone = new_alone
+        s.pair = [new_first, new_second]
+        1
+    })
+}
+
 @export("fbh_set_difficulty")
 pub fn fbh_set_difficulty(handle: u64, difficulty: u32) -> u32 {
     std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {

@@ -362,6 +362,31 @@ test('only a pad in use counts as lost', (expect) => {
   expect("player 1's keys do not count for player 2's pad", two.lost, true);
 });
 
+test('who has a pad in hand', (expect) => {
+  const [none, menus, second, both] = [[false, false, false], [true, false, true], [false, false, true], [true, true, true]];
+  const table = new Table({ phase: TITLE }).plug(0);
+  table.step();
+  expect('not used yet', table.pads.inHand(), second);
+  table.set(0, [TOP]).step();
+  expect('used', table.pads.inHand(), menus);
+  table.set(0).step(1, RIGHT);
+  expect('back to the keyboard', table.pads.inHand(), second);
+  table.go(PLAY, 1).step();
+  expect('a match for two', table.pads.inHand(), second);
+  table.set(0, [TOP]).step();
+  table.set(0).step(1, p2(RIGHT));
+  expect('player 2 went to the numeric keypad', table.pads.inHand(), none);
+  table.plug(1).set(1, [TOP]).step();
+  table.set(0, [TOP]).step();
+  expect('a pad each', table.pads.inHand(), both);
+  table.set(0).set(1).unplug(0).step();
+  expect("player 2's dropped out", table.pads.inHand(), [true, true, false]);
+  table.plug(0).step();
+  expect('and is back', table.pads.inHand(), both);
+  table.go(RESULT).step();
+  expect('on the result, for the rematch', table.pads.inHand(), both);
+});
+
 test('coming back to the window', (expect) => {
   for (const phase of [TITLE, PAUSED, PLAY]) {
     const table = new Table({ phase }).plug(0);

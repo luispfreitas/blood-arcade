@@ -4398,3 +4398,152 @@ test "reduced motion changes only the picture" {
     assert fbh_reset(b, 5) == 1 && fbh_get_flags(b) == 0
     assert fbh_destroy(a) == 1 && fbh_destroy(b) == 1
 }
+
+// ---------------------------------------------------------------------------
+// The buttons that the screens name
+// ---------------------------------------------------------------------------
+
+priv const EVERY_HANDS: [Hands; 5] = [.Keys, .Pad, .Touch, .KeysAndPad, .TouchAndPad]
+
+priv fn check_says(text: str, what: str) -> bool {
+    if text.len() < what.len() { return false }
+    for from in 0..=text.len() - what.len() {
+        let same = true
+        for i in 0..what.len() {
+            if text.byte(from + i) != what.byte(i) { same = false }
+        }
+        if same { return true }
+    }
+    false
+}
+
+priv fn check_says_any(text: str, words: [str]) -> bool {
+    for word in words { if check_says(text, word) { return true } }
+    false
+}
+
+priv const KEY_NAMES: [str; 8] = ["ENTER", "ESC", "WASD", "ARROWS", "SPACE", "NUM", "P /", "PRESS C"]
+priv const PAD_MARKS: [str; 4] = ["^", ">", "_", "<"]
+
+test "the screens name only buttons that somebody has in hand" {
+    for h in EVERY_HANDS {
+        let keyboard = h is .Keys | .KeysAndPad
+        let pad = h is .Pad | .KeysAndPad | .TouchAndPad
+        for prompt in [skip_prompt(h), resume_prompt(h), rematch_prompt(h), title_prompt(h)] {
+            assert check_says_any(prompt, KEY_NAMES) == keyboard
+            assert check_says_any(prompt, PAD_MARKS) == pad
+            if h is .Touch { assert check_says(prompt, "TAP START") || check_says(prompt, "PAUSE:") }
+            if h is .TouchAndPad { assert check_says(prompt, "START OR") || check_says(prompt, "PAUSE OR") }
+        }
+    }
+    // Only the last one who pressed something counts on the title.
+    for (h, named) in [(Hands.Keys, "ENTER"), (.Pad, "_"), (.Touch, "TAP START")] { assert check_says(kick_off_prompt(h), named) }
+    for (h, named) in [(Hands.Keys, "C OR ENTER"), (.Pad, "^"), (.Touch, "TAP RAGE"), (.KeysAndPad, "PRESS RAGE"), (.TouchAndPad, "PRESS RAGE")] {
+        assert check_says(rage_tip(h), named)
+    }
+    for team in 0u32..2 {
+        for two in [false, true] {
+            for (c, named) in [(Control.Keys, true), (.Pad, false), (.Touch, false)] {
+                let lines = control_lines(c, team, two)
+                for line in [control_line(c, team, two), lines.0, lines.1] {
+                    assert check_says_any(line, KEY_NAMES) == named || check_says(line, "Z/K")
+                    assert check_says_any(line, PAD_MARKS) == (c is .Pad)
+                }
+            }
+        }
+    }
+    // Two on one keyboard: the arrows are player 2's.
+    assert check_says(control_line(.Keys, VAMPIRE, false), "ARROWS") && !check_says(control_line(.Keys, VAMPIRE, true), "ARROWS")
+    assert !check_says(control_lines(.Keys, VAMPIRE, true).0, "ARROWS") && check_says(control_line(.Keys, PLASMA, true), "ARROWS")
+}
+
+test "every text about the controls fits its place" {
+    let panel = 400 - 2 * 14
+    for h in EVERY_HANDS {
+        assert text_w(kick_off_prompt(h), 2) <= 328
+        assert text_w(skip_prompt(h), 2) <= 328 - 2 * 14
+        assert text_w(resume_prompt(h), 2) <= panel && text_w(rematch_prompt(h), 2) <= panel
+        assert text_w(title_prompt(h), 1) <= panel && text_w(rage_tip(h), 1) <= panel
+    }
+    for c in [Control.Keys, .Pad, .Touch] {
+        for team in 0u32..2 {
+            for two in [false, true] {
+                let who = text_w("P1 & P2: ", 1) + 1
+                let lines = control_lines(c, team, two)
+                // On the title they stay between the stands.
+                assert text_w(control_line(c, team, two), 1) + who <= 512 - 2 * 34
+                assert text_w(lines.0, 1) + who <= panel && text_w(lines.1, 1) <= panel
+            }
+        }
+    }
+}
+
+// The colour (dx, dy) cells of size `scale` away from (100, 100).
+priv fn check_cell(frame: [u32], dx: i32, dy: i32, scale: i32) -> u32 {
+    frame[(100 + dy * scale).to_u32() * FRAME_W + (100 + dx * scale).to_u32()]
+}
+
+test "a pad's button is the lit one of four that do not touch" {
+    let middles: [(i32, i32); 4] = [(5, -1), (9, 3), (5, 7), (1, 3)]
+    let gaps: [(i32, i32); 9] = [(5, 3), (3, 3), (7, 3), (5, 1), (5, 5), (3, 1), (7, 1), (3, 5), (7, 5)]
+    for scale in 1i32..=2 {
+        for lit in 0u32..4 {
+            let frame = check_frame()
+            assert draw_text(mut frame.view_of_mut(), 100, 100, PAD_MARKS[lit], COL_BONE, scale) == 100 + 12 * scale
+            for i in 0u32..4 {
+                let (dx, dy) = middles[i]
+                assert check_cell(frame.view_of(), dx, dy, scale) == if i == lit { COL_BONE } else { scale_color(COL_BONE, 2, 5) }
+            }
+            for (dx, dy) in gaps { assert check_cell(frame.view_of(), dx, dy, scale) == 0 }
+        }
+    }
+}
+
+test "the controls change the menu screens and nothing else" {
+    for mode in [Mode.OnePlayer, .TwoPlayer] {
+        for phase in [Phase.Title, .Kickoff, .Play, .Goal, .HalfTime, .Result, .Paused, .GoldenGoal] {
+            let keys = check_busy_state(phase)
+            keys.mode = mode
+            keys.menu_item = if mode is .TwoPlayer { .TwoPlayers } else { .OnePlayer }
+            for c in [Control.Pad, .Touch] {
+                let other = keys
+                other.alone = c
+                other.pair = [c, .Pad]
+                assert (check_pitch_diff(keys, other, 0, FRAME_H) > 0) == (phase is .Title | .HalfTime | .Result | .Paused)
+                assert state_hash(keys) == state_hash(other)
+            }
+        }
+    }
+}
+
+test "ABI set_controls: ids, invalid ones, new matches and reset" {
+    let h = fbh_create()
+    let frame = check_frame()
+    let audio = check_audio()
+    // Standing still, so that only the controls can change the picture of a screen.
+    let seen: [u64; 9] = [0; 9]
+    for step in 0u32..9 {
+        match step {
+            0 | 8 => { assert fbh_reset(h, 9) == 1 && fbh_set_reduced_motion(h, 1) == 1 },
+            1 => { assert fbh_set_controls(h, 1, 0, 1) == 1 },
+            2 => { assert fbh_set_controls(h, 2, 2, 1) == 1 },
+            3 => {
+                assert fbh_set_controls(h, 3, 0, 0) == 0 && fbh_set_controls(h, 0, 3, 0) == 0
+                assert fbh_set_controls(h, 0, 0, 0xffffffff) == 0
+            },
+            4 => { assert fbh_start_match(h, 0, 0) == 1 && fbh_set_buttons(h, BTN_PAUSE) == BTN_PAUSE },
+            6 => { assert fbh_set_controls(h, 0, 0, 0) == 1 },
+            _ => {},
+        }
+        let _ = fbh_step(h, mut frame.view_of_mut(), mut audio.view_of_mut())
+        seen[step] = fnv_words(0, frame.view_of())
+        let _ = fbh_set_buttons(h, 0)
+        assert (fbh_get_phase(h) == Phase.Paused.id()) == (step >= 4 && step < 8)
+    }
+    assert seen[0] != seen[1] && seen[1] != seen[2] && seen[2] != seen[0]
+    assert seen[3] == seen[2]
+    // Touch outlives the start of a match, and a reset undoes it.
+    assert seen[5] == seen[4] && seen[6] != seen[5] && seen[7] == seen[6]
+    assert seen[8] == seen[0]
+    assert fbh_destroy(h) == 1
+}

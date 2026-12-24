@@ -10,7 +10,7 @@ procedural in Blood.
 
 - `game/` — Blood core: `main.blood` (ABI v1 exports), `sim.blood` (fixed-step 60 Hz
   simulation), `render.blood` (framebuffer), `audio.blood` (32768 Hz stereo synth),
-  `types.blood`, `package.blood`, and `game_tests.blood` (149 Blood tests: `test "..." { ... }`,
+  `types.blood`, `package.blood`, and `game_tests.blood` (154 Blood tests: `test "..." { ... }`,
   run with `blood test`).
 - `web/` — static shell: `index.html`, `app.js`, `style.css`, `audio-worklet.js`,
   `audio-fifo.js` (jitter buffer shared by the worklet and the ScriptProcessor fallback),
@@ -60,7 +60,7 @@ node scripts/gamepad-test.mjs         # what made-up pads press, for whom, and w
 ```
 
 - `scripts/build.sh` prints raw/gzip-9 artifact size, verifies zero imports, all required ABI
-  exports (including `fbh_set_muted`, `fbh_set_difficulty`, `fbh_set_reduced_motion`, `fbh_root`) and
+  exports (including `fbh_set_muted`, `fbh_set_difficulty`, `fbh_set_reduced_motion`, `fbh_set_controls`, `fbh_root`) and
   `fbh_abi_version() === 1`. If the build fails on a missing export, fix the core rather than
   relaxing the list.
 - `node scripts/smoke.mjs` checks: constants (512x288, 147456 frame words, 2048 i16 audio samples),
@@ -71,7 +71,7 @@ node scripts/gamepad-test.mjs         # what made-up pads press, for whom, and w
   identical; different inputs or reset seed differ), `fbh_start_match` invalid-arg no-ops and
   KICKOFF->PLAY, `fbh_set_difficulty` TITLE-only rule, mute hash-invariance + zero samples with
   unchanged frame counts (twin comparison) + unmute non-silence, reduced-motion twin (same hash and
-  audio, still title), scripted goal at 1P Practice, and report-only step timing
+  audio, still title), controls twins (same hash, audio and play, other menu screens), scripted goal at 1P Practice, and report-only step timing
   (min/avg/p50/p95/max; never a flaky hard timing fail).
   - Env: `FBH_WASM=/abs/path.wasm` tests another artifact (e.g. a scratch build);
     `FBH_REQUIRE_GOAL=1` makes a not-reached scripted goal a hard failure (otherwise it is a
@@ -113,11 +113,11 @@ node scripts/gamepad-test.mjs         # what made-up pads press, for whom, and w
   all required exports, phase ids, constants (`KICKOFF_TICKS=75`, `HALF_TICKS=2700`, etc.),
   input bits (reserved bits 20..31 masked off; Numpad5 unmapped), flags bits, slice rules
   (wrong frame length returns 0 writes nothing; audio 546/547 frames every tick, 60 ticks =
-  32768), menu/transition behavior, `fbh_set_muted`/`fbh_set_difficulty`/`fbh_set_reduced_motion` rules.
+  32768), menu/transition behavior, `fbh_set_muted`/`fbh_set_difficulty`/`fbh_set_reduced_motion`/`fbh_set_controls` rules.
 - `fbh_state_hash` is deterministic canonical state (FNV-1a-style word mixing): includes reset
   seed/match serial/RNG/full particle+stain fields/synth state/latches with MUTE bit masked off;
-  excludes mute and reduced-motion flags, frame/audio output buffers, handle, shell storage.
-  Toggling mute or calling `fbh_set_muted`/`fbh_set_reduced_motion` must never change the hash or
+  excludes mute and reduced-motion flags, controls, frame/audio output buffers, handle, shell storage.
+  Toggling mute or calling `fbh_set_muted`/`fbh_set_reduced_motion`/`fbh_set_controls` must never change the hash or
   advance simulation. Unbounded uptime counters use wrapping arithmetic so near-2^32 ticks never
   trap.
 - **Reduced motion:** decorations in `render.blood` animate from `s.decor_tick()`, never `s.tick`, so
@@ -154,6 +154,9 @@ node scripts/gamepad-test.mjs         # what made-up pads press, for whom, and w
   press that starts a match also passes. Browsers report pads to pages without the focus, so `readPads` has to check.
   Losing a pad pauses through `withPauseDue`, like leaving. Without a pad the page must not look for one every frame,
   and must look the same as before there were pads.
+- **Screens name what is in hand:** a text in `render.blood` that names a button gets a version for each of `Hands`, and
+  tests check that it fits and names nothing else. `^ > _ <` in a text draw a gamepad's button by position. Only
+  `syncControls` in `app.js` tells the core what is in hand.
 - **Frame pacing:** steps per display frame come only from `web/frame-pacer.js`. It may run the game at
   most 0.2% off real time, because `audio-fifo.js` has to follow; run both timing tests after a change.
 - Audio cadence: 546/547 frames every tick; any 60 consecutive ticks within a reset epoch sum to

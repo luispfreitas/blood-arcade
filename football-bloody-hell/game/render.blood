@@ -52,6 +52,9 @@ priv const HEART_ROWS: [u32; 8] = [0x0c6, 0x1ff, 0x1ff, 0x1ff, 0x0fe, 0x07c, 0x0
 priv const BAT_WING_UP: [i32; 4] = [-2, -3, -4, -4]
 priv const BAT_WING_DOWN: [i32; 4] = [2, 3, 3, 2]
 
+// Where the top, right, bottom and left button sit in a pad's diamond.
+priv const PAD_BUTTONS: [(i32, i32); 4] = [(4, 0), (8, 4), (4, 8), (0, 4)]
+
 // 4x4 ordered dither: how early each pixel of a tile steps up to the next brightness.
 priv const BAYER: [u32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 
@@ -311,16 +314,52 @@ priv fn draw_char(mut frame: [u32], x: i32, y: i32, glyph: u32, col: u32, scale:
     }
 }
 
+/// The button of a gamepad that a character stands for: ^ > _ < are the four on the right, by position. The letters
+/// on them differ from pad to pad, so the texts show where the button is.
+priv fn pad_button(ch: u8) -> Option<u32> {
+    match ch {
+        '^' => .Some(0),
+        '>' => .Some(1),
+        '_' => .Some(2),
+        '<' => .Some(3),
+        _ => .None,
+    }
+}
+
+/// How far a character moves the next one along.
+priv fn advance(ch: u8) -> i32 { if pad_button(ch) is .Some(_) { 12 } else { 6 } }
+
+/// The width of a text without the gap after it.
 priv fn text_w(s: str, scale: i32) -> i32 {
-    (s.len().to_i32() * 6 - 1) * scale
+    let w = -1
+    for i in 0..s.len() { w += advance(s.byte(i)) }
+    w * scale
+}
+
+/// The four buttons as an 11x11 diamond with one of them lit. They must not touch, or it looks like a d-pad.
+priv fn draw_pad_button(mut frame: [u32], x: i32, y: i32, button: u32, col: u32, scale: i32) {
+    for i in 0u32..4 {
+        let (dx, dy) = PAD_BUTTONS[i]
+        let c = if i == button { col } else { scale_color(col, 2, 5) }
+        let left = x + dx * scale
+        let top = y + (dy - 2) * scale
+        // Round, where there are pixels for it.
+        let cut = scale / 2
+        fill_rect(mut frame, left + cut, top, 3 * scale - 2 * cut, 3 * scale, c)
+        fill_rect(mut frame, left, top + cut, 3 * scale, 3 * scale - 2 * cut, c)
+    }
 }
 
 /// Draws text and returns the x where the next character would go.
 priv fn draw_text(mut frame: [u32], x: i32, y: i32, s: str, col: u32, scale: i32) -> i32 {
     let cx = x
     for i in 0..s.len() {
-        draw_char(mut frame, cx, y, glyph_index(s.byte(i)), col, scale)
-        cx += 6 * scale
+        let ch = s.byte(i)
+        match pad_button(ch) {
+            .Some(button) => draw_pad_button(mut frame, cx, y, button, col, scale),
+            .None => draw_char(mut frame, cx, y, glyph_index(ch), col, scale),
+        }
+        cx += advance(ch) * scale
     }
     cx
 }
@@ -1523,6 +1562,155 @@ priv fn draw_ticker(mut frame: [u32], s: State) {
 }
 
 // ---------------------------------------------------------------------------
+// The buttons that the screens name
+// ---------------------------------------------------------------------------
+
+/// What the people at the game have between them.
+@derive(Copy)
+priv enum Hands { Keys, Pad, Touch, KeysAndPad, TouchAndPad }
+
+/// Touch next to a keyboard counts as touch: whoever holds the screen works the menus.
+priv fn hands_of(first: Control, second: Control) -> Hands {
+    match (first, second) {
+        (.Pad, .Pad) => .Pad,
+        (.Keys, .Keys) => .Keys,
+        (.Keys, .Pad) | (.Pad, .Keys) => .KeysAndPad,
+        (.Touch, .Pad) | (.Pad, .Touch) => .TouchAndPad,
+        (.Touch, _) | (_, .Touch) => .Touch,
+    }
+}
+
+/// Who can press the buttons that a screen asks for. On the title that is whoever pressed the last one.
+priv fn State.hands(s: State) -> Hands {
+    if s.phase is .Title || s.mode is .OnePlayer {
+        hands_of(s.alone, s.alone)
+    } else {
+        hands_of(s.pair[0], s.pair[1])
+    }
+}
+
+priv fn kick_off_prompt(h: Hands) -> str {
+    match h {
+        .Keys | .KeysAndPad => "PRESS ENTER TO KICK OFF",
+        .Pad => "PRESS _ TO KICK OFF",
+        .Touch | .TouchAndPad => "TAP START TO KICK OFF",
+    }
+}
+
+priv fn skip_prompt(h: Hands) -> str {
+    match h {
+        .Keys => "ENTER OR SHOOT TO SKIP",
+        .Pad => "PRESS _ TO SKIP",
+        .Touch => "TAP START TO SKIP",
+        .KeysAndPad => "ENTER OR _ TO SKIP",
+        .TouchAndPad => "START OR _ TO SKIP",
+    }
+}
+
+priv fn resume_prompt(h: Hands) -> str {
+    match h {
+        .Keys => "ENTER, P OR PAUSE TO RESUME",
+        .Pad => "PRESS _ TO RESUME",
+        .Touch => "TAP START TO RESUME",
+        .KeysAndPad => "ENTER OR _ TO RESUME",
+        .TouchAndPad => "START OR _ TO RESUME",
+    }
+}
+
+priv fn rematch_prompt(h: Hands) -> str {
+    match h {
+        .Keys => "ENTER / SHOOT: REMATCH",
+        .Pad => "PRESS _ FOR A REMATCH",
+        .Touch => "TAP START FOR A REMATCH",
+        .KeysAndPad => "ENTER OR _: REMATCH",
+        .TouchAndPad => "START OR _: REMATCH",
+    }
+}
+
+priv fn title_prompt(h: Hands) -> str {
+    match h {
+        .Keys => "P / ESC / PAUSE: BACK TO TITLE",
+        .Pad => "> BACK TO TITLE",
+        .Touch => "PAUSE: BACK TO TITLE",
+        .KeysAndPad => "P / ESC OR > BACK TO TITLE",
+        .TouchAndPad => "PAUSE OR > BACK TO TITLE",
+    }
+}
+
+priv fn rage_tip(h: Hands) -> str {
+    match h {
+        .Keys => "FULL BLOOD METER? PRESS C OR ENTER FOR BLOODY HELL!",
+        .Pad => "FULL BLOOD METER? PRESS ^ FOR BLOODY HELL!",
+        .Touch => "FULL BLOOD METER? TAP RAGE FOR BLOODY HELL!",
+        .KeysAndPad | .TouchAndPad => "FULL BLOOD METER? PRESS RAGE FOR BLOODY HELL!",
+    }
+}
+
+/// How `team` moves and what its buttons do, in one line. Two on the keyboard share it: player 1 then has no arrows.
+priv fn control_line(c: Control, team: u32, two: bool) -> str {
+    match c {
+        .Keys => if team == PLASMA {
+            "ARROWS MOVE  NUM0 SHOOT  NUM1 PASS  NUM2 TACKLE  NUM3 RAGE"
+        } else if two {
+            "WASD MOVE  SPACE/J SHOOT  Z/K PASS  X/L TACKLE  C RAGE"
+        } else {
+            "WASD/ARROWS MOVE  SPACE/J SHOOT  Z/K PASS  X/L TACKLE  C RAGE"
+        },
+        .Pad => "STICK MOVE  > SHOOT  _ PASS  < TACKLE  ^ RAGE",
+        .Touch => "D-PAD MOVE  HOLD SHOOT TO CHARGE  RAGE NEEDS A FULL METER",
+    }
+}
+
+/// The same in two lines, with more to say.
+priv fn control_lines(c: Control, team: u32, two: bool) -> (str, str) {
+    match c {
+        .Keys => if team == PLASMA {
+            ("ARROWS MOVE  NUM0 SHOOT  NUM1 PASS  NUM2 TACKLE", "NUM3 RAGE  NUM7 CONFIRM")
+        } else {
+            (
+                if two { "WASD MOVE  SPACE/J SHOOT (HOLD TO CHARGE)" } else { "WASD/ARROWS MOVE  SPACE/J SHOOT (HOLD TO CHARGE)" },
+                "Z/K PASS & SWITCH  X/L SLIDE TACKLE  C RAGE",
+            )
+        },
+        .Pad => ("STICK OR D-PAD MOVE  > SHOOT (HOLD TO CHARGE)", "_ PASS & SWITCH  < SLIDE TACKLE  ^ RAGE"),
+        .Touch => ("SLIDE ON THE D-PAD TO MOVE  HOLD SHOOT TO CHARGE", "PASS ALSO SWITCHES PLAYER  RAGE NEEDS A FULL METER"),
+    }
+}
+
+/// The one control that needs explaining, and for whom: a person alone on a pad or by touch, or two with a pad each.
+/// Otherwise each player gets their own lines, on the keyboard also when alone.
+priv fn single_control(s: State, two: bool) -> Option<(Control, str)> {
+    if two {
+        if hands_of(s.pair[0], s.pair[1]) is .Pad { .Some((.Pad, "P1 & P2: ")) } else { .None }
+    } else if s.alone is .Keys {
+        .None
+    } else {
+        .Some((s.alone, ""))
+    }
+}
+
+/// A line about one player, centred together with who it is for.
+priv fn draw_player_text(mut frame: [u32], y: i32, who: str, text: str, col: u32) {
+    let x = 256 - (text_w(who, 1) + 1 + text_w(text, 1)) / 2
+    let _ = draw_text(mut frame, draw_text(mut frame, x, y, who, col, 1), y, text, col, 1)
+}
+
+/// M is a key, so only a keyboard is told about it.
+priv fn sound_label(s: State) -> str {
+    match (s.hands(), s.muted) {
+        (.Keys | .KeysAndPad, true) => "SOUND: MUTED (M)",
+        (.Keys | .KeysAndPad, false) => "SOUND: ON (M)",
+        (_, true) => "SOUND: MUTED",
+        (_, false) => "SOUND: ON",
+    }
+}
+
+/// The sound line, coloured so a muted game stands out.
+priv fn draw_sound_status(mut frame: [u32], s: State, y: i32) {
+    draw_text_c(mut frame, 256, y, sound_label(s), if s.muted { COL_BLOOD_BRIGHT } else { COL_CYAN }, 1)
+}
+
+// ---------------------------------------------------------------------------
 // Overlays
 // ---------------------------------------------------------------------------
 
@@ -1536,15 +1724,6 @@ priv fn draw_panel(mut frame: [u32], x: i32, y: i32, w: i32, h: i32) {
     fill_fang_down(mut frame, x + w - 12, y + 5, 7, 7, COL_CRIMSON)
     fill_fang_up(mut frame, x + 5, y + h - 12, 7, 7, COL_CRIMSON)
     fill_fang_up(mut frame, x + w - 12, y + h - 12, 7, 7, COL_CRIMSON)
-}
-
-priv fn sound_label(muted: bool) -> str {
-    if muted { "SOUND: MUTED (M)" } else { "SOUND: ON (M)" }
-}
-
-/// The sound line, coloured so a muted game stands out.
-priv fn draw_sound_status(mut frame: [u32], s: State, y: i32) {
-    draw_text_c(mut frame, 256, y, sound_label(s.muted), if s.muted { COL_BLOOD_BRIGHT } else { COL_CYAN }, 1)
 }
 
 priv fn draw_kickoff_overlay(mut frame: [u32], s: State) {
@@ -1591,24 +1770,38 @@ priv fn draw_halftime_overlay(mut frame: [u32], s: State) {
     } else {
         COL_AMBER
     }
-    draw_text_c(mut frame, 256, 176, "ENTER OR SHOOT TO SKIP", skip_col, 2)
-    draw_text_c(mut frame, 256, 200, sound_label(s.muted), COL_BONE_DIM, 1)
+    draw_text_c(mut frame, 256, 176, skip_prompt(s.hands()), skip_col, 2)
+    draw_text_c(mut frame, 256, 200, sound_label(s), COL_BONE_DIM, 1)
 }
 
 priv fn draw_paused_overlay(mut frame: [u32], s: State) {
     dim_frame(mut frame)
     draw_panel(mut frame, 56, 40, 400, 208)
     draw_text_outline_c(mut frame, 256, 50, "PAUSED", COL_GOLD, COL_BLACK, 4)
-    draw_text_c(mut frame, 256, 88, "P1: WASD/ARROWS MOVE  SPACE/J SHOOT (HOLD TO CHARGE)", COL_BONE, 1)
-    draw_text_c(mut frame, 256, 100, "Z/K PASS & SWITCH  X/L SLIDE TACKLE  C RAGE", COL_BONE, 1)
-    draw_text_c(mut frame, 256, 114, "P2: ARROWS MOVE  NUM0 SHOOT  NUM1 PASS  NUM2 TACKLE", COL_BONE_DIM, 1)
-    draw_text_c(mut frame, 256, 126, "NUM3 RAGE  NUM7 CONFIRM", COL_BONE_DIM, 1)
-    draw_text_c(mut frame, 256, 144, "FULL BLOOD METER? PRESS C OR ENTER FOR BLOODY HELL!", COL_AMBER, 1)
+    let two = s.mode is .TwoPlayer
+    if single_control(s, two) is .Some((control, who)) {
+        let lines = control_lines(control, VAMPIRE, two)
+        draw_player_text(mut frame, 98, who, lines.0, COL_BONE)
+        draw_text_c(mut frame, 256, 114, lines.1, COL_BONE, 1)
+    } else {
+        let first = control_lines(if two { s.pair[0] } else { s.alone }, VAMPIRE, two)
+        let second = control_lines(if two { s.pair[1] } else { .Keys }, PLASMA, two)
+        draw_player_text(mut frame, 88, "P1: ", first.0, COL_BONE)
+        draw_text_c(mut frame, 256, 100, first.1, COL_BONE, 1)
+        draw_player_text(mut frame, 114, "P2: ", second.0, COL_BONE_DIM)
+        draw_text_c(mut frame, 256, 126, second.1, COL_BONE_DIM, 1)
+    }
+    draw_text_c(mut frame, 256, 144, rage_tip(s.hands()), COL_AMBER, 1)
     draw_text_c(mut frame, 256, 156, "FIRST TO 5 WINS - TIED AT FULL TIME MEANS BLOOD MOON", COL_AMBER, 1)
     draw_sound_status(mut frame, s, 170)
     let col = if blink(s.decor_tick(), 16) { COL_GOLD } else { COL_AMBER }
-    draw_text_outline_c(mut frame, 256, 192, "ENTER, P OR PAUSE TO RESUME", col, COL_BLACK, 2)
-    draw_text_c(mut frame, 256, 218, "M: MUTE   P: PAUSE", COL_BONE_DIM, 1)
+    draw_text_outline_c(mut frame, 256, 192, resume_prompt(s.hands()), col, COL_BLACK, 2)
+    let keys = match s.hands() {
+        .Keys | .KeysAndPad => "M: MUTE   P: PAUSE",
+        .Pad | .TouchAndPad => "START/OPTIONS: PAUSE",
+        .Touch => "",
+    }
+    draw_text_c(mut frame, 256, 218, keys, COL_BONE_DIM, 1)
 }
 
 /// Draws a label and both teams' numbers; returns the x where the next one starts.
@@ -1642,8 +1835,8 @@ priv fn draw_result_overlay(mut frame: [u32], s: State) {
     } else {
         COL_AMBER
     }
-    draw_text_outline_c(mut frame, 256, 172, "ENTER / SHOOT: REMATCH", col, COL_BLACK, 2)
-    draw_text_c(mut frame, 256, 196, "P / ESC / PAUSE: BACK TO TITLE", COL_BONE_DIM, 1)
+    draw_text_outline_c(mut frame, 256, 172, rematch_prompt(s.hands()), col, COL_BLACK, 2)
+    draw_text_c(mut frame, 256, 196, title_prompt(s.hands()), COL_BONE_DIM, 1)
     draw_sound_status(mut frame, s, 210)
     let note = if s.golden { "BLOOD MOON DECIDED IT!" } else { "WHAT A MATCH!" }
     draw_text_c(mut frame, 256, 224, note, COL_BLOOD_BRIGHT, 1)
@@ -1722,6 +1915,28 @@ priv fn draw_menu_row(mut frame: [u32], s: State, item: MenuItem, y: i32) {
     draw_text_c(mut frame, 256, y, label, if selected { COL_GOLD } else { COL_BONE_DIM }, 2)
 }
 
+/// How to play, in three lines, for as many as the menu is about to start a match for.
+priv fn draw_title_controls(mut frame: [u32], s: State) {
+    let two = s.menu_item is .TwoPlayers
+    if single_control(s, two) is .Some((control, who)) {
+        let more = if control is .Pad { "START/OPTIONS PAUSE  _ CONFIRM" } else { "PASS ALSO SWITCHES PLAYER" }
+        draw_player_text(mut frame, 228, who, control_line(control, VAMPIRE, two), COL_BONE_DIM)
+        draw_text_c(mut frame, 256, 240, more, COL_BONE_DIM, 1)
+        draw_text_c(mut frame, 256, 252, "FIRST TO 5 GOALS WINS", COL_BONE_DIM, 1)
+    } else {
+        let first = if two { s.pair[0] } else { s.alone }
+        let rules = match hands_of(first, s.pair[1]) {
+            .Keys => "P/ESC PAUSE  ENTER/NUM7 CONFIRM  M MUTE  FIRST TO 5 GOALS WINS",
+            .KeysAndPad => "P/ESC OR START/OPTIONS PAUSE  M MUTE  FIRST TO 5 GOALS WINS",
+            .Pad | .TouchAndPad => "START/OPTIONS PAUSE  FIRST TO 5 GOALS WINS",
+            .Touch => "FIRST TO 5 GOALS WINS",
+        }
+        draw_player_text(mut frame, 228, "P1: ", control_line(first, VAMPIRE, two), COL_BONE_DIM)
+        draw_player_text(mut frame, 240, "P2: ", control_line(s.pair[1], PLASMA, two), COL_BONE_DIM)
+        draw_text_c(mut frame, 256, 252, rules, COL_BONE_DIM, 1)
+    }
+}
+
 priv fn draw_title(mut frame: [u32], s: State) {
     let t = s.decor_tick()
     fill_rect(mut frame, 0, 0, 512, 288, COL_BG)
@@ -1746,11 +1961,8 @@ priv fn draw_title(mut frame: [u32], s: State) {
     draw_menu_row(mut frame, s, .TwoPlayers, 151)
     draw_menu_row(mut frame, s, .Difficulty, 173)
     let col = if blink(t, 20) { COL_GOLD } else { COL_BONE_DIM }
-    draw_text_outline_c(mut frame, 256, 204, "PRESS ENTER TO KICK OFF", col, COL_BLACK, 2)
-    // controls summary
-    draw_text_c(mut frame, 256, 228, "P1: WASD/ARROWS MOVE  SPACE/J SHOOT  Z/K PASS  X/L TACKLE  C RAGE", COL_BONE_DIM, 1)
-    draw_text_c(mut frame, 256, 240, "P2: ARROWS MOVE  NUM0 SHOOT  NUM1 PASS  NUM2 TACKLE  NUM3 RAGE", COL_BONE_DIM, 1)
-    draw_text_c(mut frame, 256, 252, "P/ESC PAUSE  ENTER/NUM7 CONFIRM  M MUTE  FIRST TO 5 GOALS WINS", COL_BONE_DIM, 1)
+    draw_text_outline_c(mut frame, 256, 204, kick_off_prompt(s.hands()), col, COL_BLACK, 2)
+    draw_title_controls(mut frame, s)
     draw_sound_status(mut frame, s, 268)
 }
 

@@ -177,6 +177,20 @@ pub fn Mode.from_id(id: u32) -> Option<Mode> {
     }
 }
 
+/// What a player plays on. It only decides which buttons the screens name.
+@derive(Copy, Eq)
+pub enum Control { Keys, Pad, Touch }
+
+/// From the control number in docs/ABI.md.
+pub fn Control.from_id(id: u32) -> Option<Control> {
+    match id {
+        0 => .Some(.Keys),
+        1 => .Some(.Pad),
+        2 => .Some(.Touch),
+        _ => .None,
+    }
+}
+
 @derive(Copy, Eq)
 pub enum Difficulty { Practice, Normal, Brutal }
 
@@ -451,6 +465,9 @@ pub struct State {
     muted: bool = false
     /// Drawing only: keeps the screen from shaking, flashing and pulsing.
     reduced_motion: bool = false
+    /// Drawing only: what player 1 plays on alone and in the menus, and what each has in a match for two.
+    alone: Control = .Keys
+    pair: [Control; 2] = [.Keys, .Keys]
     mode: Mode = .OnePlayer
     difficulty: Difficulty = .Normal
     menu_item: MenuItem = .OnePlayer

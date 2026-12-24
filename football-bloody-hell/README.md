@@ -62,6 +62,7 @@ Plug in a pad or pair it, before or after opening the page, and press a button. 
 - **Two players, one pad:** the pad is P2 and P1 has the keyboard, so nobody needs the numeric keypad.
 - On the result screen the bottom button is a rematch and the right one goes back to the title. Like every other control
   there, they wait for most of a second, so that a shot or pass at the final whistle does not skip the result.
+- The game's screens show a pad's buttons as four dots with one lit, once you use the pad.
 - The line under the game says who has which pad. In menus a pad lights up there while you press something on it.
 - If a pad in use drops out during a match, the match pauses. Plug it back in, or play on without it, and resume.
   A second pad that comes during a match goes to the player who has none; nobody else changes sides.
@@ -197,24 +198,24 @@ reproduce them; step timing is hardware-dependent and reported, not asserted.
 
 | measurement | result |
 |---|---|
-| wasm artifact | `web/football-bloody-hell.wasm` — **165,851 bytes raw**, **63,092 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 62,641 bytes) |
-| imports / exports | **0 imports**, 25 wasm exports (20 `fbh_*` + `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`) |
-| Blood state size | 5,028-byte flat fixed-size `State` behind a checked `std.hot` handle |
+| wasm artifact | `web/football-bloody-hell.wasm` — **171,886 bytes raw**, **65,960 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 65,441 bytes) |
+| imports / exports | **0 imports**, 26 wasm exports (21 `fbh_*` + `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`) |
+| Blood state size | 5,032-byte flat fixed-size `State` behind a checked `std.hot` handle |
 | `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.20 ms, **avg 0.240–0.252 ms** across runs, p50 0.237–0.238 ms, p95 0.272–0.409 ms, max 0.48–0.54 ms (≈4,000 fps equivalent; report-only) |
 | Browser step time reported by shell (`window.__fbh.stepTimeMs()`) | ~0.40–0.56 ms in headless Chromium |
 | startup | module compile ~0.28–0.36 ms, instantiate ~0.05–0.07 ms, alloc+create+reset ~0.09–0.16 ms in Node; page ready in headless Chromium within ~0.5 s |
-| audio cadence | 546 or 547 stereo frames every tick (32,768 Hz); 35/35 smoke checks including 541 consecutive 60-tick windows all summing to 32,768 frames within a reset epoch; muted ticks are all-zero with unchanged hashes and counts |
+| audio cadence | 546 or 547 stereo frames every tick (32,768 Hz); 36/36 smoke checks including 541 consecutive 60-tick windows all summing to 32,768 frames within a reset epoch; muted ticks are all-zero with unchanged hashes and counts |
 | audio signal (smoke run) | nonzero on every scripted tick; peak ~20,800 of 32,767; loud peaks bend smoothly instead of clipping; mute verified byte-zero |
 | `blood check` / `blood lint` | ok / **0 findings** |
-| `blood test` (dev and `--release`) | **149 passed, 0 failed, 0 skipped** |
-| `scripts/smoke.mjs` | **35 passed, 0 failed, 0 warnings, 0 skipped** (zero imports, 600 scripted ticks, 900-tick determinism, scripted Practice goal reached, mute/reduced-motion/setter/pause/slice contracts, memory unchanged across 600 steps) |
-| `scripts/browser-test.mjs` | **130 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 292 total requests all same-origin (0 external) |
+| `blood test` (dev and `--release`) | **154 passed, 0 failed, 0 skipped** |
+| `scripts/smoke.mjs` | **36 passed, 0 failed, 0 warnings, 0 skipped** (zero imports, 600 scripted ticks, 900-tick determinism, scripted Practice goal reached, mute/reduced-motion/controls/setter/pause/slice contracts, memory unchanged across 600 steps) |
+| `scripts/browser-test.mjs` | **133 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 310 total requests all same-origin (0 external) |
 | `scripts/audio-test.mjs` | **12 of 12 timing cases pass**: no glitches with ordinary display/device timing or when the player leaves and comes back, latency about 40–72 ms |
 | `scripts/pacing-test.mjs` | **29 of 29 timing cases pass**: no uneven frames once settled (3 s at most) at 11 display rates from 30 to 240 Hz, with exact and 1 ms timers; game speed within 0.1% |
-| `scripts/gamepad-test.mjs` | **19 of 19 tests pass** |
+| `scripts/gamepad-test.mjs` | **20 of 20 tests pass** |
 | screenshots | full-page browser captures: `docs/screenshots/title.png`, `playing.png`, `paused.png`, `mobile.png`, `mobile-playing.png` from headless Chromium at 1360×900 and 390×844 touch contexts; direct 512×288 framebuffer captures: `frame-title.png`, `frame-play.png`, `frame-goal.png`, `frame-rage.png`, `frame-result.png`, `frame-halftime.png`, `frame-bloodmoon.png` from `node scripts/capture-frames.mjs` |
 
-The wasm raw size is about 10% over the brief's rough "≤150 KB" aim (about 63 KB over the wire gzipped)
+The wasm raw size is about 15% over the brief's rough "≤150 KB" aim (about 66 KB over the wire gzipped)
 with zero imports; no wasm-opt post-processing is applied, and `blood build --release` output is
 committed as-is.
 
@@ -279,6 +280,7 @@ Full contract in [`docs/ABI.md`](docs/ABI.md). Summary:
 | `fbh_start_match` | `(h, mode, difficulty) -> u32` | direct match start for tests/tools |
 | `fbh_set_muted` | `(h, muted: u32) -> u32` | sets mute in any phase; returns effective 0/1; no hash change |
 | `fbh_set_reduced_motion` | `(h, reduced: u32) -> u32` | stills everything but the match in any phase; returns effective 0/1; picture only |
+| `fbh_set_controls` | `(h, alone, first, second: u32) -> u32` | whose buttons the menu screens name: 0 keyboard, 1 gamepad, 2 touch; returns 1, 0 if rejected; picture only |
 | `fbh_set_difficulty` | `(h, difficulty: u32) -> u32` | sets difficulty in TITLE (0..2); returns 1 on success, 0 if rejected |
 | `fbh_get_phase` | `(h) -> u32` | 0 TITLE, 1 KICKOFF, 2 PLAY, 3 GOAL, 4 HALF_TIME, 5 RESULT, 6 PAUSED, 7 GOLDEN_GOAL |
 | `fbh_get_score` | `(h, team) -> u32` | 0 Vampire FC, 1 Plasma FC |
@@ -332,7 +334,7 @@ the existing `public/shared.js` / `public/app.js` conventions.
 
 ## Tests and verification coverage
 
-- **Blood unit/integration tests (`game/game_tests.blood`, 149 tests, dev + release):** ABI
+- **Blood unit/integration tests (`game/game_tests.blood`, 154 tests, dev + release):** ABI
   constants, enum numbers and state size; reset/start-match/rematch determinism and seed
   sensitivity; mute hash-invariance and zero audio; 60-tick audio cadence / no clipping; tuning,
   shared beat, smooth loud peaks and spare voices; sounds pan to the side they happen on, hits and the
@@ -393,7 +395,7 @@ the existing `public/shared.js` / `public/app.js` conventions.
   stays close to real time, and that missed frames, stalls and a hidden tab cause no fast-forward.
 - **`scripts/gamepad-test.mjs`:** gives `web/gamepad.js` made-up pads and reads what they press tick by tick:
   buttons per phase and player, held buttons when a menu opens or closes, the stick's directions and dead zone
-  without flicker at their edges, presses shorter than a tick, who gets which pad, and pads that drop out, come back,
+  without flicker at their edges, presses shorter than a tick, who gets which pad and has one in hand, and pads that drop out, come back,
   have an unknown layout or send odd values.
 - **`scripts/browser-test.mjs`:** headless Chromium against a real static server. Verified page
   ready state, 512×288 canvas non-blankness and pixel changes, debug hook, Numpad5 unmapped,
@@ -413,7 +415,8 @@ the existing `public/shared.js` / `public/app.js` conventions.
   the focus. Page hide, a touch page's hidden tab and keys that arrive just after leaving are sent by hand.
   Gamepads are made up as well: `navigator.getGamepads` is replaced, and the game behind it is real. One and two pads
   play from the title to the result and back, a pad drops out in play and during a goal, and pads do nothing while the
-  page has no focus. Without a pad the page looks for one once and shows nothing about pads.
+  page has no focus. Without a pad the page looks for one once and shows nothing about pads. The page tells the core
+  what is in hand, so the game's own screens follow each switch between keys, touch and pads.
 - **Independent adversarial verification (DeepSeek Flash Max agents, scratch only, no repo
   edits):** a design/ABI review before implementation; a technical verifier that ran 239 custom
   ABI checks, 104,000 ABI fuzz ticks (all phases, goals, rematches, pause, mute, rage), 200,000
@@ -460,8 +463,6 @@ the existing `public/shared.js` / `public/app.js` conventions.
   Safari. How the stick feels has not been tried by hand.
 - **Gamepad layouts:** only pads that the browser reports with the "standard" layout work. For any other the page says
   so and the pad presses nothing. There is no way to change the buttons, no rumble and no mute on the pad.
-- **The game's own screens name only keys:** the title, pause, half-time and result screens are drawn in the core and
-  do not mention gamepads. The page and the help under it do.
 - **Two pads and the browser:** Firefox shows a pad only after a press on it, so press a button on both before starting
   a match for two.
 - **Idle 2P:** in a 2P match, both active outfield players are human; if both sit idle the AI

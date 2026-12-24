@@ -91,6 +91,8 @@ Losing a gamepad that somebody plays with pauses in the same way. While the play
 
 - Title: drippy pixel logo `FOOTBALL: BLOODY HELL!`, animated drips/bats/heartbeat, tagline,
   menu (1P, 2P, difficulty), `PRESS ENTER TO KICK OFF`, controls summary, mute state.
+- Title, half-time, pause and result screens name the buttons of what the players have in hand: keys, a gamepad's
+  (four dots with one lit, by position) or the touch controls. They follow whatever was used last.
 - HUD: team names/colours, score, clock, half indicator, blood meters, `BLOODY HELL!` indicator,
   commentary/pun ticker. Puns such as `A VENOMOUS STRIKE!`, `HE'S GOT NO BLOOD LEFT!`,
   `THAT'S A CLOT!`, `PLASMA'S PULSING!`, `BLOODY HELL!`, `BLOOD MOON RISING!`,

@@ -164,11 +164,17 @@ export class Gamepads {
     if (fresh || turned) this.use(pad);
   }
 
-  /** A player pressed something on this pad. */
+  /** A player pressed something on this pad, even if it means nothing in this phase. */
   use(pad) {
     if (!pad.used) pad.used = ++this.uses;
     if (this.two && pad.player === null) pad.player = this.playerWithoutPad();
     this.pressed |= 1 << this.playerOf(pad);
+    this.takeUp(pad);
+  }
+
+  /** The pad is what its player plays on now. */
+  takeUp(pad) {
+    if (!this.two || pad.player !== null) this.hands[this.playerOf(pad)] = pad;
   }
 
   /** For a pad that joins a match: first the player whose pad is gone, then player 2, who has no key of their own. */
@@ -196,6 +202,12 @@ export class Gamepads {
     }
     const pads = this.inOrder().filter((pad) => pad.connected);
     return pads.length > 1 ? pads.slice(0, 2) : [null, pads[0] || null]; // a single pad saves player 2 the numeric keypad
+  }
+
+  /** Who plays on a pad that is there: player 1 alone and in the menus, and each player of this match for two or the next. */
+  inHand() {
+    const here = (pad) => pad !== null && pad.connected;
+    return [this.hands[0], ...(this.two ? this.hands : this.seats())].map(here);
   }
 
   /** Follows the game from one tick to the next. */
@@ -234,9 +246,8 @@ export class Gamepads {
       if (this.two && pad.player === null && meaning === IN_PLAY) continue; // a third pad only works the menus
       for (const button of BUTTONS) if (down & (1 << button)) bits |= meaning[button] || 0;
       if (!bits) continue;
-      const player = this.playerOf(pad);
-      if (!this.two || pad.player !== null) this.hands[player] = pad;
-      mask |= (bits & PAUSE) | ((bits & PLAYER_BITS) << (player * TO_P2));
+      this.takeUp(pad);
+      mask |= (bits & PAUSE) | ((bits & PLAYER_BITS) << (this.playerOf(pad) * TO_P2));
     }
     return mask;
   }

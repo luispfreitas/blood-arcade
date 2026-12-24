@@ -17,6 +17,7 @@
  * increments matches once (local 2P friendlies only count as matches played, never streaks).
  * Mute + difficulty are persisted and restored through fbh_set_muted / fbh_set_difficulty.
  * The system "reduce motion" setting is followed live through fbh_set_reduced_motion.
+ * fbh_set_controls keeps the core's screens naming the buttons of what the players have in hand.
  */
 
 import { AudioFifo } from './audio-fifo.js';
@@ -65,7 +66,7 @@ const DPAD_DEAD_ZONE = 0.1; // radius around the centre that means "no direction
 
 /* Exports the shell cannot run without. Everything else in docs/ABI.md (getters for mode,
  * difficulty, flags, clock, frame_count, team_blood; fbh_set_muted, fbh_set_difficulty,
- * fbh_set_reduced_motion, fbh_state_hash, fbh_start_match, fbh_destroy, blood_free) is used when present and degrades
+ * fbh_set_reduced_motion, fbh_set_controls, fbh_state_hash, fbh_start_match, fbh_destroy, blood_free) is used when present and degrades
  * gracefully when absent, so the same shell runs against both the plumbing stub and the full core. */
 const REQUIRED_EXPORTS = ['memory', 'blood_alloc', 'fbh_abi_version', 'fbh_create', 'fbh_reset', 'fbh_set_buttons', 'fbh_step', 'fbh_get_phase', 'fbh_get_score'];
 
@@ -337,6 +338,7 @@ let uiPaused = null;
 let uiSound = '';
 let uiPhase = -1;
 let usingTouch = false; // the player's last input was a touch on the game, not a key or the mouse
+let touchLast = window.matchMedia('(pointer: coarse)').matches; // the same, but a gamepad does not end it; at first a guess
 let playingByTouch = false; // in a match and using touch: the game gets the whole screen
 let uiBadge = '';
 let touchMode = 'auto';
@@ -364,6 +366,7 @@ let padPauseDue = false; // a pad in use is gone and the match is not paused yet
 let padSilent = false; // playing by pad, but the browser wants a click or a key before it plays sound
 let wokeSound = false; // the last click or key gave it that
 let uiPads = '';
+let uiControls = '';
 
 /* ── Debug hook (read-only) ─────────────────────────────────────────────────────────────── */
 
@@ -607,7 +610,7 @@ function onKeyDown(e) {
   if (e.repeat || alreadyPausing) return; // state-based: a held key is tracked from its first press only
   heldKeys.add(e.code);
   keyTaps.add(e.code);
-  usingTouch = false;
+  playWith(false);
   if (e.code === 'KeyM' && !opt('fbh_get_flags')) toggleLocalMuted();
 }
 
@@ -741,6 +744,23 @@ function readPads() {
   padSilent = !audio.unlocked;
 }
 
+/** Player 1 used the touch screen, or a key or the mouse. */
+function playWith(touch) {
+  usingTouch = touch;
+  touchLast = touch;
+}
+
+/** Tells the core what the players have in hand, so that its screens name buttons they can press: see docs/ABI.md. */
+function syncControls() {
+  const [KEYS, PAD, TOUCH] = [0, 1, 2];
+  const [alone, first, second] = pads.connected ? pads.inHand() : [];
+  const other = touchLast && touchControlsShown() ? TOUCH : KEYS;
+  const controls = [alone && !usingTouch ? PAD : other, first ? PAD : other, second ? PAD : KEYS];
+  if (uiControls === controls.join() || !opt('fbh_set_controls')) return;
+  uiControls = controls.join();
+  wasm.fbh_set_controls(handle, ...controls);
+}
+
 /** The line under the picture that says who has which pad. */
 function showPads() {
   const lines = pads.connected || pads.missing ? pads.describe(usingTouch) : [];
@@ -851,9 +871,11 @@ const padMedia = window.matchMedia('(pointer: coarse), (hover: none), (max-width
 
 const pixelRatio = () => Math.max(1, Number(window.devicePixelRatio) || 1);
 
+const touchControlsShown = () => touchMode === 'on' || (touchMode === 'auto' && padMedia.matches);
+
 function fitScreen() {
   if (!els.wrap || !els.frame) return;
-  if (touchMode === 'on' || (touchMode === 'auto' && padMedia.matches)) {
+  if (touchControlsShown()) {
     fitTouchScreen();
   } else {
     leaveTouchLayout();
@@ -1029,6 +1051,7 @@ function fatal(err) {
 function startLoop() {
   running = true;
   // First tick + blit synchronously so the loading overlay clears without waiting for rAF.
+  syncControls();
   tick();
   blit();
   markReady();
@@ -1045,6 +1068,7 @@ function frame(now) {
       return;
     }
     readPads();
+    syncControls();
     const steps = pacer.steps(now);
     for (let i = 0; i < steps && running; i++) tick();
     showPads();
@@ -1288,10 +1312,10 @@ function initUi() {
   }, { capture: true, passive: true });
 
   // Touching the game or its controls means playing by touch; moving or clicking a mouse ends that, like a key does.
-  if (els.wrap) els.wrap.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') usingTouch = true; });
+  if (els.wrap) els.wrap.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') playWith(true); });
   for (const type of ['pointerdown', 'pointermove']) {
     window.addEventListener(type, (e) => {
-      if (e.pointerType === 'mouse' && (type === 'pointerdown' || e.movementX || e.movementY)) usingTouch = false;
+      if (e.pointerType === 'mouse' && (type === 'pointerdown' || e.movementX || e.movementY)) playWith(false);
     }, { passive: true });
   }
 

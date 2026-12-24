@@ -36,6 +36,7 @@ const REQUIRED_EXPORTS = [
   'fbh_set_muted',
   'fbh_set_difficulty',
   'fbh_set_reduced_motion',
+  'fbh_set_controls',
   'fbh_get_phase',
   'fbh_get_score',
   'fbh_get_mode',
@@ -674,6 +675,13 @@ async function main() {
     runReducedMotionTest(mod);
   } else {
     skip('motion.reduced_twin', 'missing export fbh_set_reduced_motion/fbh_get_flags/fbh_state_hash and/or step/create exports');
+  }
+
+  // ---- Controls named on the screens -----------------------------------------
+  if (hasMemory && [...baseGameExports, 'fbh_set_controls', 'fbh_state_hash'].every(hasFn)) {
+    runControlsTest(mod);
+  } else {
+    skip('controls.twin', 'missing export fbh_set_controls/fbh_state_hash and/or step/create exports');
   }
 
   // ---- Performance -----------------------------------------------------------
@@ -2012,6 +2020,50 @@ function runReducedMotionTest(mod) {
     for (const g of [gR, gN]) {
       if (g) g.dispose();
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Controls: only the texts on the menu screens depend on what the players have in hand
+// ---------------------------------------------------------------------------
+
+function runControlsTest(mod) {
+  const games = [];
+  try {
+    const problems = [];
+    const sets = [[0, 0, 0], [1, 0, 1], [2, 2, 1]];
+    for (const [i, controls] of sets.entries()) {
+      const g = createFreshGame(mod, SEED_MOTION, `controls${i}`);
+      games.push(g);
+      if ((g.exports.fbh_set_controls(g.handle, ...controls) >>> 0) !== 1) problems.push(`set_controls(${controls}) did not return 1`);
+      if ((g.exports.fbh_set_controls(g.handle, 0, 3, 0) >>> 0) !== 0) problems.push('set_controls(0, 3, 0) did not return 0');
+    }
+    const [keys, ...others] = games;
+    const hash = (g) => normHash(g.exports.fbh_state_hash(g.handle));
+    const picture = (g) => Buffer.from(g.frame.buffer, g.frame.byteOffset, g.frame.byteLength);
+    const seen = new Set();
+    // The title, a match, and a pause in it.
+    for (let i = 0; i < 800 && !problems.length; i++) {
+      const mask = i < 20 ? 0 : i === 700 ? BTN.PAUSE : i > 700 ? 0 : scriptMask(i - 20);
+      const frames = games.map((g) => stepGame(g, mask));
+      const phase = keys.exports.fbh_get_phase(keys.handle) >>> 0;
+      seen.add(phase);
+      const menu = [PHASE.TITLE, PHASE.HALF_TIME, PHASE.RESULT, PHASE.PAUSED].includes(phase);
+      others.forEach((g, k) => {
+        const label = `tick ${i} (${PHASE_NAMES[phase]}), controls ${sets[k + 1]}`;
+        if (hash(g) !== hash(keys)) problems.push(`${label}: state hash differs`);
+        const n = frames[k + 1];
+        if (n !== frames[0] || g.audio.subarray(0, n * 2).some((v, j) => v !== keys.audio[j])) problems.push(`${label}: audio differs`);
+        if (picture(g).equals(picture(keys)) === menu) problems.push(`${label}: the picture is ${menu ? 'the same' : 'different'}`);
+      });
+    }
+    for (const phase of [PHASE.TITLE, PHASE.PLAY, PHASE.PAUSED]) if (!seen.has(phase)) problems.push(`never reached ${PHASE_NAMES[phase]}`);
+    if (problems.length) fail('controls.twin', problems.slice(0, 5).join('; '));
+    else pass('controls.twin', 'keyboard, gamepad and touch: title and pause screen differ, 680 ticks of play do not; state hash and audio equal every tick');
+  } catch (e) {
+    fail('controls.twin', `trap/error: ${errText(e)}`);
+  } finally {
+    for (const g of games) g.dispose();
   }
 }
 

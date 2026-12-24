@@ -34,6 +34,7 @@ const REQUIRED_EXPORTS = [
   'fbh_set_muted',
   'fbh_set_difficulty',
   'fbh_set_reduced_motion',
+  'fbh_set_controls',
   'fbh_get_phase',
   'fbh_get_score',
   'fbh_get_mode',
@@ -591,6 +592,7 @@ async function checkTouchScreen(browser, origin, bucket, screen) {
 /** Page script: logs the mask the core gets on every tick in window.__masks, also when one frame runs two ticks. */
 function logMasks() {
   window.__masks = [];
+  window.__controls = []; // every set of controls the page told the core, for the screens to name
   const instantiate = WebAssembly.instantiateStreaming;
   WebAssembly.instantiateStreaming = async (...args) => {
     const { module, instance } = await instantiate(...args);
@@ -598,7 +600,11 @@ function logMasks() {
       window.__masks.push(mask);
       return instance.exports.fbh_set_buttons(handle, mask);
     };
-    return { module, instance: { exports: { ...instance.exports, fbh_set_buttons: setButtons } } };
+    const setControls = (handle, ...controls) => {
+      window.__controls.push(controls.join());
+      return instance.exports.fbh_set_controls(handle, ...controls);
+    };
+    return { module, instance: { exports: { ...instance.exports, fbh_set_buttons: setButtons, fbh_set_controls: setControls } } };
   };
 }
 
@@ -1389,6 +1395,7 @@ function fakePads() {
 }
 
 const together = (...scripts) => ({ content: scripts.map((script) => `(${script})();`).join('\n') });
+const CONTROL_NAMES = ['KEYS', 'PAD', 'TOUCH']; // docs/ABI.md
 const PAD = { BOTTOM: 0, RIGHT: 1, LEFT: 2, TOP: 3, START: 9 };
 const PAD_BITS = [['bottom', PAD.BOTTOM, 32], ['right', PAD.RIGHT, 16], ['left', PAD.LEFT, 64], ['top', PAD.TOP, 128]];
 /* The eight directions: mask, d-pad buttons, stick. */
@@ -1420,7 +1427,14 @@ function padPlayer(page, problems) {
     const line = await page.evaluate(() => [...document.querySelectorAll('#pad-line .pad-item:not(.pad-sound)')].map((el) => el.textContent).join(' | '));
     if (line !== expected) problems.push(`${label}: the page says "${line}", expected "${expected}"`);
   };
-  return { plug, unplug, hold, press, expectMask, expectLine };
+  /** What the screens name: 'KEYS', 'PAD' or 'TOUCH' for player 1 alone, and for both players of a match for two. */
+  const expectControls = async (label, ...expected) => {
+    await page.evaluate(() => window.__run(2)); // a key counts in one frame and the screens follow in the next
+    const told = await page.evaluate(() => window.__controls.at(-1));
+    const names = told.split(',').map((id) => CONTROL_NAMES[id]).join();
+    if (names !== expected.join()) problems.push(`${label}: the screens name ${names}, expected ${expected.join()}`);
+  };
+  return { plug, unplug, hold, press, expectMask, expectLine, expectControls };
 }
 
 /** Every button and direction of a pad that plays for the given player: 0 or 1. */
@@ -1636,6 +1650,85 @@ async function checkPadLost(browser, origin, bucket) {
     await plug(0);
     await expectPhases('back before the kick-off', [GOAL, KICKOFF, PLAY], 1000, PLAY);
     check('pad.lost_goal', problems, 'after a goal the kick-off pauses, unless the pad is back by then');
+  } finally {
+    await context.close();
+  }
+}
+
+/** The game's own screens name the buttons of whatever was used last. */
+async function checkScreenControls(browser, origin, bucket) {
+  const game = await openPadPage(browser, origin, bucket);
+  const { context, page, run, plug, unplug, hold, press, problems, expectControls } = game;
+  /** The part of the title with the prompt and the controls. */
+  const texts = () => page.evaluate(() => {
+    const pixels = document.getElementById('game').getContext('2d').getImageData(0, 200, 512, 64).data;
+    return pixels.reduce((sum, value) => (Math.imul(sum, 31) + value) | 0, 0);
+  });
+  try {
+    await page.emulateMedia({ reducedMotion: 'reduce' }); // so that nothing but the texts changes
+    await waitHookNumber(page, 'flags', (flags) => (flags & 32) !== 0, 5000);
+    await expectControls('on a computer', 'KEYS', 'KEYS', 'KEYS');
+    const keys = await texts();
+    await plug(0);
+    await expectControls('a pad nobody has used', 'KEYS', 'KEYS', 'PAD');
+    await press(0, PAD.TOP);
+    await expectControls('pressed it', 'PAD', 'KEYS', 'PAD');
+    if ((await texts()) === keys) problems.push('the title did not change');
+    await page.keyboard.press('KeyD');
+    await expectControls('pressed a key', 'KEYS', 'KEYS', 'PAD');
+    await press(0, PAD.TOP);
+    await expectControls('and the pad again', 'PAD', 'KEYS', 'PAD');
+    await plug(1);
+    await press(1, PAD.TOP);
+    await expectControls('two pads', 'PAD', 'PAD', 'PAD');
+    await unplug(1);
+    await unplug(0);
+    await expectControls('none left', 'KEYS', 'KEYS', 'KEYS');
+    if ((await texts()) !== keys) problems.push('the title is not what it was');
+    check('screens.title', problems.splice(0), 'the title follows the last input between keyboard and gamepads');
+
+    await plug(0);
+    await run(1);
+    await press(0, PAD.BOTTOM);
+    await run(200, PLAY);
+    await hold(0, [], 1, 0);
+    await unplug(0);
+    await run(2);
+    if ((await hookNumber(page, 'phase')) !== PAUSED) problems.push('it did not pause');
+    await expectControls('lost the pad', 'KEYS', 'KEYS', 'KEYS');
+    await plug(0);
+    await expectControls('plugged it in again', 'PAD', 'KEYS', 'PAD');
+    const told = await page.evaluate(() => window.__controls.length);
+    await run(100);
+    if ((await page.evaluate(() => window.__controls.length)) !== told) problems.push('the page tells the core again and again');
+    check('screens.pause', problems, 'after losing the pad the pause screen names keys, and the pad again once it is back');
+  } finally {
+    await context.close();
+  }
+}
+
+/** The same on a phone: before the first touch, with the controls switched off, and next to a pad and a keyboard. */
+async function checkScreenTouch(browser, origin, bucket) {
+  const { context, page, tap } = await openTouchPage(browser, origin, bucket, { width: 390, height: 844 }, together(handDrivenFrames, logMasks, fakePads));
+  try {
+    const problems = [];
+    const { plug, press, expectControls } = padPlayer(page, problems);
+    await expectControls('on a phone', 'TOUCH', 'TOUCH', 'KEYS');
+    await page.keyboard.press('KeyD');
+    await expectControls('pressed a key', 'KEYS', 'KEYS', 'KEYS');
+    await tap('#game');
+    await expectControls('touched the game', 'TOUCH', 'TOUCH', 'KEYS');
+    await plug(0);
+    await press(0, PAD.TOP);
+    await expectControls('pressed a pad', 'PAD', 'TOUCH', 'PAD');
+    await tap('#game');
+    await expectControls('touched the game again', 'TOUCH', 'TOUCH', 'PAD');
+    await page.evaluate(() => {
+      const button = document.getElementById('btn-touch');
+      while (!button.textContent.endsWith('OFF')) button.click();
+    });
+    await expectControls('without the controls on screen', 'KEYS', 'KEYS', 'PAD');
+    check('screens.touch', problems, 'a phone starts with touch; a key, a pad and a touch each take over; without the touch controls no screen asks to tap them');
   } finally {
     await context.close();
   }
@@ -2470,7 +2563,7 @@ async function main() {
       const leaving = [
         checkLeavingSound, checkHiddenSound, checkLeavingMatch, checkLeavingLongMatch, checkLeavingEmbed, checkHiddenTab, checkOwnPause, checkOwnControls,
       ];
-      const withPads = [checkPadAlone, checkPadPairs, checkPadLost, checkPadAway, checkPadFrames, checkPadTouch, checkPadEmbed, checkPadSound];
+      const withPads = [checkPadAlone, checkPadPairs, checkPadLost, checkPadAway, checkPadFrames, checkPadTouch, checkPadEmbed, checkPadSound, checkScreenControls, checkScreenTouch];
       await runTogether([
         ...withPads.map((run) => () => run(browser, srv.url, buckets.pad)),
         ...leaving.map((run) => () => run(browser, srv.url, buckets.leave)),
