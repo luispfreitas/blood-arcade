@@ -1,0 +1,188 @@
+/// The helicopter, the bucket on its rope, and the water between the bucket and the ground.
+namespace hell_and_high_water
+
+priv fn length(x: f32, y: f32) -> f32 { (x * x + y * y).sqrt() }
+
+priv fn ground_under(s: State, x: f32) -> f32 {
+    s.land.ground[std.num.clamp(x, 0.0, (W - 1).to_f32()).to_u32()].to_f32()
+}
+
+priv fn heli_tick(mut s: State, keys: u32) {
+    let h = s.heli
+    let push = 1.0 - LOAD * h.water.to_f32() / BUCKET.to_f32()
+    let to_x: f32 = 0.0
+    let to_y: f32 = 0.0
+    if h.pull_up > 0 {
+        h.pull_up -= 1
+        to_y = -1.0
+    } else {
+        if keys & BTN_LEFT != 0 { to_x -= 1.0 }
+        if keys & BTN_RIGHT != 0 { to_x += 1.0 }
+        if keys & BTN_UP != 0 { to_y -= 1.0 }
+        if keys & BTN_DOWN != 0 { to_y += 1.0 }
+    }
+    if to_x != 0.0 { h.face = if to_x > 0.0 { 1 } else { -1 } }
+    h.vx = (h.vx + to_x * PUSH_X * push + s.wind * 0.006) * DRAG_X
+    h.vy = (h.vy + to_y * PUSH_Y * push) * DRAG_Y
+    h.x += h.vx
+    h.y += h.vy
+    if h.x < 24.0 || h.x > (W - 24).to_f32() {
+        h.x = std.num.clamp(h.x, 24.0, (W - 24).to_f32())
+        h.vx = 0.0
+    }
+    if h.y < 34.0 {
+        h.y = 34.0
+        h.vy = 0.0
+    }
+    // Its skids do not go below the ground, nor below the lake.
+    let floor = std.num.min(ground_under(s, h.x), s.lake_y.to_f32()) - 10.0
+    if h.y > floor {
+        h.y = floor
+        h.vy = -h.vy * 0.3
+    }
+    s.heli = h
+    swing_bucket(mut s)
+    warm_up(mut s)
+    let wants_water = keys & BTN_DROP != 0 || s.heli.pull_up > 0
+    s.heli.pouring = wants_water && s.heli.water > 0
+    s.heli.scooping = false
+    if s.heli.pouring { pour(mut s) } else { scoop(mut s) }
+    grab(mut s)
+}
+
+/// The bucket is a weight on a rope: it falls, swings and lags behind.
+priv fn swing_bucket(mut s: State) {
+    let h = s.heli
+    let (old_x, old_y) = (h.bx, h.by)
+    let is_wet = is_kind(s, h.bx, h.by, WATER)
+    let drag = if is_wet { 0.8 } else { SWING_DRAG }
+    h.bvx = (h.bvx + s.wind * 0.004) * drag
+    h.bvy = (h.bvy + GRAVITY) * drag
+    h.bx += h.bvx
+    h.by += h.bvy
+    let (dx, dy) = (h.bx - h.x, h.by - h.y - 6.0)
+    let far = length(dx, dy)
+    if far > ROPE {
+        h.bx = h.x + dx * ROPE / far
+        h.by = h.y + 6.0 + dy * ROPE / far
+    }
+    h.bx = std.num.clamp(h.bx, 8.0, (W - 9).to_f32())
+    h.by = std.num.min(h.by, ground_under(s, h.bx) - 4.0)
+    h.bvx = h.bx - old_x
+    h.bvy = h.by - old_y
+    s.heli = h
+}
+
+priv fn is_kind(s: State, x: f32, y: f32, kind: u8) -> bool {
+    if x < 0.0 || y < 0.0 { return false }
+    let (cx, cy) = (x.to_u32(), y.to_u32())
+    cx < W && cy < H && s.land.kind[at(cx, cy)] == kind
+}
+
+/// How much of the helicopter is in flames, 0 to 1.
+priv fn in_flames(s: State) -> f32 {
+    let n: f32 = 0.0
+    for j in 0u32..4 {
+        for i in 0u32..5 {
+            let x = (s.heli.x - 14.0 + i.to_f32() * 7.0).to_u32()
+            let y = (s.heli.y - 6.0 + j.to_f32() * 4.0).to_u32()
+            if y < H && x < W && s.land.flame[at(x, y)] > 5 { n += 0.05 }
+        }
+    }
+    n
+}
+
+/// Flames heat the engine. When it gets too hot the pilot has to pull up, and the water goes where it goes.
+priv fn warm_up(mut s: State) {
+    let n = in_flames(s)
+    s.heli.heat = std.num.max(s.heli.heat + n * HEAT_UP * 2.0 - (if n > 0.0 { 0.0 } else { HEAT_DOWN }), 0.0)
+    if s.heli.heat >= 1.0 && s.heli.pull_up == 0 {
+        s.heli.heat = 0.4
+        s.heli.pull_up = PULL_UP_TICKS
+    }
+}
+
+/// The bucket takes the very cells of water that it dips into.
+priv fn scoop(mut s: State) {
+    let take = std.num.min(SCOOP_RATE, BUCKET - s.heli.water)
+    let (cx, cy) = (s.heli.bx.to_i32(), s.heli.by.to_i32())
+    for dy in -DIP / 2..=DIP {
+        for dx in -DIP..=DIP {
+            if take == 0 { return }
+            let x = cx + dx
+            let y = cy + dy
+            if x < 6 || y < 6 || x >= W.to_i32() - 6 || y >= H.to_i32() - 6 { continue }
+            let i = at(x.to_u32(), y.to_u32())
+            if s.land.kind[i] != WATER { continue }
+            s.land.kind[i] = AIR
+            wake(mut s.land.flow_awake, x.to_u32(), y.to_u32())
+            s.heli.water += 1
+            s.heli.scooping = true
+            take -= 1
+        }
+    }
+}
+
+priv fn pour(mut s: State) {
+    let n = std.num.min(POUR_RATE, s.heli.water)
+    s.heli.water -= n
+    for _ in 0..n {
+        let x = s.heli.bx + rnd_f(mut s) * 9.0 - 4.5
+        let y = s.heli.by + 3.0 + rnd_f(mut s) * 4.0
+        let vx = s.heli.bvx + rnd_f(mut s) * 0.7 - 0.35
+        let vy = std.num.max(s.heli.bvy, 0.0) + 0.8 + rnd_f(mut s) * 0.8
+        s.drops[s.drop_next] = Drop { x, y, vx, vy, live: true }
+        s.drop_next = (s.drop_next + 1) % DROPS
+    }
+}
+
+/// Falling water keeps the way it had, bends with the wind and becomes part of the valley where it lands.
+priv fn drops_tick(mut s: State) {
+    for k in 0..DROPS {
+        let d = s.drops[k]
+        if !d.live { continue }
+        d.vx = d.vx * 0.99 + s.wind * 0.012
+        d.vy = std.num.min(d.vy + 0.13, 5.0)
+        let steps = std.num.max(d.vx.abs(), d.vy).to_u32() + 1
+        for _ in 0..steps {
+            let nx = d.x + d.vx / steps.to_f32()
+            let ny = d.y + d.vy / steps.to_f32()
+            if nx < 6.0 || nx >= (W - 6).to_f32() || ny >= (H - 6).to_f32() {
+                d.live = false
+                break
+            }
+            let to = at(nx.to_u32(), ny.to_u32())
+            s.land.flame[to] = 0
+            let kind = s.land.kind[to]
+            if kind == ROCK || kind == WATER || s.land.fuel[to] != 0 {
+                let (lx, ly) = if kind == ROCK || kind == WATER { (d.x.to_u32(), d.y.to_u32()) } else { (nx.to_u32(), ny.to_u32()) }
+                if s.land.kind[at(lx, ly)] != ROCK { s.land.kind[at(lx, ly)] = WATER }
+                wake(mut s.land.flow_awake, lx, ly)
+                wake(mut s.land.fire_awake, lx, ly)
+                d.live = false
+                break
+            }
+            d.x = nx
+            d.y = ny
+        }
+        s.drops[k] = d
+    }
+}
+
+/// People on a roof take hold of the bucket when it hangs within reach for a moment.
+priv fn grab(mut s: State) {
+    for h in mut s.houses {
+        if h.roof == 0 || h.lost { continue }
+        let dx = s.heli.bx - (h.x + HOUSE_W / 2).to_f32()
+        let dy = s.heli.by - (h.y - 30).to_f32()
+        if length(dx, dy) > GRAB_REACH || s.heli.pull_up > 0 { continue }
+        s.heli.grab += 1
+        if s.heli.grab >= GRAB_TICKS {
+            s.heli.grab = 0
+            h.roof -= 1
+            s.safe += 1
+        }
+        return
+    }
+    s.heli.grab = 0
+}

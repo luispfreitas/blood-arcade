@@ -1,0 +1,505 @@
+/// The picture of the valley: a night sky, everything in it lit by the flames that are really there, and the helicopter.
+namespace hell_and_high_water
+
+/// The grid of firelight and smoke.
+priv const GRID_W: u32 = 384
+priv const GRID_H: u32 = 72
+priv const GRID: u32 = 27648
+
+/// Steps of firelight that a surface can have.
+priv const LIGHTS: u32 = 32
+priv const SKIN_COUNT: u32 = 21
+
+// What the SKIN_* numbers look like in daylight.
+priv const SKINS: [u32; 21] = [
+    0xff000000,
+    0xff2e3c18, 0xff3a5222, 0xff466a30, 0xff5c8844,
+    0xff30603c, 0xff3a7448,
+    0xff303c52, 0xff40526e,
+    0xffa8b4c8, 0xff485476, 0xff3a42a4, 0xff4c56c0, 0xff6ed2ff, 0xff304060,
+    0xff1a161c, 0xff345a42, 0xff3e4a62, 0xff303a4e, 0xff282c3e, 0xff202232,
+]
+
+// From the last smoke-red to nearly white, for flames of growing heat.
+priv const FLAMES: [u32; 16] = [
+    0xff101050, 0xff101878, 0xff1420a0, 0xff1428c0, 0xff1434d8, 0xff1846ea, 0xff1c5cf6, 0xff2074fe,
+    0xff288cff, 0xff34a4ff, 0xff48baff, 0xff60ccff, 0xff80dcff, 0xffa0e8ff, 0xffc0f0ff, 0xffe0f8ff,
+]
+
+priv const BAYER: [i32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// The clock of everything that only decorates.
+priv fn State.decor(s: State) -> u32 { if s.is_calm { 0 } else { s.age } }
+
+/// How far the morning has come, 0 to 256. It comes with the rain.
+priv fn morning(s: State) -> u32 {
+    match s.phase {
+        .Rain => (RAIN_TICKS - std.num.min(s.clock, RAIN_TICKS)) * 180 / RAIN_TICKS,
+        .Result => 180,
+        _ => 0,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Firelight and smoke
+// ---------------------------------------------------------------------------
+
+/// Gathers the flames near the view and spreads their light. `fresh` is how much of it is new.
+@overflow(wrap)
+priv fn shine(flame: [u8], awake: [u8], mut light: [f32], mut work: [f32], cam: u32, fresh: f32) {
+    let x0 = std.num.max(cam / 32, 2) - 2
+    let x1 = std.num.min(cam / 32 + 19, BLOCKS_X)
+    for y in 0..GRID_H { for x in x0 * 8..x1 * 8 { work[y * GRID_W + x] = 0.0 } }
+    for by in 0u32..BLOCKS_Y {
+        for bx in x0..x1 {
+            if awake[by * BLOCKS_X + bx] == 0 { continue }
+            for y in 0u32..16 {
+                let row = (by * 16 + y) * W + bx * 32
+                let to = (by * 4 + y / 4) * GRID_W + bx * 8
+                // Every second cell is enough.
+                for x in 0u32..16 { work[to + x / 2] += flame[row + x * 2 + (y & 1)].to_f32() }
+            }
+        }
+    }
+    // Four sweeps, each leaving a tail behind it, make a soft round glow.
+    let keep: f32 = 0.86
+    for y in 0..GRID_H {
+        let row = y * GRID_W
+        let v: f32 = 0.0
+        for x in x0 * 8..x1 * 8 {
+            v = v * keep + work[row + x]
+            work[row + x] = v
+        }
+        v = 0.0
+        for back in 1..=(x1 - x0) * 8 {
+            let i = row + x1 * 8 - back
+            v = v * keep + work[i] * 0.02
+            work[i] = v
+        }
+    }
+    for y in 1..GRID_H { for x in x0 * 8..x1 * 8 { work[y * GRID_W + x] += work[(y - 1) * GRID_W + x] * keep } }
+    for back in 2..=GRID_H {
+        let y = GRID_H - back
+        for x in x0 * 8..x1 * 8 {
+            let i = y * GRID_W + x
+            work[i] += work[i + GRID_W] * keep
+        }
+    }
+    for y in 0..GRID_H {
+        for x in x0 * 8..x1 * 8 {
+            let i = y * GRID_W + x
+            light[i] += (work[i] * 0.02 - light[i]) * fresh
+        }
+    }
+}
+
+/// Smoke rises from the fire and goes with the wind.
+@overflow(wrap)
+priv fn smoke_tick(mut smoke: [f32], flame: [u8], awake: [u8], wind: f32, tick: u32) {
+    for by in 0u32..BLOCKS_Y {
+        for bx in 0u32..BLOCKS_X {
+            if awake[by * BLOCKS_X + bx] == 0 { continue }
+            for k in 0u32..32 {
+                let i = (by * 16 + k / 8 * 4 + (tick & 3)) * W + bx * 32 + (k & 7) * 4 + (tick >> 2 & 3)
+                if flame[i] > 6 { smoke[(by * 4 + k / 8) * GRID_W + bx * 8 + (k & 7)] += 0.05 }
+            }
+        }
+    }
+    let side = wind * 0.75
+    let is_left = side < 0.0
+    let part = side.abs()
+    for y in 0..GRID_H - 1 {
+        let row = y * GRID_W
+        for step in 1..GRID_W - 1 {
+            // Against the wind, so that nothing is moved twice.
+            let x = if is_left { step } else { GRID_W - 1 - step }
+            let up = smoke[row + x] * 0.62 + smoke[row + GRID_W + x] * 0.38
+            let from = if is_left { smoke[row + x + 1] } else { smoke[row + x - 1] }
+            smoke[row + x] = (up + (from - up) * part) * 0.9885
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The valley
+// ---------------------------------------------------------------------------
+
+/// A surface under the moon, or in the morning, with `l` of LIGHTS firelight on it.
+priv fn lit(day: u32, l: u32, morning: u32, is_wet: bool) -> u32 {
+    let m = morning.to_f32() / 256.0
+    let f = l.to_f32() / 31.0
+    let r = (day & 255).to_f32()
+    let g = (day >> 8 & 255).to_f32()
+    let b = (day >> 16 & 255).to_f32()
+    let wet: f32 = if is_wet { 1.0 } else { 0.0 }
+    // Wet things are darker and shine blue: what is soaked has to be seen.
+    let r2 = r * (0.42 + m * 0.5 - wet * 0.12 + f * 1.25) + f * f * 70.0 - wet * 4.0
+    let g2 = g * (0.46 + m * 0.42 - wet * 0.02 + f * 0.8) + f * f * 26.0 + wet * 10.0
+    let b2 = b * (0.74 + m * 0.2 + f * 0.25) + wet * 40.0 + 6.0
+    rgb(channel(r2), channel(g2), channel(b2))
+}
+
+priv fn channel(v: f32) -> u32 { std.num.clamp(v, 0.0, 255.0).to_u32() }
+
+/// The far mountains and the near hills: how many rows above the bottom of the sky they reach.
+priv fn ridge(x: f32, tall: f32, turn: f32) -> f32 {
+    ((x * 0.011 + turn).sin() * 0.5 + (x * 0.027 + turn * 2.0).sin() * 0.28 + (x * 0.071 + turn * 3.0).sin() * 0.1 + 0.6) * tall
+}
+
+priv fn draw_valley(s: State, mut frame: [u32]) {
+    let dawn = morning(s)
+    let cam = s.cam.to_u32()
+    // Every surface under every light, dry and wet.
+    let colors: [u32; 1344] = [0; 1344]
+    for k in 0..SKIN_COUNT {
+        for l in 0..LIGHTS {
+            colors[k * LIGHTS + l] = lit(SKINS[k], l, dawn, false)
+            colors[(k + SKIN_COUNT) * LIGHTS + l] = lit(SKINS[k], l, dawn, true)
+        }
+    }
+    for l in 0..LIGHTS {
+        // Somebody is at home.
+        colors[SKIN_WINDOW.to_u32() * LIGHTS + l] = rgb(255, 204, 104)
+        colors[(SKIN_COUNT + SKIN_WINDOW.to_u32()) * LIGHTS + l] = rgb(236, 206, 140)
+    }
+    let far: [u32; 512] = [0; 512]
+    let near: [u32; 512] = [0; 512]
+    for x in 0..VIEW_W {
+        far[x] = 206 - ridge(x.to_f32() + s.cam * 0.12, 92.0, s.valley.to_f32() * 0.7).to_u32()
+        near[x] = 214 - ridge(x.to_f32() + s.cam * 0.3 + 300.0, 52.0, s.valley.to_f32() * 1.3).to_u32()
+    }
+    draw_cells(
+        s.land.kind, s.land.fuel, s.land.flame, s.land.wet, s.land.skin, s.land.light, s.land.smoke, mut frame,
+        colors, far, near, cam, (s.tick >> 4).to_u16(), dawn, s.decor(), sky_flash(s),
+    )
+    draw_stars(s, mut frame, cam, far, near)
+}
+
+/// How much lightning lights the sky, 0 to 256: one soft swell, and none with reduced motion.
+priv fn sky_flash(s: State) -> u32 {
+    if s.is_calm || s.since_strike > 40 { return 0 }
+    if s.since_strike < 8 { s.since_strike * 12 } else { 96 - (s.since_strike - 8) * 3 }
+}
+
+@overflow(wrap)
+priv fn draw_cells(
+    kind: [u8], fuel: [u8], flame: [u8], wet: [u16], skin: [u8], light: [f32], smoke: [f32], mut frame: [u32],
+    colors: [u32; 1344], far: [u32; 512], near: [u32; 512], cam: u32, now: u16, dawn: u32, decor: u32, flash: u32,
+) {
+    let lights: [i32; 130] = [0; 130]
+    let smokes: [i32; 130] = [0; 130]
+    let sky: [u32; 32] = [0; 32]
+    let hill: [u32; 32] = [0; 32]
+    let hill2: [u32; 32] = [0; 32]
+    let gx0 = cam / 4
+    let col = cam & 3
+    for y in 0..H {
+        let gy = std.num.max(y, 2) - 2
+        let row_a = gy / 4 * GRID_W + gx0
+        let row_b = std.num.min(gy / 4 + 1, GRID_H - 1) * GRID_W + gx0
+        let fy = (gy & 3).to_f32() * 0.25
+        for g in 0u32..129 {
+            let a = std.num.min(row_a + g, GRID - 1)
+            let b = std.num.min(row_b + g, GRID - 1)
+            lights[g] = (std.num.min(light[a] + (light[b] - light[a]) * fy, 31.0) * 16.0).to_i32()
+            smokes[g] = (std.num.min(smoke[a] + (smoke[b] - smoke[a]) * fy, 1.0) * 200.0).to_i32()
+        }
+        lights[129] = lights[128]
+        smokes[129] = smokes[128]
+        sky_row(y, dawn, flash, mut sky, mut hill, mut hill2)
+        for sx in 0..VIEW_W {
+            let i = y * W + cam + sx
+            let g = (sx + col) >> 2
+            let fx = ((sx + col) & 3).to_i32()
+            let d = BAYER[(y & 3) * 4 + (sx + cam & 3)]
+            let l = std.num.clamp((lights[g] * (4 - fx) + lights[g + 1] * fx + d * 4) >> 6, 0, 31).to_u32()
+            let k = kind[i]
+            let f = flame[i].to_u32()
+            let c: u32 = 0
+            if k == WATER {
+                c = mix(rgb(70, 130, 196), rgb(255, 214, 160), l * 3)
+            } else if k == EMBER {
+                c = rgb(255, 196, 92)
+            } else if f > 3 {
+                c = FLAMES[std.num.min(f / 3, 15)]
+            } else {
+                if skin[i] != 0 {
+                    let is_wet = fuel[i] != 0 && wet[i] > now
+                    c = colors[(skin[i].to_u32() + (if is_wet { SKIN_COUNT } else { 0 })) * LIGHTS + l]
+                } else {
+                    c = if y >= near[sx] { hill2[l] } else if y >= far[sx] { hill[l] } else { sky[l] }
+                    let m = (smokes[g] * (4 - fx) + smokes[g + 1] * fx + d * 3) >> 5
+                    if m > 0 { c = mix(c, mix(rgb(52, 48, 62), rgb(210, 104, 62), l * 7), (m * 8).to_u32()) }
+                }
+                if k == STEAM { c = mix(c, rgb(206, 210, 226), 130) }
+            }
+            frame[y * VIEW_W + sx] = c
+        }
+    }
+    let _ = decor
+}
+
+/// The colours of the sky and of both rows of hills in this row, for every step of firelight.
+priv fn sky_row(y: u32, dawn: u32, flash: u32, mut sky: [u32; 32], mut hill: [u32; 32], mut hill2: [u32; 32]) {
+    let down = std.num.min(y * 256 / 220, 256)
+    let night = mix(rgb(8, 9, 26), rgb(38, 30, 66), down)
+    let day = mix(rgb(70, 92, 150), rgb(250, 176, 146), down)
+    let base = mix(mix(night, day, dawn), rgb(150, 160, 220), flash)
+    let far = mix(mix(rgb(20, 20, 46), rgb(108, 100, 146), dawn), rgb(110, 120, 180), flash / 2)
+    let near = mix(rgb(14, 15, 34), rgb(74, 74, 112), dawn)
+    for l in 0u32..32 {
+        // Fire tints the haze over the valley more than the hills behind it.
+        sky[l] = glow_on(base, rgb(168, 62, 20), l * l / 5)
+        hill[l] = glow_on(far, rgb(150, 56, 22), l * l / 5)
+        hill2[l] = glow_on(near, rgb(150, 56, 22), l * l / 5)
+    }
+}
+
+priv fn draw_stars(s: State, mut frame: [u32], cam: u32, far: [u32; 512], near: [u32; 512]) {
+    let dawn = morning(s)
+    if dawn > 150 { return }
+    let r = s.valley.wrapping_mul(2654435761) ^ 0x2545f491
+    let sway = cam / 24
+    // The moon stands on the upper left, where the light on the trees comes from.
+    let mx = 96 - sway.to_i32() / 3
+    for dy in -11i32..=11 {
+        for dx in -11i32..=11 {
+            let d = dx * dx + dy * dy
+            if d > 122 { continue }
+            let is_dark = (dx + 4) * (dx + 4) + (dy + 3) * (dy + 3) < 8 || (dx - 4) * (dx - 4) + (dy - 4) * (dy - 4) < 11
+            sky_dot(mut frame, far, near, s, mx + dx, 54 + dy, mix(if is_dark { rgb(206, 204, 214) } else { rgb(236, 234, 226) }, rgb(110, 120, 170), dawn))
+        }
+    }
+    for k in 0u32..90 {
+        r = rng_step(r)
+        let x = ((r >> 4) % 600 + 600 - sway) % 600
+        let y = (r >> 16) % 150 + 2
+        if (s.decor() / 9 + k * 7) % 41 == 0 { continue }
+        let level = 60 + (r >> 9 & 127)
+        sky_dot(mut frame, far, near, s, x.to_i32(), y.to_i32(), mix(rgb(30, 28, 56), rgb(236, 236, 255), std.num.min(level, 256 - dawn)))
+    }
+}
+
+/// A pixel of the sky that nothing in the valley stands in front of.
+priv fn sky_dot(mut frame: [u32], far: [u32; 512], near: [u32; 512], s: State, x: i32, y: i32, c: u32) {
+    if x < 0 || x >= VIEW_W.to_i32() || y < 0 { return }
+    let (ux, uy) = (x.to_u32(), y.to_u32())
+    if uy >= far[ux] || uy >= near[ux] { return }
+    let i = at(ux + s.cam.to_u32(), uy)
+    if s.land.skin[i] != 0 || s.land.kind[i] != AIR || s.land.flame[i] > 3 { return }
+    let g = uy / 4 * GRID_W + (ux + s.cam.to_u32()) / 4
+    if s.land.smoke[g] > 0.12 { return }
+    frame[uy * VIEW_W + ux] = c
+}
+
+/// The lake mirrors what is above it, three rows to one, broken by small waves.
+@overflow(wrap)
+priv fn draw_lake(s: State, mut frame: [u32]) {
+    let cam = s.cam.to_u32()
+    let t = s.decor()
+    let deep = mix(rgb(12, 30, 66), rgb(70, 104, 150), morning(s))
+    for y in s.lake_y..s.lake_y + LAKE_DEPTH + 1 {
+        let down = y - s.lake_y
+        let from = s.lake_y - 1 - down * 3
+        for x in std.num.max(s.lake_l, cam)..std.num.min(s.lake_r + 1, cam + VIEW_W) {
+            if s.land.kind[at(x, y)] != WATER { continue }
+            let sx = x - cam
+            let wave = (y * 29 + (t / 5) + x / 9 + (x * 7 + t / 3 >> 5)) & 7
+            let mx = std.num.clamp(sx.to_i32() + (if wave > 5 { 2i32 } else if wave < 2 { -2 } else { 0 }), 0, 511).to_u32()
+            let mirrored = frame[from * VIEW_W + mx]
+            let c = mix(mirrored, deep, 96 + down * 3)
+            let is_open = s.land.kind[at(x, y - 1)] != WATER
+            if is_open { c = mix(c, rgb(150, 196, 240), 130) } else if (x + t / 7 + y * 13) % 37 < 3 && down < 9 { c = mix(c, rgb(130, 170, 220), 60) }
+            frame[y * VIEW_W + sx] = c
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What moves in it
+// ---------------------------------------------------------------------------
+
+/// Rows of the helicopter looking right. r red, d dark red, w white, g glass, k black, s steel.
+priv const HELI: [str; 13] = [
+    "................ss................",
+    "...............ssss...............",
+    ".rr..........rrrrrrrrr............",
+    ".rrr.......rrrrrrrrrrrrr..........",
+    "..rrr....rrrrrrrrrrgggrrr.........",
+    "..drrrrrrrrrrrrrrrrgggggrr........",
+    "...wwwwwwwwwwwwwwwwggggggrr.......",
+    "....dddddwwwwwwwwwwwgggggwww......",
+    ".........ddddrrrrrrrrrrrrrrr......",
+    "...........dddddddddddddddd.......",
+    "............k.........k...........",
+    "............k.........k...........",
+    ".........kkkkkkkkkkkkkkkkkk.......",
+]
+
+priv fn heli_color(ch: u8) -> u32 {
+    match ch {
+        'r' => rgb(222, 52, 48),
+        'd' => rgb(140, 30, 40),
+        'w' => rgb(238, 232, 226),
+        'g' => rgb(120, 196, 226),
+        's' => rgb(150, 156, 170),
+        _ => rgb(34, 32, 44),
+    }
+}
+
+priv fn draw_heli(s: State, mut frame: [u32]) {
+    let h = s.heli
+    let x = h.x.to_i32() - s.cam.to_i32()
+    let y = h.y.to_i32()
+    draw_beam(s, mut frame, x, y)
+    // The rope and the bucket hang behind it.
+    let bx = h.bx.to_i32() - s.cam.to_i32()
+    let by = h.by.to_i32()
+    line(mut frame, x, y + 6, bx, by - 5, rgb(150, 150, 160))
+    draw_bucket(s, mut frame, bx, by)
+    let tilt = std.num.clamp(h.vx * 1.3, -4.0, 4.0)
+    let glow = heli_glow(s)
+    for row in 0u32..13 {
+        let cells = HELI[row]
+        for col in 0u32..34 {
+            let ch = cells.byte(col.to_u64())
+            if ch == '.' { continue }
+            let dx = col.to_i32() - 16
+            let px = if h.face > 0 { dx } else { -dx }
+            let lean = (px.to_f32() * tilt / 17.0).to_i32()
+            dot(mut frame, x + px, y - 6 + row.to_i32() + lean, glow_on(mix(heli_color(ch), rgb(20, 20, 60), 40), rgb(255, 120, 50), glow))
+        }
+    }
+    // A blur of blades that shortens and stretches as they turn.
+    let turn = s.decor() % 4
+    let reach: i32 = match turn { 0 => 19, 1 => 14, 2 => 7, _ => 14 }
+    for dx in -19i32..=19 {
+        let lean = (dx.to_f32() * tilt / 17.0).to_i32()
+        let px = x + dx
+        let py = y - 7 + lean
+        if px < 0 || px >= 512 || py < 0 || py >= 288 { continue }
+        let i = (py * 512 + px).to_u32()
+        frame[i] = mix(frame[i], rgb(210, 214, 226), if dx.abs() <= reach || s.is_calm { 170 } else { 60 })
+    }
+    let tail_x = x - 15 * h.face
+    let tail_y = y - 3 - (15.0 * tilt / 17.0).to_i32() * h.face
+    if turn < 2 { line(mut frame, tail_x, tail_y - 4, tail_x, tail_y + 4, rgb(180, 184, 196)) } else { line(mut frame, tail_x - 2, tail_y, tail_x + 2, tail_y, rgb(180, 184, 196)) }
+}
+
+/// Firelight on the helicopter.
+priv fn heli_glow(s: State) -> u32 {
+    let g = (s.heli.y.to_u32() / 4) * GRID_W + s.heli.x.to_u32() / 4
+    std.num.clamp(s.land.light[g] * 3.4, 0.0, 110.0).to_u32()
+}
+
+/// The searchlight: a soft cone ahead of the nose, down to what it meets.
+priv fn draw_beam(s: State, mut frame: [u32], x: i32, y: i32) {
+    if morning(s) > 60 { return }
+    for down in 4i32..120 {
+        let middle = x + s.heli.face * (12 + down * 6 / 10)
+        let half = 3 + down / 5
+        let py = y + down
+        if py >= 288 { return }
+        let level = (54 - down * 54 / 120).to_u32()
+        for dx in -half..=half {
+            let px = middle + dx
+            if px < 0 || px >= 512 { continue }
+            let soft = if dx.abs() * 3 > half * 2 { level / 2 } else { level }
+            let dither = BAYER[((py & 3) * 4 + (px & 3)).to_u32()].to_u32()
+            let i = (py * 512 + px).to_u32()
+            let c = frame[i]
+            // It lights surfaces more than air.
+            let strong = ((c & 255) + (c >> 8 & 255) + (c >> 16 & 255)) / 5
+            frame[i] = glow_on(c, rgb(200, 220, 255), (soft * (40 + strong) >> 7) + dither / 4)
+        }
+    }
+}
+
+priv fn draw_bucket(s: State, mut frame: [u32], x: i32, y: i32) {
+    rect(mut frame, x - 5, y - 5, 11, 1, rgb(200, 200, 206))
+    rect(mut frame, x - 5, y - 4, 11, 8, rgb(196, 92, 30))
+    rect(mut frame, x - 4, y + 4, 9, 1, rgb(140, 60, 24))
+    let full = (s.heli.water * 8 / BUCKET).to_i32()
+    rect(mut frame, x - 4, y - 4, 9, 8, rgb(70, 34, 26))
+    rect(mut frame, x - 4, y + 4 - full, 9, full, rgb(96, 168, 240))
+    if s.heli.water > 0 && full == 0 { rect(mut frame, x - 4, y + 3, 9, 1, rgb(96, 168, 240)) }
+}
+
+priv fn draw_drops(s: State, mut frame: [u32]) {
+    let cam = s.cam.to_i32()
+    for d in s.drops {
+        if !d.live { continue }
+        let x = d.x.to_i32() - cam
+        let y = d.y.to_i32()
+        dot(mut frame, x, y, rgb(178, 220, 255))
+        dot(mut frame, x - (d.vx * 0.5).to_i32(), y - 1 - (d.vy * 0.4).to_i32(), rgb(110, 160, 226))
+    }
+}
+
+priv fn draw_people(s: State, mut frame: [u32]) {
+    let cam = s.cam.to_i32()
+    for h in s.houses {
+        let x = h.x.to_i32() - cam
+        if x < -40 || x > 520 { continue }
+        let y = h.y.to_i32()
+        for k in 0..h.roof {
+            let px = x + 8 + k.to_i32() * 12
+            let py = y - 23
+            let is_up = (s.decor() / 10 + k) % 2 == 0
+            let coat = if k % 2 == 0 { rgb(255, 214, 70) } else { rgb(120, 230, 160) }
+            rect(mut frame, px - 1, py - 4, 3, 5, coat)
+            rect(mut frame, px - 1, py + 1, 1, 3, rgb(40, 40, 70))
+            rect(mut frame, px + 1, py + 1, 1, 3, rgb(40, 40, 70))
+            rect(mut frame, px - 1, py - 7, 3, 3, rgb(250, 206, 170))
+            let arm = if is_up { 3i32 } else { 1i32 }
+            line(mut frame, px - 2, py - 4, px - 4, py - 4 - arm, coat)
+            line(mut frame, px + 2, py - 4, px + 4, py - 5 + arm - 2, coat)
+        }
+        if h.burning > 0 && !h.lost {
+            // How much of the house may still burn before it is lost.
+            let left = std.num.max((h.left * 100 / h.whole).to_i32() - HOUSE_STANDS.to_i32(), 0) * 28 / (100 - HOUSE_STANDS.to_i32())
+            rect(mut frame, x, y - 44, 30, 5, INK)
+            rect(mut frame, x + 1, y - 43, left, 3, if left > 14 { rgb(120, 220, 110) } else { rgb(255, 90, 70) })
+        }
+    }
+}
+
+priv fn draw_bolt(s: State, mut frame: [u32]) {
+    if s.since_strike > 16 { return }
+    let r = s.strike_x.wrapping_mul(2654435761) ^ (s.since_strike / 6)
+    let x = s.strike_x.to_i32() - s.cam.to_i32()
+    let end = s.land.ground[s.strike_x].to_i32() - 20
+    let (px, py) = (x + 24, 0i32)
+    while py < end {
+        r = rng_step(r | 1)
+        let ny = std.num.min(py + 9 + (r & 7).to_i32(), end)
+        let nx = x + (px - x) * (end - ny) / std.num.max(end - py, 1) + ((r >> 8) % 15).to_i32() - 7
+        if ny == end { nx = x }
+        line(mut frame, px, py, nx, ny, rgb(232, 236, 255))
+        line(mut frame, px + 1, py, nx + 1, ny, rgb(160, 170, 250))
+        px = nx
+        py = ny
+    }
+}
+
+/// The view goes ahead of the helicopter in the way it flies.
+priv fn follow(mut s: State) {
+    let ahead = s.heli.x + s.heli.vx * 34.0 + s.heli.face.to_f32() * 26.0 - 256.0
+    s.cam += (std.num.clamp(ahead, 0.0, (W - VIEW_W).to_f32()) - s.cam) * 0.055
+    s.cam = std.num.clamp(s.cam, 0.0, (W - VIEW_W).to_f32())
+}
+
+/// Firelight follows the flames a little behind them, so that it flickers softly. Less so with reduced motion.
+priv fn light_up(mut s: State) {
+    let fresh: f32 = if s.is_calm { 0.12 } else { 0.35 }
+    shine(s.land.flame, s.land.fire_awake, mut s.land.light, mut s.land.work, s.cam.to_u32(), fresh)
+}
+
+priv fn draw_world(s: State, mut frame: [u32]) {
+    draw_valley(s, mut frame)
+    draw_lake(s, mut frame)
+    draw_bolt(s, mut frame)
+    draw_people(s, mut frame)
+    draw_drops(s, mut frame)
+    draw_heli(s, mut frame)
+}

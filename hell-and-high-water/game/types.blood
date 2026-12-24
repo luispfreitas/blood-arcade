@@ -1,0 +1,312 @@
+/// Records and tuning. Everything that decides how hard a night is stands in this file.
+namespace hell_and_high_water
+
+// ---------------------------------------------------------------------------
+// The valley: one cell per pixel, three screens wide
+// ---------------------------------------------------------------------------
+
+priv const VIEW_W: u32 = 512
+priv const W: u32 = 1536
+priv const H: u32 = 288
+priv const CELLS: u32 = 442368
+priv const PIXELS: u32 = 147456
+
+/// Fire and water only work on the blocks of 32x16 cells where something is going on.
+priv const BLOCK_W: u32 = 32
+priv const BLOCK_H: u32 = 16
+priv const BLOCKS_X: u32 = 48
+priv const BLOCKS_Y: u32 = 18
+priv const BLOCKS: u32 = 864
+
+// What is in front in a cell.
+priv const AIR: u8 = 0
+priv const ROCK: u8 = 1
+priv const WATER: u8 = 2
+priv const STEAM: u8 = 3
+priv const EMBER: u8 = 4
+
+// What can burn behind it. Water has to run past trunks, so fuel is a layer of its own.
+priv const LEAF: u8 = 1
+priv const WOOD: u8 = 2
+priv const HOUSE: u8 = 3
+
+/// A night is three minutes at 60 Hz. Then the rain comes, and the count is made when it has put the fire out.
+priv const NIGHT_TICKS: u32 = 10800
+priv const RAIN_TICKS: u32 = 420
+
+// ---------------------------------------------------------------------------
+// Fire
+// ---------------------------------------------------------------------------
+
+/// How hot the flames over each fuel start. They cool by about 2 a row, so half of it is their height.
+priv const FLAME_LEAF: u32 = 36
+priv const FLAME_WOOD: u32 = 46
+priv const FLAME_HOUSE: u32 = 56
+/// A flame cooler than this lights nothing.
+priv const FLAME_LIGHTS: u32 = 9
+/// How far a flame leans per row in a wind of full strength, in 256ths of a cell.
+priv const LEAN: f32 = 420.0
+/// One tick in this many, a dry cell in a flame catches fire.
+priv const CATCH_ONE_IN: u32 = 90
+/// Houses are built better than trees.
+priv const HOUSE_CATCH_ONE_IN: u32 = 50
+/// One tick in this many, a burning cell lights the one beside or below it.
+priv const CREEP_ONE_IN: u32 = 90
+/// How much of each fuel there is in a cell, and how rarely a tick burns some of it.
+priv const LEAF_LASTS: u8 = 60
+priv const WOOD_LASTS: u8 = 200
+priv const HOUSE_LASTS: u8 = 250
+priv const BURN_ONE_IN: u32 = 3
+priv const HOUSE_BURN_ONE_IN: u32 = 5
+/// One tick in this many, a burning cell under the open sky throws an ember, in a wind of full strength.
+priv const EMBER_ONE_IN: u32 = 600
+priv const EMBER_LIFE: u32 = 60
+priv const EMBER_LUCK: u32 = 150
+/// One tick in this many, an ember touching dry fuel lights it.
+priv const EMBER_LIGHTS_ONE_IN: u32 = 10
+priv const EMBER_LIGHTS_HOUSE_ONE_IN: u32 = 30
+
+// ---------------------------------------------------------------------------
+// Water
+// ---------------------------------------------------------------------------
+
+/// How long a soaked cell stays wet, in steps of 16 ticks, and how rarely a tick in a flame dries off a step.
+priv const WET_STEPS: u32 = 70
+priv const DRY_ONE_IN: u32 = 4
+/// One burning cell in this many turns the water that puts it out into steam.
+priv const STEAM_ONE_IN: u32 = 3
+/// One tick in this many, water lying on the ground soaks away.
+priv const SOAK_ONE_IN: u32 = 260
+/// Water in a full bucket, in cells.
+priv const BUCKET: u32 = 560
+priv const SCOOP_RATE: u32 = 9
+priv const POUR_RATE: u32 = 13
+/// The bucket dips into the lake this many cells round its middle.
+priv const DIP: i32 = 6
+
+// ---------------------------------------------------------------------------
+// Helicopter
+// ---------------------------------------------------------------------------
+
+priv const PUSH_X: f32 = 0.085
+priv const PUSH_Y: f32 = 0.07
+priv const DRAG_X: f32 = 0.972
+priv const DRAG_Y: f32 = 0.955
+/// A full bucket takes this share of the engine's push.
+priv const LOAD: f32 = 0.22
+priv const ROPE: f32 = 22.0
+/// The rope sheds this much of the bucket's swing every tick.
+priv const SWING_DRAG: f32 = 0.985
+priv const GRAVITY: f32 = 0.11
+/// Heat gained per tick in the thick of the flames, and lost per tick out of them. At 1 the pilot has to pull up.
+priv const HEAT_UP: f32 = 0.016
+priv const HEAT_DOWN: f32 = 0.008
+priv const PULL_UP_TICKS: u32 = 80
+
+// ---------------------------------------------------------------------------
+// People and houses
+// ---------------------------------------------------------------------------
+
+priv const HOUSE_COUNT: u32 = 9
+priv const PEOPLE_PER_HOUSE: u32 = 2
+priv const HOUSE_W: u32 = 30
+/// A house is lost when less than this many percent of it is left.
+priv const HOUSE_STANDS: u32 = 55
+/// People climb onto the roof when this many cells of their house burn, and come down when it is out.
+priv const ROOF_FIRE: u32 = 24
+/// The bucket has to be this close to somebody on a roof, for this long.
+priv const GRAB_REACH: f32 = 20.0
+priv const GRAB_TICKS: u32 = 24
+
+// ---------------------------------------------------------------------------
+// Wind and lightning
+// ---------------------------------------------------------------------------
+
+/// The wind holds for this long, give or take, and then turns or changes its strength.
+priv const WIND_HOLDS: u32 = 900
+priv const WIND_LUCK: u32 = 900
+/// How strong it blows: at least, by luck on top, and on top of that as the storm comes closer.
+priv const WIND_LEAST: f32 = 0.22
+priv const WIND_MORE: f32 = 0.4
+priv const WIND_STORM: f32 = 0.4
+/// One time in this many percent it turns round instead of only changing its strength.
+priv const WIND_TURNS: u32 = 45
+/// Lightning starts new fires: the first at about this tick, and then every so often, until shortly before the rain.
+priv const STRIKE_FIRST: u32 = 2200
+priv const STRIKE_EVERY: u32 = 1900
+priv const STRIKE_LUCK: u32 = 900
+/// How much shorter the wait has become by the end, in percent.
+priv const STRIKE_STORM: u32 = 40
+priv const STRIKE_LAST: u32 = 1500
+/// The storm does not let anybody rest: with fewer burning cells than this, the next one comes within these ticks.
+priv const QUIET_FIRES: u32 = 30
+priv const QUIET_TICKS: u32 = 480
+
+// ---------------------------------------------------------------------------
+// Points
+// ---------------------------------------------------------------------------
+
+/// For the whole forest; half a forest is worth half of it.
+priv const FOREST_POINTS: u32 = 10000
+priv const HOUSE_POINTS: u32 = 1000
+priv const PERSON_POINTS: u32 = 500
+
+// ---------------------------------------------------------------------------
+// Buttons, and what happened in a tick
+// ---------------------------------------------------------------------------
+
+priv const BTN_UP: u32 = 1
+priv const BTN_DOWN: u32 = 2
+priv const BTN_LEFT: u32 = 4
+priv const BTN_RIGHT: u32 = 8
+priv const BTN_DROP: u32 = 16
+priv const BTN_START: u32 = 32
+priv const BTN_PAUSE: u32 = 64
+priv const BTN_MUTE: u32 = 128
+priv const BUTTONS: u32 = 255
+
+priv const DROPS: u32 = 720
+
+@derive(Copy, Eq)
+pub enum Phase { Title, Flying, Rain, Result, Paused }
+
+pub fn Phase.id(p: Phase) -> u32 {
+    match p {
+        .Title => 0,
+        .Flying => 1,
+        .Rain => 2,
+        .Result => 3,
+        .Paused => 4,
+    }
+}
+
+@derive(Copy)
+pub struct Heli {
+    x: f32 = 768.0
+    y: f32 = 90.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    /// Which way it looks, -1 or 1.
+    face: i32 = 1
+    /// The bucket on its rope.
+    bx: f32 = 768.0
+    by: f32 = 112.0
+    bvx: f32 = 0.0
+    bvy: f32 = 0.0
+    water: u32 = 0
+    heat: f32 = 0.0
+    /// Ticks left of pulling up on its own, out of the heat.
+    pull_up: u32 = 0
+    scooping: bool = false
+    pouring: bool = false
+    /// Ticks the bucket has been within reach of somebody.
+    grab: u32 = 0
+}
+
+/// Water in the air, between the bucket and the first thing it touches.
+@derive(Copy)
+pub struct Drop { x: f32 = 0.0, y: f32 = 0.0, vx: f32 = 0.0, vy: f32 = 0.0, live: bool = false }
+
+@derive(Copy)
+pub struct House {
+    x: u32 = 0
+    /// The ground it stands on; its walls end one row above.
+    y: u32 = 0
+    whole: u32 = 0
+    left: u32 = 0
+    burning: u32 = 0
+    /// People inside, and on the roof.
+    inside: u32 = 0
+    roof: u32 = 0
+    lost: bool = false
+    /// Whether it ever burned.
+    scarred: bool = false
+}
+
+/// What a computer pilot is up to.
+@derive(Copy, Eq)
+pub enum Errand { Fill, Attack, Rescue }
+
+@derive(Copy)
+pub struct Pilot {
+    errand: Errand = .Fill
+    /// Where it wants the water to land, or the bucket to be.
+    x: f32 = 768.0
+    y: f32 = 200.0
+    think: u32 = 0
+    rng: u32 = 7
+    keys: u32 = 0
+}
+
+/// Everything about the valley that has one value per cell or per block.
+pub struct Land {
+    kind: Vec<u8>
+    /// Ticks an ember or steam has left.
+    life: Vec<u8>
+    /// The tick in which something last moved into the cell, so that it moves once a tick.
+    clock: Vec<u8>
+    fuel: Vec<u8>
+    left: Vec<u8>
+    hot: Vec<u8>
+    flame: Vec<u8>
+    /// The step of 16 ticks in which it is dry again.
+    wet: Vec<u16>
+    /// How the cell looks: an entry of SKINS.
+    skin: Vec<u8>
+    /// The first row of ground in every column.
+    ground: Vec<u16>
+    /// One more than the index of the house in a column, or 0.
+    house_at: Vec<u8>
+    fire_awake: Vec<u8>
+    fire_next: Vec<u8>
+    flow_awake: Vec<u8>
+    flow_next: Vec<u8>
+    /// Firelight and smoke, one value for every 4x4 cells. Only the picture uses them.
+    light: Vec<f32>
+    work: Vec<f32>
+    smoke: Vec<f32>
+}
+
+pub struct State {
+    phase: Phase = .Title
+    /// The phase that a pause interrupted.
+    before: Phase = .Flying
+    valley: u32 = 1
+    rng: u32 = 1
+    tick: u32 = 0
+    /// Ticks until the rain, and then until the count.
+    clock: u32 = NIGHT_TICKS
+    buttons: u32 = 0
+    held: u32 = 0
+    land: Land
+    heli: Heli = Heli {}
+    drops: [Drop; 720] = [Drop {}; 720]
+    drop_next: u32 = 0
+    houses: [House; 9] = [House {}; 9]
+    safe: u32 = 0
+    lost_people: u32 = 0
+    trees: u32 = 1
+    trees_burned: u32 = 0
+    fires: u32 = 0
+    lake_l: u32 = 0
+    lake_r: u32 = 0
+    lake_y: u32 = 0
+    /// Burning cells in every 16 columns, and the highest of them.
+    glow: [u32; 96] = [0; 96]
+    glow_top: [u32; 96] = [288; 96]
+    /// Wind from -1 (full strength to the left) to 1, where it is going, and the ticks until it changes again.
+    wind: f32 = 0.0
+    wind_to: f32 = 0.0
+    wind_left: u32 = 0
+    strikes: u32 = 0
+    strike_left: u32 = 0
+    strike_x: u32 = 0
+    pilot: Pilot = Pilot {}
+    /// Left edge of the view.
+    cam: f32 = 512.0
+    /// Ticks since the page was opened. Decorations move with it, and stand still with reduced motion.
+    age: u32 = 0
+    is_calm: bool = false
+    /// Ticks since lightning last struck.
+    since_strike: u32 = 9999
+}

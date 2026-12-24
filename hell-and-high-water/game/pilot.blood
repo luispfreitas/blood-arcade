@@ -1,0 +1,257 @@
+/// Computer pilots. They press the same buttons as a player, and see the fire in stripes of 16 columns.
+///
+/// One of them flies behind the title. The others are made-up players that measure how hard a night is.
+namespace hell_and_high_water
+
+/// How somebody plays.
+@derive(Copy)
+priv struct Skill {
+    /// Ticks between two looks at the valley.
+    look: u32
+    /// How far off the aim is, in cells either way.
+    miss: f32
+    /// Whether it allows for the way the water travels while it falls.
+    leads: bool
+    /// How far above the fire it flies.
+    above: f32
+    pick: Pick
+    rescues: bool
+}
+
+@derive(Copy, Eq)
+priv enum Pick {
+    /// Anywhere at all.
+    Anywhere
+    /// The nearest flames.
+    Nearest
+    /// Where most is burning.
+    Biggest
+    /// Whatever a house needs most, and the head of the fire otherwise.
+    Houses
+    /// Burning houses first, then the fire that can be put out soonest, one at a time.
+    Plan
+}
+
+/// 1 random, 2 careless, 3 fair, 4 good. 0 does nothing.
+priv fn skill(kind: u32) -> Skill {
+    match kind {
+        1 => Skill { look: 60, miss: 30.0, leads: false, above: 90.0, pick: .Anywhere, rescues: false },
+        2 => Skill { look: 45, miss: 26.0, leads: false, above: 80.0, pick: .Nearest, rescues: false },
+        3 => Skill { look: 30, miss: 14.0, leads: true, above: 62.0, pick: .Houses, rescues: false },
+        5 => Skill { look: 12, miss: 5.0, leads: true, above: 46.0, pick: .Nearest, rescues: true },
+        6 => Skill { look: 12, miss: 5.0, leads: true, above: 46.0, pick: .Biggest, rescues: true },
+        _ => Skill { look: 12, miss: 5.0, leads: true, above: 46.0, pick: .Plan, rescues: true },
+    }
+}
+
+/// The buttons a pilot of this kind holds in this tick.
+priv fn pilot_keys(mut s: State, kind: u32) -> u32 {
+    if kind == 0 { return 0 }
+    let k = skill(kind)
+    if s.pilot.think == 0 {
+        s.pilot.think = k.look
+        decide(mut s, k)
+    }
+    s.pilot.think -= 1
+    steer(s, k)
+}
+
+priv fn pilot_rnd(mut s: State) -> f32 {
+    s.pilot.rng = rng_step(s.pilot.rng)
+    (s.pilot.rng >> 8).to_f32() * (1.0 / 16777216.0)
+}
+
+priv fn decide(mut s: State, k: Skill) {
+    let p = s.pilot
+    let was = p.errand
+    // A bucket is filled to the brim, and used up before the next one.
+    if s.heli.water == 0 { p.errand = .Fill } else if s.heli.water == BUCKET { p.errand = .Attack }
+    if p.errand is .Fill {
+        let edge = 26.0
+        p.x = std.num.clamp(s.heli.x, s.lake_l.to_f32() + edge, s.lake_r.to_f32() - edge)
+        p.y = s.lake_y.to_f32() + 4.0
+        s.pilot = p
+        return
+    }
+    // Somebody who throws water anywhere has made up their mind when the bucket is full.
+    if k.pick is .Anywhere && was is .Attack { return }
+    s.pilot = p
+    let .Some((x, y)) = target(mut s, k) else {
+        s.pilot.x = s.heli.x
+        s.pilot.y = 60.0
+        return
+    }
+    let miss = (pilot_rnd(mut s) * 2.0 - 1.0) * k.miss
+    s.pilot.x = std.num.clamp(x + miss, 24.0, (W - 24).to_f32())
+    s.pilot.y = y
+}
+
+/// Where the water should land.
+priv fn target(mut s: State, k: Skill) -> Option<(f32, f32)> {
+    match k.pick {
+        .Anywhere => .Some((30.0 + pilot_rnd(mut s) * (W - 60).to_f32(), 150.0)),
+        .Nearest => nearest_fire(s, s.heli.x, 0.0),
+        .Biggest => biggest_fire(s),
+        .Plan => plan(s),
+        .Houses => if house_in_need(s) is .Some(spot) { .Some(spot) } else { head_of_fire(s) },
+    }
+}
+
+priv fn stripe(s: State, c: u32) -> (f32, f32) { ((c * 16 + 8).to_f32(), s.glow_top[c].to_f32()) }
+
+/// The burning stripe that is closest to `x`; those with little fire count as farther away.
+priv fn nearest_fire(s: State, x: f32, reach: f32) -> Option<(f32, f32)> {
+    let best: Option<(f32, f32)> = .None
+    let best_far: f32 = 100000.0
+    for c in 0u32..96 {
+        if s.glow[c] < 4 { continue }
+        let (cx, cy) = stripe(s, c)
+        let far = (cx - x).abs()
+        if reach > 0.0 && far > reach { continue }
+        if far < best_far {
+            best_far = far
+            best = .Some((cx, cy))
+        }
+    }
+    best
+}
+
+priv fn biggest_fire(s: State) -> Option<(f32, f32)> {
+    let best: Option<(f32, f32)> = .None
+    let most: u32 = 3
+    for c in 0u32..96 {
+        if s.glow[c] <= most { continue }
+        most = s.glow[c]
+        best = .Some(stripe(s, c))
+    }
+    best
+}
+
+/// A house that burns and can still be saved, or else the flames that are about to reach one.
+priv fn house_in_need(s: State) -> Option<(f32, f32)> {
+    let best: Option<(f32, f32)> = .None
+    let most: f32 = 0.0
+    for h in s.houses {
+        if h.lost { continue }
+        let middle = (h.x + HOUSE_W / 2).to_f32()
+        let away = (middle - s.heli.x).abs()
+        let need: f32 = 0.0
+        let spot: (f32, f32) = (middle, (h.y - 26).to_f32())
+        if h.burning > 0 {
+            need = 3000.0 - away
+        } else if nearest_fire(s, middle, 150.0) is .Some((fx, fy)) {
+            // The wind decides how bad that is.
+            let comes = (middle - fx) * s.wind > 0.0
+            let gap = (middle - fx).abs()
+            need = 1200.0 - gap * (if comes { 3.0 } else { 7.0 }) - away * 0.5
+            spot = (fx, fy)
+        }
+        if need > most {
+            most = need
+            best = .Some(spot)
+        }
+    }
+    best
+}
+
+/// The end of the fire that the wind blows it to, at the fire closest to a house.
+priv fn head_of_fire(s: State) -> Option<(f32, f32)> {
+    let best: Option<(f32, f32)> = .None
+    let least: f32 = 100000.0
+    for c in 1u32..95 {
+        if s.glow[c] < 4 { continue }
+        let ahead = if s.wind > 0.0 { c + 1 } else { c - 1 }
+        if s.glow[ahead] >= 4 { continue }
+        let (x, y) = stripe(s, c)
+        let cost = (x - s.heli.x).abs() * 0.6
+        for h in s.houses {
+            if h.lost { continue }
+            let gap = ((h.x + 15).to_f32() - x).abs()
+            if gap + cost < least {
+                least = gap + cost
+                best = .Some((x, y))
+            }
+        }
+    }
+    if best is .None { nearest_fire(s, s.heli.x, 0.0) } else { best }
+}
+
+/// Turns where the pilot wants to be into buttons, with an eye on the momentum.
+priv fn steer(s: State, k: Skill) -> u32 {
+    let p = s.pilot
+    let h = s.heli
+    let is_filling = p.errand is .Fill
+    let far = (p.x - h.x).abs()
+    // High on the way, low at work.
+    let y = if is_filling {
+        if far < 90.0 { p.y - ROPE - 6.0 } else { 110.0 }
+    } else {
+        std.num.max(p.y - k.above - ROPE, 44.0)
+    }
+    let floor = ground_under(s, h.x + h.vx * 24.0) - 74.0
+    if !is_filling { y = std.num.min(y, floor) }
+    let keys: u32 = 0
+    let want_x = std.num.clamp((p.x - h.x) * 0.045, -3.2, 3.2)
+    if want_x > h.vx + 0.12 { keys |= BTN_RIGHT }
+    if want_x < h.vx - 0.12 { keys |= BTN_LEFT }
+    let want_y = std.num.clamp((y - h.y) * 0.06, -1.6, 1.6)
+    if want_y > h.vy + 0.1 { keys |= BTN_DOWN }
+    if want_y < h.vy - 0.1 { keys |= BTN_UP }
+    if is_filling || h.water == 0 { return keys }
+    // The water flies on while it falls.
+    let fall = std.num.max(p.y - h.by, 4.0)
+    let ticks = (fall / 0.07).sqrt() * 0.86
+    let lands = if k.leads { h.bx + h.bvx * ticks * 0.9 + s.wind * 0.005 * ticks * ticks } else { h.bx }
+    let off = (lands - p.x).abs()
+    // Somebody good does not stop over the fire, but lets the water go along it.
+    let is_over_fire = k.pick is .Plan && off < 110.0 && s.glow[(std.num.clamp(lands, 0.0, 1535.0) / 16.0).to_u32()] >= 8
+    if (off < 13.0 || is_over_fire) && h.by > 40.0 { keys |= BTN_DROP }
+    keys
+}
+
+/// Burning houses first. Then the fire that is smallest, close by and coming towards a house, and there the end that
+/// the wind drives on.
+priv fn plan(s: State) -> Option<(f32, f32)> {
+    let best: Option<(f32, f32)> = .None
+    let least: f32 = 100000.0
+    for h in s.houses {
+        if h.lost || h.burning < 4 { continue }
+        let x = (h.x + HOUSE_W / 2).to_f32()
+        let cost = (x - s.heli.x).abs() - 2000.0
+        if cost < least {
+            least = cost
+            best = .Some((x, (h.y - 26).to_f32()))
+        }
+    }
+    if best is .Some(_) { return best }
+    let c: u32 = 0
+    while c < 96 {
+        if s.glow[c] < 3 {
+            c += 1
+            continue
+        }
+        // One fire: burning stripes with no more than two dark ones between them.
+        let first = c
+        let last = c
+        let size: u32 = 0
+        while c < 96 && c <= last + 3 {
+            if s.glow[c] >= 3 {
+                last = c
+                size += s.glow[c]
+            }
+            c += 1
+        }
+        let head = if s.wind > 0.0 { last } else { first }
+        let (x, y) = stripe(s, head)
+        let cost = size.to_f32() * 0.5 + (x - s.heli.x).abs()
+        for h in s.houses {
+            let gap = ((h.x + 15).to_f32() - x) * (if s.wind > 0.0 { 1.0 } else { -1.0 })
+            if !h.lost && gap > -20.0 && gap < 160.0 { cost -= (180.0 - gap) * 1.5 }
+        }
+        if cost < least {
+            least = cost
+            best = .Some((x, y))
+        }
+    }
+    best
+}

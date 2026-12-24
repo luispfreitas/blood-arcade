@@ -1,0 +1,279 @@
+/// One tick of fire and water, over the blocks of cells where something is going on.
+///
+/// The flames on the screen are the fire itself: every one of them comes from a burning cell, rises, leans with the
+/// wind, and lights whatever dry fuel it touches.
+namespace hell_and_high_water
+
+/// Marks a block and its neighbours, because what is in it may cross its edge.
+priv fn wake(mut blocks: [u8], x: u32, y: u32) {
+    let bx = x / BLOCK_W
+    let by = y / BLOCK_H
+    for j in std.num.max(by, 1) - 1..std.num.min(by + 2, BLOCKS_Y) {
+        for i in std.num.max(bx, 1) - 1..std.num.min(bx + 2, BLOCKS_X) { blocks[j * BLOCKS_X + i] = 1 }
+    }
+}
+
+priv fn swap_blocks(mut awake: [u8], mut next: [u8]) {
+    for b in 0..BLOCKS {
+        awake[b] = next[b]
+        next[b] = 0
+    }
+}
+
+/// Sets fire to a few columns from the ground up.
+priv fn ignite(mut s: State, x: u32) {
+    for y in 0..H {
+        for dx in 0u32..5 {
+            let i = at(x + dx, y)
+            if s.land.fuel[i] == 0 { continue }
+            s.land.hot[i] = 1
+            wake(mut s.land.fire_awake, x + dx, y)
+        }
+    }
+}
+
+/// What a tick of fire has to tell.
+@derive(Copy)
+priv struct Burned { rng: u32, fires: u32 = 0, trees: u32 = 0 }
+
+priv fn fire_tick(mut s: State) {
+    for h in mut s.houses { h.burning = 0 }
+    for k in 0u32..96 {
+        s.glow[k] = 0
+        s.glow_top[k] = H
+    }
+    let now = (s.tick >> 4).to_u16()
+    let b = burn(
+        mut s.land.kind, mut s.land.life, mut s.land.fuel, mut s.land.left, mut s.land.hot, mut s.land.flame,
+        mut s.land.wet, mut s.land.skin, s.land.fire_awake, mut s.land.fire_next, mut s.land.flow_awake,
+        s.land.house_at, mut s.houses, mut s.glow, mut s.glow_top, now, s.rng, s.wind,
+    )
+    s.rng = b.rng
+    s.fires = b.fires
+    s.trees_burned += b.trees
+    swap_blocks(mut s.land.fire_awake, mut s.land.fire_next)
+    let (soak_l, soak_r) = (s.lake_l, s.lake_r)
+    s.rng = flow(
+        mut s.land.kind, mut s.land.life, mut s.land.clock, s.land.fuel, mut s.land.hot, mut s.land.flame, mut s.land.wet,
+        s.land.flow_awake, mut s.land.flow_next, mut s.land.fire_awake, soak_l, soak_r, s.lake_y, s.tick, s.rng, s.wind,
+    )
+    swap_blocks(mut s.land.flow_awake, mut s.land.flow_next)
+}
+
+/// Fire eats fuel, and flames rise from it, lean with the wind and light what they touch.
+@overflow(wrap)
+priv fn burn(
+    mut kind: [u8], mut life: [u8], mut fuel: [u8], mut left: [u8], mut hot: [u8], mut flame: [u8], mut wet: [u16],
+    mut skin: [u8], awake: [u8], mut next: [u8], mut flow_awake: [u8], house_at: [u8], mut houses: [House; 9],
+    mut glow: [u32; 96], mut glow_top: [u32; 96],    now: u16, seed: u32, wind: f32,
+) -> Burned {
+    let b = Burned { rng: seed }
+    let rng = seed
+    let is_left = wind < 0.0
+    // How far a flame leans per row, in 256ths of a cell.
+    let lean = (wind.abs() * LEAN).to_u32()
+    let gust = (wind.abs() * 256.0).to_u32()
+    for by in 0u32..BLOCKS_Y {
+        for y in std.num.max(by * BLOCK_H, 3)..std.num.min((by + 1) * BLOCK_H, H - 3) {
+            for bx in 0u32..BLOCKS_X {
+                if awake[by * BLOCKS_X + bx] == 0 { continue }
+                let is_alive = false
+                for x in std.num.max(bx * BLOCK_W, 5)..std.num.min((bx + 1) * BLOCK_W, W - 5) {
+                    let i = y * W + x
+                    rng = rng ^ (rng << 13)
+                    rng = rng ^ (rng >> 17)
+                    rng = rng ^ (rng << 5)
+                    let r = rng
+                    if kind[i] == ROCK { continue }
+                    // The flame comes up from the row below, from upwind.
+                    let off = (lean + (r & 255) + (r >> 8 & 255) + 128) >> 8
+                    let from = if is_left { i + W + off - 1 } else { i + W + 1 - off }
+                    let f = flame[from].to_u32()
+                    let cool = 1 + (r >> 15 & 1) + (r >> 16 & 1)
+                    f = if f > cool { f - cool } else { 0 }
+                    let what = fuel[i]
+                    if kind[i] == WATER {
+                        flame[i] = 0
+                        if what != 0 {
+                            wet[i] = now + WET_STEPS.to_u16()
+                            hot[i] = 0
+                        }
+                        continue
+                    }
+                    if hot[i] == 0 {
+                        flame[i] = f.to_u8()
+                        if f == 0 { continue }
+                        is_alive = true
+                        if what == 0 || f < FLAME_LIGHTS { continue }
+                        if wet[i] > now {
+                            if (r >> 17) % DRY_ONE_IN == 0 { wet[i] = wet[i] - 1 }
+                        } else if (r >> 17) % (if what == HOUSE { HOUSE_CATCH_ONE_IN } else { CATCH_ONE_IN }) == 0 {
+                            hot[i] = 1
+                        }
+                        continue
+                    }
+                    is_alive = true
+                    b.fires += 1
+                    glow[x / 16] += 1
+                    if y < glow_top[x / 16] { glow_top[x / 16] = y }
+                    let heat = match what {
+                        1 => FLAME_LEAF,
+                        2 => FLAME_WOOD,
+                        _ => FLAME_HOUSE,
+                    }
+                    flame[i] = std.num.max(f, heat - (r >> 10 & 15)).to_u8()
+                    if what == HOUSE && house_at[x] != 0 { houses[house_at[x] - 1].burning += 1 }
+                    if (r >> 17) % CREEP_ONE_IN == 0 {
+                        let far = 1 + (r >> 7 & 1)
+                        let to = match r >> 5 & 3 {
+                            0 => i + far,
+                            1 => i - far,
+                            2 => i + W,
+                            _ => i - W,
+                        }
+                        if fuel[to] != 0 && fuel[to] != HOUSE && wet[to] <= now && kind[to] != WATER { hot[to] = 1 }
+                    }
+                    if kind[i - W] == AIR && fuel[i - W] == 0 && (r >> 9) % EMBER_ONE_IN == 0 && (r & 255) < 70 + gust {
+                        kind[i - W] = EMBER
+                        life[i - W] = (EMBER_LIFE + (r >> 20) % EMBER_LUCK).to_u8()
+                        flow_awake[by * BLOCKS_X + bx] = 1
+                        wake(mut flow_awake, x, y - 1)
+                    }
+                    if (r >> 13) % (if what == HOUSE { HOUSE_BURN_ONE_IN } else { BURN_ONE_IN }) != 0 { continue }
+                    left[i] -= 1
+                    if left[i] != 0 { continue }
+                    fuel[i] = 0
+                    hot[i] = 0
+                    if what == HOUSE {
+                        if house_at[x] != 0 { houses[house_at[x] - 1].left -= 1 }
+                        // The posts and beams stay as a black frame.
+                        skin[i] = if skin[i] == SKIN_BEAM || (skin[i] >= SKIN_ROOF && (x + y) % 5 == 0) { SKIN_CHAR } else { SKIN_NONE }
+                    } else {
+                        b.trees += 1
+                        skin[i] = if what == WOOD { SKIN_CHAR } else { SKIN_NONE }
+                    }
+                }
+                if is_alive { wake(mut next, bx * BLOCK_W, by * BLOCK_H) }
+            }
+        }
+    }
+    b.rng = rng
+    b
+}
+
+/// Water falls up to four cells a tick, spreads and levels, and soaks the fuel it runs past. Steam and embers drift.
+@overflow(wrap)
+priv fn flow(
+    mut kind: [u8], mut life: [u8], mut clock: [u8], fuel: [u8], mut hot: [u8], mut flame: [u8], mut wet: [u16],
+    awake: [u8], mut next: [u8], mut fire_awake: [u8], lake_l: u32, lake_r: u32, lake_y: u32, tick: u32, seed: u32, wind: f32,
+) -> u32 {
+    let rng = seed
+    let stamp = (tick & 255).to_u8()
+    let dry_at = ((tick >> 4) + WET_STEPS).to_u16()
+    let now = (tick >> 4).to_u16()
+    let is_lefty = tick & 1 == 0
+    let is_left = wind < 0.0
+    let gust = (wind.abs() * 230.0).to_u32()
+    for back in 3..H - 3 {
+        let y = H - 1 - back
+        let by = y / BLOCK_H
+        for step_b in 0..BLOCKS_X {
+            let bx = if is_lefty { step_b } else { BLOCKS_X - 1 - step_b }
+            if awake[by * BLOCKS_X + bx] == 0 { continue }
+            let has_moved = false
+            for step in 0..BLOCK_W {
+                let x = bx * BLOCK_W + (if is_lefty { step } else { BLOCK_W - 1 - step })
+                let i = y * W + x
+                let k = kind[i]
+                if k <= ROCK || clock[i] == stamp { continue }
+                if x < 6 || x >= W - 6 {
+                    kind[i] = AIR
+                    continue
+                }
+                rng = rng ^ (rng << 13)
+                rng = rng ^ (rng >> 17)
+                rng = rng ^ (rng << 5)
+                let r = rng
+                if k == WATER {
+                    let to = i
+                    let steps: u32 = 0
+                    while steps < 4 && (kind[to + W] == AIR || kind[to + W] >= STEAM) {
+                        to += W
+                        steps += 1
+                        // It splashes to both sides, so a bucket does more than its width.
+                        for j in to - 1..to + 2 {
+                            if fuel[j] == 0 { continue }
+                            wet[j] = dry_at
+                            if hot[j] == 0 { continue }
+                            hot[j] = 0
+                            flame[j] = 0
+                            if j == to && (r >> (4 + steps)) % STEAM_ONE_IN == 0 { steps = 9 }
+                        }
+                    }
+                    if steps == 9 {
+                        kind[i] = AIR
+                        kind[to] = STEAM
+                        life[to] = (60 + (r >> 20 & 63)).to_u8()
+                        clock[to] = stamp
+                        has_moved = true
+                        continue
+                    }
+                    if to == i {
+                        let is_right = r & 1 == 0
+                        for _ in 0u32..5 {
+                            let far = if is_right { to + 1 } else { to - 1 }
+                            if kind[far] != AIR { break }
+                            to = far
+                            if fuel[to] != 0 {
+                                wet[to] = dry_at
+                                hot[to] = 0
+                            }
+                            if kind[to + W] == AIR {
+                                to += W
+                                break
+                            }
+                        }
+                    }
+                    if to != i {
+                        kind[i] = AIR
+                        kind[to] = WATER
+                        clock[to] = stamp
+                        flame[to] = 0
+                        has_moved = true
+                    }
+                    let is_lake = x > lake_l && x < lake_r && y >= lake_y
+                    if !is_lake && (r >> 5) % SOAK_ONE_IN == 0 && kind[to + W] != AIR { kind[to] = AIR }
+                    if !is_lake { has_moved = true }
+                    continue
+                }
+                has_moved = true
+                if life[i] == 0 {
+                    kind[i] = AIR
+                    continue
+                }
+                life[i] -= 1
+                let is_blown = (r >> 8 & 255) < gust
+                let side: u32 = if is_left { i - 1 } else { i + 1 }
+                let p = r >> 17 & 15
+                let to = if is_blown { side } else if p < 6 { i - W } else if p < 8 { i + 1 } else if p < 10 { i - 1 } else if k == EMBER && p < 14 { i + W } else { i }
+                if is_blown && k == EMBER && p < 9 && kind[to] == AIR { to = if is_left { to - 1 } else { to + 1 } }
+                let there = kind[to]
+                if there == WATER || (there == ROCK && k == EMBER) {
+                    kind[i] = AIR
+                } else if there == AIR && to != i {
+                    kind[i] = AIR
+                    kind[to] = k
+                    life[to] = life[i]
+                    clock[to] = stamp
+                    if k == EMBER && fuel[to] != 0 && wet[to] <= now && (r >> 22) % (if fuel[to] == HOUSE { EMBER_LIGHTS_HOUSE_ONE_IN } else { EMBER_LIGHTS_ONE_IN }) == 0 {
+                        hot[to] = 1
+                        kind[to] = AIR
+                        wake(mut fire_awake, to % W, to / W)
+                    }
+                }
+            }
+            if has_moved { wake(mut next, bx * BLOCK_W, y) }
+        }
+    }
+    rng
+}

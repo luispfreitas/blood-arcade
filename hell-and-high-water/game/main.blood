@@ -1,0 +1,88 @@
+/// Hell & High Water: what the page and the scripts may call.
+namespace hell_and_high_water
+
+@export("hw_create")
+pub fn hw_create() -> u64 { std.hot.box_new(State { land: land_new() }) }
+
+/// Starts the night that belongs to a valley.
+@export("hw_start")
+pub fn hw_start(handle: u64, valley: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        start_night(mut s, valley)
+        1
+    })
+}
+
+/// One tick without picture or sound, for the scripts.
+@export("hw_tick")
+pub fn hw_tick(handle: u64, buttons: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        night_tick(mut s, buttons & BUTTONS)
+        s.phase.id()
+    })
+}
+
+/// Draws the picture. A buffer of the wrong size gets nothing.
+@export("hw_draw")
+pub fn hw_draw(handle: u64, mut frame: [u32]) -> u32 {
+    if frame.len() != PIXELS.to_u64() { return 0 }
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        light_up(mut s)
+        1
+    })
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        let pixels: [u32] = frame
+        draw_world(s, mut pixels)
+        1
+    })
+}
+
+@export("hw_pilot")
+pub fn hw_pilot(handle: u64, kind: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 { pilot_keys(mut s, kind) })
+}
+
+@export("hw_get")
+pub fn hw_get(handle: u64, what: u32) -> i32 {
+    std.hot.with_box<State, i32>(handle, |s: State| -> i32 {
+        match what {
+            0 => s.phase.id().to_i32(),
+            1 => s.clock.to_i32(),
+            2 => points(s).to_i32(),
+            3 => forest_left(s).to_i32(),
+            4 => houses_standing(s).to_i32(),
+            5 => people_safe(s).to_i32(),
+            6 => s.heli.x.to_i32(),
+            7 => s.heli.y.to_i32(),
+            8 => s.heli.water.to_i32(),
+            9 => s.fires.to_i32(),
+            10 => (s.wind * 1000.0).to_i32(),
+            11 => { let n: i32 = 0; for h in s.houses { if h.scarred { n += 1 } }; n },
+            12 => s.safe.to_i32(),
+            13 => s.heli.pull_up.to_i32(),
+            _ => 0,
+        }
+    })
+}
+
+/// Copies one layer of the valley, for the scripts: 0 kind, 1 fuel, 2 hot, 3 flame, 4 skin.
+@export("hw_layer")
+pub fn hw_layer(handle: u64, what: u32, mut out: [u8]) -> u32 {
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        let to: [u8] = out
+        for i in 0..std.num.min(to.len(), CELLS.to_u64()) {
+            to[i] = match what {
+                0 => s.land.kind[i],
+                1 => s.land.fuel[i],
+                2 => s.land.hot[i],
+                3 => s.land.flame[i],
+                _ => s.land.skin[i],
+            }
+        }
+        1
+    })
+}
+
+/// Keep-alive root for the cdylib export set.
+@export("hw_root")
+pub fn hw_root(x: u64) -> u64 { x }

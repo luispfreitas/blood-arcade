@@ -1,0 +1,285 @@
+/// The valley of a night: ground, lake, forest and houses, all grown from its number.
+namespace hell_and_high_water
+
+@overflow(wrap)
+priv fn rng_step(x: u32) -> u32 {
+    let a = if x == 0 { 0x9e3779b9 } else { x }
+    let b = a ^ (a << 13)
+    let c = b ^ (b >> 17)
+    c ^ (c << 5)
+}
+
+priv fn rnd(mut s: State, n: u32) -> u32 {
+    s.rng = rng_step(s.rng)
+    (s.rng >> 7) % n
+}
+
+/// Uniform in 0.0..1.0.
+priv fn rnd_f(mut s: State) -> f32 {
+    s.rng = rng_step(s.rng)
+    (s.rng >> 8).to_f32() * (1.0 / 16777216.0)
+}
+
+priv fn at(x: u32, y: u32) -> u32 { y * W + x }
+
+// How a cell looks: an entry of SKINS in draw.blood.
+priv const SKIN_NONE: u8 = 0
+priv const SKIN_LEAF: u8 = 1
+priv const SKIN_GRASS: u8 = 5
+priv const SKIN_TRUNK: u8 = 7
+priv const SKIN_WALL: u8 = 9
+priv const SKIN_BEAM: u8 = 10
+priv const SKIN_ROOF: u8 = 11
+priv const SKIN_WINDOW: u8 = 13
+priv const SKIN_DOOR: u8 = 14
+priv const SKIN_CHAR: u8 = 15
+priv const SKIN_TURF: u8 = 16
+priv const SKIN_EARTH: u8 = 17
+
+priv const LAKE_DEPTH: u32 = 34
+
+priv fn land_new() -> Land {
+    Land {
+        kind: Vec.filled<u8>(CELLS.to_u64(), 0),
+        life: Vec.filled<u8>(CELLS.to_u64(), 0),
+        clock: Vec.filled<u8>(CELLS.to_u64(), 0),
+        fuel: Vec.filled<u8>(CELLS.to_u64(), 0),
+        left: Vec.filled<u8>(CELLS.to_u64(), 0),
+        hot: Vec.filled<u8>(CELLS.to_u64(), 0),
+        flame: Vec.filled<u8>(CELLS.to_u64(), 0),
+        wet: Vec.filled<u16>(CELLS.to_u64(), 0),
+        skin: Vec.filled<u8>(CELLS.to_u64(), 0),
+        ground: Vec.filled<u16>(W.to_u64(), 0),
+        house_at: Vec.filled<u8>(W.to_u64(), 0),
+        fire_awake: Vec.filled<u8>(BLOCKS.to_u64(), 0),
+        fire_next: Vec.filled<u8>(BLOCKS.to_u64(), 0),
+        flow_awake: Vec.filled<u8>(BLOCKS.to_u64(), 0),
+        flow_next: Vec.filled<u8>(BLOCKS.to_u64(), 0),
+        light: Vec.filled<f32>(GRID.to_u64(), 0.0),
+        work: Vec.filled<f32>(GRID.to_u64(), 0.0),
+        smoke: Vec.filled<f32>(GRID.to_u64(), 0.0),
+    }
+}
+
+priv fn wipe(mut a: [u8]) { for i in 0..a.len() { a[i] = 0 } }
+
+/// Where the hamlets stand: the middle of each, and how many houses it has.
+@derive(Copy)
+priv struct Hamlet { x: u32 = 0, houses: u32 = 0 }
+
+priv fn hamlet_half(h: Hamlet) -> u32 { h.houses * (HOUSE_W + 8) / 2 }
+
+/// Grows the valley that belongs to `s.valley` over whatever was there.
+priv fn grow(mut s: State) {
+    wipe(mut s.land.kind)
+    wipe(mut s.land.life)
+    wipe(mut s.land.clock)
+    wipe(mut s.land.fuel)
+    wipe(mut s.land.left)
+    wipe(mut s.land.hot)
+    wipe(mut s.land.flame)
+    wipe(mut s.land.skin)
+    wipe(mut s.land.house_at)
+    wipe(mut s.land.fire_awake)
+    wipe(mut s.land.flow_awake)
+    for i in 0..CELLS { s.land.wet[i] = 0 }
+    for i in 0..GRID {
+        s.land.light[i] = 0.0
+        s.land.smoke[i] = 0.0
+    }
+
+    let middle = 768 - 120 + rnd(mut s, 240)
+    let half = 78 + rnd(mut s, 26)
+    s.lake_l = middle - half
+    s.lake_r = middle + half
+    s.lake_y = 226
+    let hamlets = place_hamlets(mut s)
+    raise_ground(mut s, hamlets)
+    fill_ground(mut s)
+    let index: u32 = 0
+    for h in hamlets {
+        let first = h.x - hamlet_half(h) + 4
+        for k in 0..h.houses {
+            build_house(mut s, index, first + k * (HOUSE_W + 8))
+            index += 1
+        }
+    }
+    plant(mut s, hamlets)
+    s.trees = 0
+    for f in s.land.fuel { if f == LEAF || f == WOOD { s.trees += 1 } }
+}
+
+/// Two hamlets on each side of the lake, one of the four with a house more than the others.
+priv fn place_hamlets(mut s: State) -> [Hamlet; 4] {
+    let big = rnd(mut s, 4)
+    let hamlets: [Hamlet; 4] = [Hamlet {}; 4]
+    for k in 0u32..4 {
+        let is_left = k < 2
+        let room = if is_left { s.lake_l } else { W - s.lake_r }
+        // The outer one first, then the one nearer the lake.
+        let share = (if k % 2 == 0 { 60 } else { 24 }) + rnd(mut s, 10)
+        let away = room * share / 100
+        let x = if is_left { s.lake_l - away } else { s.lake_r + away }
+        hamlets[k] = Hamlet { x, houses: if k == big { 3 } else { 2 } }
+    }
+    hamlets
+}
+
+/// Slopes from both ends down to the lake, with gullies on the way and level ground under the houses.
+priv fn raise_ground(mut s: State, hamlets: [Hamlet; 4]) {
+    let turn = rnd_f(mut s) * 6.28
+    let turn2 = rnd_f(mut s) * 6.28
+    let steep = 58.0 + rnd_f(mut s) * 16.0
+    for x in 0..W {
+        let from_lake = if x < s.lake_l { s.lake_l - x } else if x > s.lake_r { x - s.lake_r } else { 0 }
+        let room = if x < s.lake_l { s.lake_l } else { W - s.lake_r }
+        let d = from_lake.to_f32()
+        let share = d / room.to_f32()
+        let rise = steep * share * (1.6 - 0.6 * share)
+        let bumps = (d / 37.0 + turn).sin() * 7.0 + (d / 15.0 + turn2).sin() * 2.5
+        let near = std.num.min(d / 50.0, 1.0)
+        s.land.ground[x] = (s.lake_y.to_f32() - 3.0 - rise - bumps * near).to_u16()
+        if from_lake == 0 {
+            // The bed of the lake: steep shores and a flat bottom.
+            let shore = std.num.min(x - s.lake_l, s.lake_r - x)
+            s.land.ground[x] = (s.lake_y - 3 + std.num.min(shore * 2, LAKE_DEPTH + 3)).to_u16()
+        }
+    }
+    for h in hamlets {
+        let level = s.land.ground[h.x].to_i32()
+        let half = hamlet_half(h) + 2
+        for x in h.x - half - 24..h.x + half + 24 {
+            let off = if x < h.x { h.x - x } else { x - h.x }
+            let old = s.land.ground[x].to_i32()
+            let blend = if off <= half { 24 } else { 24 - (off - half).to_i32() }
+            s.land.ground[x] = (old + (level - old) * blend / 24).to_u16()
+        }
+    }
+}
+
+priv fn fill_ground(mut s: State) {
+    for x in 0..W {
+        let top = s.land.ground[x].to_u32()
+        for y in top..H {
+            s.land.kind[at(x, y)] = ROCK
+            s.land.skin[at(x, y)] = ground_skin(mut s, y - top)
+        }
+        if x > s.lake_l && x < s.lake_r {
+            for y in s.lake_y..top { s.land.kind[at(x, y)] = WATER }
+        }
+    }
+}
+
+/// Turf, then earth that darkens in ragged steps with the depth.
+priv fn ground_skin(mut s: State, depth: u32) -> u8 {
+    if depth < 2 { return SKIN_TURF }
+    let band = std.num.min((depth + rnd(mut s, 7)) / 12, 3)
+    SKIN_EARTH + band.to_u8()
+}
+
+/// Puts fuel into a cell that is free.
+priv fn lay(mut s: State, x: u32, y: u32, what: u8, much: u8, skin: u8) {
+    if x < 4 || x >= W - 4 || y >= H { return }
+    let i = at(x, y)
+    if s.land.fuel[i] != 0 || s.land.kind[i] == ROCK { return }
+    s.land.fuel[i] = what
+    s.land.left[i] = much
+    s.land.skin[i] = skin
+}
+
+priv fn build_house(mut s: State, index: u32, x: u32) {
+    let y = s.land.ground[x + HOUSE_W / 2].to_u32()
+    let before = house_cells(s, x)
+    for k in 0..HOUSE_W {
+        for up in 1u32..17 {
+            let is_edge = k < 2 || k >= HOUSE_W - 2 || up == 1 || up == 16
+            let in_window = up > 6 && up < 12 && ((k > 4 && k < 10) || (k > 19 && k < 25))
+            let is_door = up < 11 && k > 11 && k < 18
+            let skin = if in_window { SKIN_WINDOW } else if is_door { SKIN_DOOR } else if is_edge { SKIN_BEAM } else { SKIN_WALL }
+            lay(mut s, x + k, y - up, HOUSE, HOUSE_LASTS, skin)
+        }
+        // The roof hangs over by nothing, so that the flames of one house need wind to reach the next.
+        let slope = std.num.min(k, HOUSE_W - 1 - k) * 10 / 14 + 1
+        for up in 0..slope {
+            lay(mut s, x + k, y - 17 - up, HOUSE, HOUSE_LASTS, SKIN_ROOF + (if (up + k / 4) % 3 == 0 { 1 } else { 0 }))
+        }
+        s.land.house_at[x + k] = (index + 1).to_u8()
+    }
+    let whole = house_cells(s, x) - before
+    s.houses[index] = House { x, y, whole, left: whole, inside: PEOPLE_PER_HOUSE }
+}
+
+priv fn house_cells(s: State, x: u32) -> u32 {
+    let n: u32 = 0
+    for y in 0..H { for k in 0..HOUSE_W { if s.land.fuel[at(x + k, y)] == HOUSE { n += 1 } } }
+    n
+}
+
+/// Grass everywhere, and trees where there is no hamlet and no lake.
+priv fn plant(mut s: State, hamlets: [Hamlet; 4]) {
+    let next: u32 = 8
+    for x in 6u32..W - 6 {
+        if x + 3 > s.lake_l && x < s.lake_r + 3 { continue }
+        if x >= next {
+            next = x + 8 + rnd(mut s, 8)
+            // Here and there a clearing.
+            if rnd(mut s, 26) == 0 { next += 22 }
+            let is_free = true
+            for h in hamlets { if x + 12 > h.x - hamlet_half(h) && x < h.x + hamlet_half(h) + 12 { is_free = false } }
+            if is_free && (x + 12 < s.lake_l || x > s.lake_r + 12) {
+                if rnd(mut s, 5) == 0 { round_tree(mut s, x) } else { pine(mut s, x) }
+            }
+        }
+    }
+    for x in 4u32..W - 4 {
+        if x + 2 > s.lake_l && x < s.lake_r + 2 { continue }
+        let top = s.land.ground[x].to_u32()
+        for up in 1..3 + rnd(mut s, 3) {
+            let shade = rnd(mut s, 2).to_u8()
+            lay(mut s, x, top - up, LEAF, LEAF_LASTS, SKIN_GRASS + shade)
+        }
+    }
+}
+
+/// Lighter towards the moon, on the upper left.
+priv fn leaf_skin(mut s: State, side: i32, half: i32) -> u8 {
+    let light = 2 - (side * 2 / std.num.max(half, 1)) + rnd(mut s, 3).to_i32() - 1
+    SKIN_LEAF + std.num.clamp(light, 0, 3).to_u8()
+}
+
+priv fn pine(mut s: State, x: u32) {
+    let ground = s.land.ground[x].to_u32()
+    let tall = 26 + rnd(mut s, 30)
+    for up in 1..tall {
+        lay(mut s, x, ground - up, WOOD, WOOD_LASTS, SKIN_TRUNK)
+        if tall > 36 { lay(mut s, x + 1, ground - up, WOOD, WOOD_LASTS, SKIN_TRUNK + 1) }
+    }
+    let skirt = 5 + rnd(mut s, 5)
+    for up in skirt..tall + 4 {
+        let from_top = (tall + 3 - up).to_i32()
+        let half = 1 + from_top / 7 + from_top % 8 / 2
+        for side in -half..=half {
+            let skin = leaf_skin(mut s, side, half)
+            lay(mut s, (x.to_i32() + side).to_u32(), ground - up, LEAF, LEAF_LASTS, skin)
+        }
+    }
+}
+
+priv fn round_tree(mut s: State, x: u32) {
+    let ground = s.land.ground[x].to_u32()
+    let tall = 14 + rnd(mut s, 10)
+    let r = 8 + rnd(mut s, 4).to_i32()
+    for up in 1..tall + 6 {
+        lay(mut s, x, ground - up, WOOD, WOOD_LASTS, SKIN_TRUNK)
+        lay(mut s, x + 1, ground - up, WOOD, WOOD_LASTS, SKIN_TRUNK + 1)
+    }
+    for dy in -r..=r {
+        for dx in -r - 2..=r + 2 {
+            if dx * dx * 3 / 4 + dy * dy > r * r { continue }
+            let y = ground.to_i32() - tall.to_i32() - r + dy + 4
+            if x.to_i32() + dx < 4 { continue }
+            let skin = leaf_skin(mut s, dx + dy, r)
+            lay(mut s, (x.to_i32() + dx).to_u32(), y.to_u32(), LEAF, LEAF_LASTS, skin)
+        }
+    }
+}
