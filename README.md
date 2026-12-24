@@ -12,6 +12,7 @@ sound and passes on the buttons. No engine, no libraries, no image or sound file
 | [![Four moments of a day in Bloody Noon](bloody-noon/docs/screenshots/day.png)](bloody-noon/) | **[Bloody Noon](bloody-noon/)**<br>You are a vampire and it is morning. Stay in the shade, bite whoever comes close and last until sunset. One player, on keyboard, gamepad or a touch screen. |
 | [![Four rounds of one match of Sappers](sappers/docs/screenshots/match.png)](sappers/) | **[Sappers](sappers/)**<br>Two miners blast tunnels, swing on hooks and bring the ceiling down on each other, in a cavern that keeps every hole. One or two players, on keyboard, gamepads or a touch screen. |
 | [![Four moments of a night in Hell & High Water](hell-and-high-water/docs/screenshots/night.png)](hell-and-high-water/) | **[Hell & High Water](hell-and-high-water/)**<br>Fly a water-bomber helicopter over a burning night valley where every pixel of fire and water is simulated, and save what you can before the rain. One player, on keyboard, gamepad or a touch screen. |
+| [![The same second of one night in four watches of Night Watch of One](night-watch-of-one/docs/screenshots/night.png)](night-watch-of-one/) | **[Night Watch of One](night-watch-of-one/)**<br>Hold a beating heart until dawn, six times over, beside all your earlier selves. A new night every day, and links that hold a whole one. One player, on keyboard, gamepad or a touch screen. |
 
 ## Play
 

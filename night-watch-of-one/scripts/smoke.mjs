@@ -39,6 +39,19 @@ const PARTS = {
       return sum.digest('hex');
     });
     check('same day and same buttons: same pictures and same sound', sums[0] === sums[1]);
+    // What is only shown must not reach the rules: every tick of a night, with and without it.
+    const states = [false, true].map((isPlain) => {
+      const core = ready(2026, 12, 24);
+      if (isPlain) for (const [name, value] of [['muted', 1], ['still', 1], ['hand', 2]]) core.x[`nwo_set_${name}`](core.handle, value);
+      const sum = crypto.createHash('sha256');
+      night(core, 'novice', () => sum.update(String(core.hash())));
+      return sum.digest('hex');
+    });
+    check('sound, reduced motion and the hand do not change the rules', states[0] === states[1]);
+    const core = ready(2026, 12, 24);
+    const frames = Array.from({ length: 600 }, () => core.step(0));
+    const isEven = frames.every((n, i) => (n === 546 || n === 547) && (i < 60 || frames.slice(i - 60, i).reduce((a, b) => a + b) === 32768));
+    check('every second has 32768 frames of sound', isEven);
     check('another day is another night', sums[0] !== sums[2]);
     check('other buttons lead elsewhere', sums[0] !== sums[3]);
   },
