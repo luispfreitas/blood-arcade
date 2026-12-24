@@ -24,6 +24,18 @@ python3 -m http.server 8080 --directory football-bloody-hell/web
 One folder per game. Each stands on its own, with its source, tests, docs and `workspace.blood`, and nothing is shared
 between them. Run a game's commands from its own folder; its README explains how to build and test it.
 
+## In an arcade page
+
+A game's `web/` folder works on its own and as a cartridge in an arcade page. For that, `web/site-adapter.js` adds the
+game to `window.Arcade.carts`: a name, a colour, an icon, a line of help and `mount(stage)`, which puts the game into
+the page in a frame and returns a function that takes it out again.
+
+- The game fills the stage and brings its own touch controls. Its page hides everything else with `?embed=1`.
+- The arcade and the game share one sound setting, `lf_arcade_mute` in `localStorage` (`1` is muted).
+- Escape pauses. On the title and the pause screen the game sends the page the message `{ type: 'arcade:eject' }`,
+  and the adapter turns it into an Escape on the page, which leads back to the cartridges.
+- The colour is dark enough for light text.
+
 ## Licence
 
 [MIT](LICENSE)

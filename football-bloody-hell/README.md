@@ -209,7 +209,7 @@ reproduce them; step timing is hardware-dependent and reported, not asserted.
 | `blood check` / `blood lint` | ok / **0 findings** |
 | `blood test` (dev and `--release`) | **154 passed, 0 failed, 0 skipped** |
 | `scripts/smoke.mjs` | **36 passed, 0 failed, 0 warnings, 0 skipped** (zero imports, 600 scripted ticks, 900-tick determinism, scripted Practice goal reached, mute/reduced-motion/controls/setter/pause/slice contracts, memory unchanged across 600 steps) |
-| `scripts/browser-test.mjs` | **133 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 310 total requests all same-origin (0 external) |
+| `scripts/browser-test.mjs` | **137 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 321 total requests all same-origin (0 external) |
 | `scripts/audio-test.mjs` | **12 of 12 timing cases pass**: no glitches with ordinary display/device timing or when the player leaves and comes back, latency about 40–72 ms |
 | `scripts/pacing-test.mjs` | **29 of 29 timing cases pass**: no uneven frames once settled (3 s at most) at 11 display rates from 30 to 240 Hz, with exact and 1 ms timers; game speed within 0.1% |
 | `scripts/gamepad-test.mjs` | **20 of 20 tests pass** |
@@ -234,7 +234,7 @@ web/touch-layout.js                     where the picture and the touch controls
 web/gamepad.js                          what the gamepads press, and for which player
 web/audio-worklet.js                    AudioWorklet stereo player
 web/audio-fifo.js                       jitter buffer between the game loop and the audio device
-web/site-adapter.js                     optional personal-site cartridge registration shim
+web/site-adapter.js                     makes the game a cartridge of an arcade page
 scripts/build.sh                        exact rebuild command
 scripts/smoke.mjs                       Node ABI/determinism/performance smoke
 scripts/browser-test.mjs                Playwright headless Chromium acceptance test
@@ -311,24 +311,21 @@ handle.
 
 ---
 
-## Site readiness (`window.Arcade.carts`)
+## In an arcade page (`window.Arcade.carts`)
 
-The game is standalone and does **not** modify the site. `web/site-adapter.js` is a
-small optional shim that registers the cartridge when loaded alongside the site's arcade; it is a
-harmless no-op standalone. The intended registry entry follows the existing site cart shape
-(`id`, `label`, `meta`, `tagline`, `color`, `bestKey`, `help`, `icon`, `mount(stage)`):
+`web/site-adapter.js` registers the game as a cartridge when a page with such an arcade loads it, and does nothing
+otherwise. The page only needs the files in `web/`.
 
 - **id:** `football-bloody-hell`
 - **label:** `Football: Bloody Hell!`
 - **tagline:** `The beautiful game needs a transfusion.`
 - **best key:** `lf_arcade_football_bloody_hell_best_streak`
-- **runtime files:** `web/football-bloody-hell.wasm`, `web/app.js`, `web/audio-worklet.js`,
-  `web/audio-fifo.js`, `web/frame-pacer.js`, `web/touch-layout.js`, `web/gamepad.js`, `web/style.css`,
-  `web/index.html` (the site can embed `web/index.html` in an iframe or load the adapter, depending
-  on how the host stage is structured).
-
-No site files were edited. See `web/site-adapter.js` comments for the exact assumptions made from
-the existing `public/shared.js` / `public/app.js` conventions.
+- **`mount(stage)`** puts `index.html?embed=1` into the stage in a frame and gives it the focus, so keys and gamepads
+  work without a click. With a mouse the frame is the largest 16:9 that fits; on a touch screen it is the whole stage.
+  The stage has to be a flex column with a height, like the arcade's.
+- **Sound:** the arcade's button and M in the game are one setting, `lf_arcade_mute`. The button must not take the
+  focus, because losing it pauses the match: cancel its `mousedown`.
+- **Escape** pauses. On the title and the pause screen it goes to the page, which returns to the cartridges.
 
 ---
 
@@ -416,7 +413,8 @@ the existing `public/shared.js` / `public/app.js` conventions.
   Gamepads are made up as well: `navigator.getGamepads` is replaced, and the game behind it is real. One and two pads
   play from the title to the result and back, a pad drops out in play and during a goal, and pads do nothing while the
   page has no focus. Without a pad the page looks for one once and shows nothing about pads. The page tells the core
-  what is in hand, so the game's own screens follow each switch between keys, touch and pads.
+  what is in hand, so the game's own screens follow each switch between keys, touch and pads. In a page like the
+  arcade's, keys work without a click, Escape pauses and then leaves, and the sound setting is shared both ways.
 - **Independent adversarial verification (DeepSeek Flash Max agents, scratch only, no repo
   edits):** a design/ABI review before implementation; a technical verifier that ran 239 custom
   ABI checks, 104,000 ABI fuzz ticks (all phases, goals, rematches, pause, mute, rage), 200,000
@@ -505,9 +503,8 @@ the existing `public/shared.js` / `public/app.js` conventions.
 - **State hash:** word-wise FNV-1a-style 64-bit mixing, not a bytewise canonical FNV-1a digest; it
   excludes the mute and reduced-motion flags, handle and output buffers, and a 60-tick audio window
   that straddles an `fbh_reset` call is not guaranteed to sum to 32,768.
-- **Site adapter:** `web/site-adapter.js` is a standalone optional iframe-mount shim shaped from
-  reading the site conventions; it was not wired into or tested inside the site (no
-  site files were modified).
+- **In an arcade page:** tested in headless Chromium only. Opened straight from a file instead of a server, the game
+  does not load.
 
 ---
 

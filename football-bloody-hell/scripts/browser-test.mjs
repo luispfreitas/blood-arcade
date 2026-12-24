@@ -1303,14 +1303,22 @@ async function checkHiddenSound(browser, origin, bucket) {
   }
 }
 
-/** The page inside a host page, mounted by site-adapter.js. */
+/** The page inside a host page with a stage like the arcade's, mounted by site-adapter.js. window.__keys and __stored: the keys and the settings it noticed. */
 async function openHostPage(context, origin, bucket, prepare) {
   const page = await context.newPage();
   instrument(page, origin, bucket);
   await page.addInitScript(prepare);
   await page.route('**/host.html', (route) => route.fulfill({
     contentType: 'text/html',
-    body: `<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><button>Host</button><div id="stage"></div>
+    body: `<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,">
+      <style>body { margin: 0; height: 100vh; } body, #stage { display: flex; flex-direction: column; } #stage { flex: 1; min-height: 0; }</style>
+      <button>Host</button><div id="stage"></div>
+      <script>
+        window.__keys = [];
+        window.__stored = [];
+        addEventListener('keydown', (e) => __keys.push(e.key));
+        addEventListener('storage', (e) => __stored.push(e.key + '=' + e.newValue));
+      </script>
       <script src="/site-adapter.js"></script><script>FBHSiteAdapter.mount(document.getElementById('stage'))</script>`,
   }));
   await page.goto(`${origin}/host.html`, { waitUntil: 'load', timeout: 15000 });
@@ -1320,12 +1328,84 @@ async function openHostPage(context, origin, bucket, prepare) {
   return page;
 }
 
-/** By touch the embedded page can be played without ever getting the focus. */
+/** The game and the arcade page around it: the focus, Escape, the sound setting and the size of the frame. */
+async function checkEmbedHost(browser, origin, bucket) {
+  const context = await browser.newContext({ viewport: { width: 700, height: 500 } }); // narrow, but with a mouse
+  try {
+    const page = await openHostPage(context, origin, bucket, handDrivenFrames);
+    const game = page.frame({ url: /embed=1/ });
+    const run = (...args) => game.evaluate((a) => window.__run(...a), args);
+    /** The keys that the host page noticed since the last call. Messages arrive in order, so what the game sent before is in. */
+    const keysHeard = async () => {
+      await page.evaluate(() => { window.__mark = new Promise((done) => { addEventListener('message', (e) => { if (e.data === 'mark') done(); }); }); });
+      await game.evaluate(() => parent.postMessage('mark', '*'));
+      return page.evaluate(() => window.__mark.then(() => window.__keys.splice(0).join()));
+    };
+
+    const keys = [];
+    const expectPhases = phaseChecker(keys, run);
+    const press = async (key, label, phases, host, ticks = [2]) => {
+      await page.keyboard.press(key);
+      await expectPhases(label, phases, ...ticks);
+      const got = await keysHeard();
+      if (got !== host) keys.push(`${label}: the host page heard "${got}", expected "${host}"`);
+    };
+    await run(2);
+    await press('Escape', 'Escape on the title', [TITLE], 'Escape');
+    await press('Enter', 'Enter without a click first', [TITLE, KICKOFF], '');
+    await press('Escape', 'Escape before the kick-off', [KICKOFF, PAUSED], '');
+    await press('Escape', 'Escape while paused', [PAUSED], 'Escape');
+    await press('p', 'P while paused', [PAUSED, KICKOFF], '');
+    await expectPhases('kick-off', [KICKOFF, PLAY], 200, PLAY);
+    await press('Escape', 'Escape in play', [PLAY, PAUSED], '');
+    check('embed.keys', keys, 'keys work without a click; Escape pauses, and on the pause screen and the title it goes to the host page');
+
+    const sound = [];
+    const muted = async () => {
+      await run(1);
+      return ((await hookNumber(game, 'flags')) & 1) === 1;
+    };
+    const until = async (label, reached) => {
+      for (let i = 0; i < 100; i++) {
+        if (await reached()) return;
+        await page.waitForTimeout(20);
+      }
+      sound.push(label);
+    };
+    for (const on of [true, false]) {
+      await page.evaluate((value) => localStorage.setItem('lf_arcade_mute', value), on ? '1' : '0');
+      await until(`the host page turned mute ${on ? 'on' : 'off'} and the game did not`, async () => (await muted()) === on);
+    }
+    await page.keyboard.press('m');
+    if (!(await muted())) sound.push('M did not mute');
+    await until('the host page did not hear that M muted the game', () => page.evaluate(() => window.__stored.at(-1) === 'lf_arcade_mute=1'));
+    const own = await page.evaluate(() => localStorage.getItem('lf_arcade_football_bloody_hell_muted'));
+    if (own !== null) sound.push(`the game also kept a setting of its own: ${own}`);
+    check('embed.sound', sound, "the arcade's sound button and M in the game are one setting, both ways");
+
+    const size = [];
+    const frame = await page.locator('iframe').boundingBox();
+    const stage = await page.locator('#stage').boundingBox();
+    if (Math.abs(frame.width / frame.height - 16 / 9) > 0.01) size.push(`the frame is ${frame.width}x${frame.height}, not 16:9`);
+    if (frame.width < stage.width - 1 && frame.height < stage.height - 1) size.push('the frame could be larger');
+    if (frame.height > stage.height + 1) size.push('the frame is taller than its stage');
+    if (await game.locator('#touch-controls').isVisible()) size.push('a narrow frame shows touch controls to a player with a mouse');
+    check('embed.size', size, `${Math.round(frame.width)}x${Math.round(frame.height)} in a stage of ${stage.width}x${stage.height}, without touch controls`);
+  } finally {
+    await context.close();
+  }
+}
+
+/** By touch the embedded page can be played without ever getting the focus, if the browser does not let a page give it. */
 async function checkLeavingEmbed(browser, origin, bucket) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: true });
   try {
-    const page = await openHostPage(context, origin, bucket, listen);
+    const refuseFocus = () => { HTMLIFrameElement.prototype.focus = () => {}; };
+    const page = await openHostPage(context, origin, bucket, together(listen, refuseFocus));
     const game = page.frame({ url: /embed=1/ });
+    const [frame, stage] = [await page.locator('iframe').boundingBox(), await page.locator('#stage').boundingBox()];
+    check('embed.touch_size', JSON.stringify(frame) === JSON.stringify(stage) ? [] : [`frame ${JSON.stringify(frame)}, stage ${JSON.stringify(stage)}`],
+      'on a touch screen the game gets the whole stage');
     const cdp = await context.newCDPSession(page);
     const touch = async (locator) => {
       const box = await locator.boundingBox();
@@ -1880,7 +1960,7 @@ async function checkPadTouch(browser, origin, bucket) {
 /** The page in a host page that site-adapter.js mounted. */
 async function checkPadEmbed(browser, origin, bucket) {
   // This makes the frame 1024 px wide: without the line the picture fills it.
-  const context = await browser.newContext({ viewport: { width: 1040, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1024, height: 900 } });
   try {
     const problems = [];
     const page = await openHostPage(context, origin, bucket, together(handDrivenFrames, logMasks, fakePads));
@@ -2561,7 +2641,7 @@ async function main() {
       skip('pad.play', 'partial/stub ABI build: no match to play');
     } else {
       const leaving = [
-        checkLeavingSound, checkHiddenSound, checkLeavingMatch, checkLeavingLongMatch, checkLeavingEmbed, checkHiddenTab, checkOwnPause, checkOwnControls,
+        checkLeavingSound, checkHiddenSound, checkLeavingMatch, checkLeavingLongMatch, checkLeavingEmbed, checkEmbedHost, checkHiddenTab, checkOwnPause, checkOwnControls,
       ];
       const withPads = [checkPadAlone, checkPadPairs, checkPadLost, checkPadAway, checkPadFrames, checkPadTouch, checkPadEmbed, checkPadSound, checkScreenControls, checkScreenTouch];
       await runTogether([

@@ -108,11 +108,14 @@ const els = {
 
 /* ── Persistence (localStorage failures are swallowed: private mode still plays) ─────────── */
 
+/* In the arcade, its sound button and M in the game are one setting: both sides keep it under the arcade's name. */
+const storeName = (key) => (EMBED && key === 'muted' ? 'lf_arcade_mute' : STORE_PREFIX + key);
+
 function storeGet(key) {
-  try { return window.localStorage.getItem(STORE_PREFIX + key); } catch (err) { return null; }
+  try { return window.localStorage.getItem(storeName(key)); } catch (err) { return null; }
 }
 function storeSet(key, value) {
-  try { window.localStorage.setItem(STORE_PREFIX + key, String(value)); } catch (err) { /* ignore */ }
+  try { window.localStorage.setItem(storeName(key), String(value)); } catch (err) { /* ignore */ }
 }
 function readCount(key, fallback) {
   const raw = storeGet(key);
@@ -608,6 +611,10 @@ function onKeyDown(e) {
   if (!keyAllowed(e)) return;
   e.preventDefault();
   if (e.repeat || alreadyPausing) return; // state-based: a held key is tracked from its first press only
+  if (EMBED && e.code === 'Escape' && (state.phase === PHASE.TITLE || state.phase === PHASE.PAUSED)) {
+    window.parent.postMessage({ type: 'arcade:eject' }, '*'); // Escape pauses, and once more goes back to the cartridges
+    return;
+  }
   heldKeys.add(e.code);
   keyTaps.add(e.code);
   playWith(false);
@@ -867,7 +874,8 @@ function computeMask() {
 /* ── Responsive pixel-perfect fit (integer device-pixel scale when close, else pixelated fill) ── */
 
 let lastFitKey = '';
-const padMedia = window.matchMedia('(pointer: coarse), (hover: none), (max-width: 760px)');
+// A frame on a computer is often narrower than 760 px, so embedded its width says nothing about touch.
+const padMedia = window.matchMedia(`(pointer: coarse), (hover: none)${EMBED ? '' : ', (max-width: 760px)'}`);
 
 const pixelRatio = () => Math.max(1, Number(window.devicePixelRatio) || 1);
 
@@ -1326,6 +1334,15 @@ function initUi() {
       padSilent = false;
       audio.unlock();
     }, { capture: true, passive: true });
+  }
+
+  // The arcade's sound button. Browsers send this to every other page and frame of the site when a setting changes.
+  if (EMBED) {
+    window.addEventListener('storage', (e) => {
+      if (e.key !== storeName('muted')) return;
+      persist.muted = e.newValue === '1';
+      if (handle && opt('fbh_set_muted')) wasm.fbh_set_muted(handle, persist.muted ? 1 : 0);
+    });
   }
 
   // Visibility: restart the pacer so returning to the tab never fast-forwards.

@@ -198,7 +198,7 @@ Left + Right both held = no horizontal change.
 
 Shell key mapping:
 - Always: WASD = P1 direction; Space/J shoot; Z/K pass; X/L tackle; C rage; Enter start/confirm;
-  P/Esc pause; M mute.
+  P/Esc pause; M mute. In an arcade page, Esc on TITLE and PAUSED goes to that page and not to the core.
 - Arrow keys: mapped to P1 direction **unless** `fbh_get_mode(handle) == 1` and `fbh_get_flags &
   16` (in match) — in that case arrows are P2 direction. Outside a 2P match arrows are P1, so the
   title menu stays navigable with arrows.

@@ -93,7 +93,8 @@ node scripts/gamepad-test.mjs         # what made-up pads press, for whom, and w
   meters, picture size, page away) and what brings it back; the `dpad.*` checks steer with real CDP
   touches and read the mask per tick. The `leave.*` checks move the real focus to a second page and hide a real
   tab, most of them on frames the test hands out one by one (`handDrivenFrames`), and listen to what reaches the
-  speakers. The `pad.*` checks play with made-up pads (`fakePads` replaces `navigator.getGamepads`) on such frames. It
+  speakers. The `pad.*` checks play with made-up pads (`fakePads` replaces `navigator.getGamepads`) on such frames.
+  The `embed.*` checks play in a host page with a stage like the arcade's (`openHostPage`). It
   saves screenshots into `docs/screenshots/` even on failures. On a partial/stub wasm ABI the strict
   real-game transition/mute/Numpad5/touch-start checks are skipped with an explicit note
   (derived from missing wasm exports, not stub quirks). Timing is not asserted (no flaky
@@ -157,6 +158,9 @@ node scripts/gamepad-test.mjs         # what made-up pads press, for whom, and w
 - **Screens name what is in hand:** a text in `render.blood` that names a button gets a version for each of `Hands`, and
   tests check that it fits and names nothing else. `^ > _ <` in a text draw a gamepad's button by position. Only
   `syncControls` in `app.js` tells the core what is in hand.
+- **In the arcade** (`EMBED` in `app.js`, and `site-adapter.js`): the sound setting is the arcade's `lf_arcade_mute`, and
+  Escape on the title and the pause screen leaves instead of doing nothing or resuming. The page of its own keeps its own
+  setting, and Escape there only pauses and resumes. An arcade page takes a copy of `web/`: see the root `README.md`.
 - **Frame pacing:** steps per display frame come only from `web/frame-pacer.js`. It may run the game at
   most 0.2% off real time, because `audio-fifo.js` has to follow; run both timing tests after a change.
 - Audio cadence: 546/547 frames every tick; any 60 consecutive ticks within a reset epoch sum to
