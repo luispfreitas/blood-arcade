@@ -2,9 +2,6 @@
 
 > **You are a vampire. It is morning. Last until sunset.**
 
-**This is a prototype.** It exists to answer one question before the game is built properly: is noon tense, and is the
-morning never dull?
-
 ![Morning, before noon, noon and late afternoon in the same town](docs/screenshots/day.png)
 
 A day takes two minutes. Shadows are long in the morning, almost gone at noon and long again before sunset. The
@@ -17,14 +14,14 @@ python3 -m http.server 8080 --directory web
 # http://localhost:8080/
 ```
 
-| | Keyboard | Gamepad |
-|---|---|---|
-| Move | Arrows or WASD | Left stick or d-pad |
-| Leap and bite | Space, J or Z | Bottom, right or left button |
-| Pause | P or Esc | Start |
-| Start, go on, new town | Enter | Start or the bottom button |
-| Same town again | R | |
-| Sound | M | |
+| | Keyboard | Gamepad | Touch |
+|---|---|---|---|
+| Move | Arrows or WASD | Left stick or d-pad | Left thumb, wherever it lands |
+| Leap and bite | Space, J or Z | Bottom, right or left button | LEAP |
+| Pause | P or Esc | Start | Pause button |
+| Start, go on, new town | Enter or Space | Start or the bottom button | Buttons on the screen |
+| Same town again | R, in the pause or after the day | Left button | Buttons on the screen |
+| Sound | M | | Sound button |
 
 - **Blood is everything.** Hunger drains it slowly and the sun drains it fast. At zero you are ash.
 - **The sun starts gently.** The longer you are in it, the hotter you get and the more it costs.
@@ -36,6 +33,21 @@ python3 -m http.server 8080 --directory web
 - **Hide between bites.** Your cloak turns white after a bite and red again after three quarters of a second in the
   shade. A bite in a white cloak still feeds you, but it is worth 50 and does nothing for the chain.
 
+New players get short hints when they need them, each until they have done it once. Every screen names the controls you
+used last. The day pauses when you leave the window, and the best day is kept in the browser.
+
+![The same game by touch, on a phone on its side](docs/screenshots/touch.png)
+
+By touch the controls sit beside or below the picture and never cover it. The picture is larger with the phone on its
+side.
+
+## Sound
+
+The core makes all of it, so there are no sound files. The music follows the day: a sparse guitar in the morning, a
+tune before noon, then only a clock, a bell at twelve, and back again until sunset. Your ears help you too: the hiss of
+burning gets louder the more it costs, two soft notes say that the cloak is red again, and a heartbeat says that
+your blood is low. Nothing hums in between.
+
 ## Build and test
 
 Blood 0.0.19 and Node 22.2 or newer. No npm dependencies; the browser test needs Playwright and Chromium.
@@ -43,12 +55,16 @@ Blood 0.0.19 and Node 22.2 or newer. No npm dependencies; the browser test needs
 ```sh
 scripts/build.sh                  # web/bloody-noon.wasm, checked for zero imports
 blood check && blood lint && blood test
-node scripts/smoke.mjs            # same input same day, every day starts in the shade, memory, speed
-node scripts/browser-test.mjs     # the page in headless Chromium; draws docs/screenshots/title.png
+node scripts/smoke.mjs            # same input same day, with and without sound; fair starts, memory, speed
+node scripts/page-test.mjs        # layout, stick, gamepads, pacing and the sound buffer, without a browser
+node scripts/browser-test.mjs     # the page in headless Chromium: keys, thumbs, gamepad and the arcade frame
 node scripts/capture-day.mjs      # draws docs/screenshots/day.png
 ```
 
-The wasm is 49 KB (20 KB gzipped). In Node, a tick and its picture take about 0.4 ms together; a tick has 16.7.
+The browser test takes about half a minute. It also plays a whole day by touch, upright and on the side, with the pushes
+of a day that a made-up player finished in the bare core, and expects the same points.
+
+The wasm is 81 KB (30 KB gzipped). In Node, a tick with its picture and its sound takes about 0.5 ms; a tick has 16.7.
 
 ## How hard it is
 
@@ -70,11 +86,18 @@ All the tuning is in `game/types.blood`. `scripts/try.sh` compares settings with
 scripts/try.sh 24 careful,hunter "HUNGER=0.85" "HUNGER=0.95 SUN_HOT=5.5"
 ```
 
+## In an arcade page
+
+`web/site-adapter.js` registers the game as `bloody-noon` in `window.Arcade.carts`, as the
+[root README](../README.md#in-an-arcade-page) describes. The best score is `lf_arcade_bloody_noon_best` in
+`localStorage`. On its own the game keeps its sound setting in `lf_arcade_bloody_noon_muted`.
+
 ## What is still open
 
 - **People have not played it enough.** Whether noon is tense or only frustrating is for them to say.
 - **Is boldness paid right?** Running into the sun without fear and hiding only between bites makes about half as many
   points again as careful play, and sees the sunset about a third as often.
-- **The careful player stands still** for more than half of the morning.
-- **No touch controls**, and it is not in an arcade page yet: there is no `web/site-adapter.js`.
-- **The sounds are made by the page.** In the finished game they belong in the Blood core.
+- **The careful player stands still** for about half of the day. Nine small changes to the tuning were tried. The only
+  one that got it moving also cost it half of its sunsets, so the numbers stayed.
+- **No real phone or gamepad has been tried**, only Chromium with made-up touches and pads. Safari and Firefox have not
+  been tried either.
