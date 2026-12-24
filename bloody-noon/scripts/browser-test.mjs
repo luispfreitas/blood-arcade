@@ -183,8 +183,8 @@ const tests = {
     await page.locator('#go').click();
     check('a click goes on', (await noon(game)) === 'play');
 
-    // The vampire has to rest after a leap.
-    const leaps = () => game.waitForFunction(() => window.__noon.get(10) > 0, null, { timeout: 600 }).then(() => true, () => false);
+    // After a leap the vampire rests, or drinks if somebody was in the way.
+    const leaps = () => game.waitForFunction(() => window.__noon.get(10) > 0 || window.__noon.get(11) > 0, null, { timeout: 600 }).then(() => true, () => false);
     await game.evaluate(() => window.__noon.play(1));
     await page.waitForTimeout(50);
     await page.keyboard.press('KeyP');
