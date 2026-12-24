@@ -1,0 +1,21 @@
+/// Sounds (not made yet).
+namespace sappers
+
+priv fn sound_let_go(mut s: State, x: f32) {}
+priv fn sound_jump(mut s: State, x: f32) {}
+priv fn sound_hook(mut s: State, x: f32) {}
+priv fn sound_hold(mut s: State, x: f32) {}
+priv fn sound_catch(mut s: State, x: f32) {}
+priv fn sound_drill_ready(mut s: State, x: f32) {}
+priv fn sound_drill(mut s: State, x: f32) {}
+priv fn sound_throw(mut s: State, x: f32) {}
+priv fn sound_dig(mut s: State, x: f32) {}
+priv fn sound_clink(mut s: State, x: f32) {}
+priv fn sound_ping(mut s: State, x: f32) {}
+priv fn sound_bore(mut s: State, x: f32) {}
+priv fn sound_blast(mut s: State, x: f32, is_big: bool, loose: u32) {}
+priv fn sound_helmet(mut s: State, x: f32) {}
+priv fn sound_death(mut s: State, x: f32) {}
+priv fn sound_crush(mut s: State, x: f32) {}
+priv fn sound_alarm(mut s: State) {}
+priv fn sound_burn(mut s: State, x: f32) {}

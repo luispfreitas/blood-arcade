@@ -1,0 +1,9 @@
+/// Sappers: freestanding, zero-import Blood wasm core.
+Package {
+    name: "sappers"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["sp_*"] }
+}

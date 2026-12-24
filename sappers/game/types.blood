@@ -1,0 +1,325 @@
+/// Records and tuning. Everything that decides how a round feels is in this file.
+namespace sappers
+
+priv const W: i32 = 512
+priv const H: i32 = 288
+priv const PIXELS: u64 = 147456
+
+// ---------------------------------------------------------------------------
+// The match
+// ---------------------------------------------------------------------------
+
+/// Rounds a miner needs to win the match.
+priv const WINS: u32 = 3
+/// After this many rounds the match ends whatever the score: rounds that nobody survives do not count.
+priv const ROUNDS_MOST: u32 = 9
+/// Ticks the miners stand on their planks before a round starts.
+priv const READY_TICKS: u32 = 96
+/// Ticks from the last blow to the next round.
+priv const OVER_TICKS: u32 = 132
+/// If the other one dies too within this many ticks, nobody gets the round.
+priv const BOTH_TICKS: u32 = 30
+
+/// Where the left miner starts, feet on the plank. The right one mirrors it.
+priv const SPAWN_X: i32 = 64
+priv const SPAWN_Y: i32 = 112
+/// Half the width of a plank, how thick it is, and the columns of the chains that hold both planks up.
+priv const PLANK_HALF: i32 = 17
+priv const PLANK_THICK: i32 = 4
+priv const CHAINS: [u64; 4] = [51, 77, 434, 460]
+
+// ---------------------------------------------------------------------------
+// The miners. Speeds are in pixels per tick.
+// ---------------------------------------------------------------------------
+
+/// Half the width of a miner without the column in the middle, and the height without the bottom row.
+priv const HALF: i32 = 4
+priv const TALL: i32 = 13
+priv const RUN: f32 = 1.75
+priv const RUN_GAIN: f32 = 0.26
+priv const AIR_GAIN: f32 = 0.11
+priv const GRAVITY: f32 = 0.17
+priv const JUMP: f32 = 3.7
+priv const FALL_MOST: f32 = 5.0
+priv const FLING_MOST: f32 = 6.0
+/// Steps up to this high are walked up without a jump.
+priv const STEP: i32 = 6
+/// A press counts this long before it can act, and a jump this long after the edge.
+priv const PATIENCE: u32 = 6
+
+priv const HOOK_SPEED: f32 = 11.0
+priv const HOOK_REACH: f32 = 128.0
+priv const ROPE_SHORT: f32 = 13.0
+priv const REEL: f32 = 1.05
+priv const REEL_UP: f32 = 1.9
+priv const REEL_DOWN: f32 = 1.4
+/// What a hook does to the rival it catches.
+priv const HOOK_PULL: f32 = 3.4
+
+/// Ticks nothing can hurt a miner after losing the helmet.
+priv const SAFE_TICKS: u32 = 80
+priv const STUN_TICKS: u32 = 10
+/// How much falling rubble a head can take. Every cell counts as much as its speed, and the sum fades quickly.
+priv const PELT_MOST: u32 = 90
+
+// ---------------------------------------------------------------------------
+// Digging and shooting
+// ---------------------------------------------------------------------------
+
+priv const DIG_R: i32 = 9
+/// What is no further than this from the middle of the body is for the pickaxe.
+priv const DIG_REACH: i32 = 16
+priv const DIG_TICKS: u32 = 8
+/// Fire held this long becomes a drill.
+priv const DRILL_HOLD: u32 = 22
+priv const RELOAD: u32 = 44
+
+priv const BOMB_SPEED: f32 = 4.7
+priv const BOMB_GRAVITY: f32 = 0.115
+priv const BLAST_R: i32 = 17
+/// How far past its hole a blast shakes earth loose.
+priv const BLAST_SHAKE: i32 = 8
+/// The arch of earth a blast brings down from the ceiling above it: half as wide, as deep, and at most this far up.
+priv const ARCH_HALF: i32 = 22
+priv const ARCH_DEEP: i32 = 14
+priv const ARCH_REACH: i32 = 90
+/// How far from its middle a blast hurts and shoves.
+priv const BLAST_HURT: f32 = 17.0
+priv const BLAST_SHOVE: f32 = 44.0
+
+priv const DRILL_SPEED: f32 = 6.6
+priv const DRILL_SLOW: f32 = 3.2
+priv const DRILL_R: i32 = 4
+/// Cells of earth a drill can go through, and how often it bounces off stone.
+priv const DRILL_BORE: u32 = 70
+priv const DRILL_BOUNCES: u32 = 5
+priv const POP_R: i32 = 7
+
+// ---------------------------------------------------------------------------
+// The magma
+// ---------------------------------------------------------------------------
+
+/// The level the first round starts with, and how much higher each next one does.
+priv const MAGMA_LOW: f32 = 281.0
+priv const MAGMA_STEP: f32 = 7.0
+/// Ticks of play before it rises, its first speed and how much faster it gets every tick.
+priv const MAGMA_WAIT: u32 = 540
+priv const MAGMA_SPEED: f32 = 0.10
+priv const MAGMA_GAIN: f32 = 0.00042
+priv const MAGMA_SINK: f32 = 3.0
+/// Of the cells at an edge under the surface, one in this many is gone each time the magma looks at it.
+priv const MELT_EARTH: u32 = 26
+priv const MELT_STONE: u32 = 60
+/// It throws up whoever touches it.
+priv const MAGMA_THROW: f32 = 5.2
+
+// ---------------------------------------------------------------------------
+// Buttons. Player 2's are the same ones, 8 bits higher.
+// ---------------------------------------------------------------------------
+
+priv const BTN_UP: u32 = 1
+priv const BTN_DOWN: u32 = 2
+priv const BTN_LEFT: u32 = 4
+priv const BTN_RIGHT: u32 = 8
+/// Jump, and in the air the grapple.
+priv const BTN_HOP: u32 = 16
+/// Fire, and against earth the pickaxe.
+priv const BTN_FIRE: u32 = 32
+priv const BTN_START: u32 = 64
+priv const PLAYER_BITS: u32 = 255
+priv const BTN_PAUSE: u32 = 65536
+priv const BTN_MUTE: u32 = 131072
+
+@derive(Copy, Eq)
+pub enum Phase { Title, Ready, Play, Over, Result }
+
+pub fn Phase.id(p: Phase) -> i32 {
+    match p {
+        .Title => 0,
+        .Ready => 1,
+        .Play => 2,
+        .Over => 3,
+        .Result => 4,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum HookState { Away, Flying, Holding }
+
+@derive(Copy)
+pub struct Hook { state: HookState = .Away, x: f32 = 0.0, y: f32 = 0.0, vx: f32 = 0.0, vy: f32 = 0.0, long: f32 = 0.0 }
+
+/// What killed a miner or took the helmet.
+@derive(Copy, Eq)
+pub enum Cause { Blast, Drill, Rubble, Magma }
+
+pub fn Cause.id(c: Cause) -> u32 {
+    match c {
+        .Blast => 0,
+        .Drill => 1,
+        .Rubble => 2,
+        .Magma => 3,
+    }
+}
+
+/// One of the two. (x, y) is the middle of the bottom row: the feet.
+@derive(Copy)
+pub struct Miner {
+    x: f32 = 64.5
+    y: f32 = 112.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    face: i32 = 1
+    aim_x: i32 = 1
+    aim_y: i32 = 0
+    on_ground: bool = false
+    /// Ticks since the feet left the ground, and since the last press of the jump button.
+    aloft: u32 = 99
+    hop_press: u32 = 99
+    /// Going up from a jump, which ends early when the button does.
+    is_leaping: bool = false
+    is_alive: bool = true
+    has_helmet: bool = true
+    safe: u32 = 0
+    stun: u32 = 0
+    flash: u32 = 0
+    /// Rubble that hit the head lately.
+    pelt: u32 = 0
+    is_wading: bool = false
+    held: u32 = 0
+    /// Ticks fire has been held for a shot, and ticks until the next one.
+    charge: u32 = 0
+    reload: u32 = 0
+    is_digging: bool = false
+    swing: u32 = 0
+    hook: Hook = Hook {}
+    /// How far the legs have run, for the picture.
+    stride: f32 = 0.0
+    cause: Cause = .Blast
+}
+
+@derive(Copy, Eq)
+pub enum ShotKind { Spent, Bomb, Drill }
+
+@derive(Copy)
+pub struct Shot {
+    kind: ShotKind = .Spent
+    owner: u32 = 0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    age: u32 = 0
+    bore: u32 = 0
+    bounces: u32 = 0
+}
+
+@derive(Copy, Eq)
+pub enum SpeckKind { Spark, Dust, Blood, Helmet }
+
+@derive(Copy)
+pub struct Speck {
+    kind: SpeckKind = .Dust
+    x: f32 = 0.0
+    y: f32 = 0.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    life: u32 = 0
+    color: u32 = 0
+}
+
+/// A flash of light where something blew up.
+@derive(Copy)
+pub struct Flash { x: i32 = 0, y: i32 = 0, r: i32 = 0, life: u32 = 0 }
+
+// The computer player looks for its way on blocks of 8x8 cells.
+priv const PLOTS_W: i32 = 64
+priv const PLOTS_H: i32 = 36
+priv const PLOTS: u32 = 2304
+
+/// What a computer player keeps in mind from tick to tick.
+@derive(Copy)
+pub struct Mind {
+    /// The rival as last looked at.
+    x: f32 = 256.0
+    y: f32 = 112.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    /// Where to go next.
+    way_x: f32 = 256.0
+    way_y: f32 = 112.0
+    /// Ticks until the next thought about shooting, and until the shot it has in mind goes off.
+    wait: u32 = 40
+    shot_left: u32 = 0
+    aim: u32 = 0
+    /// Ticks left of getting out of the way of something, and the buttons for it.
+    dodge: u32 = 0
+    dodge_buttons: u32 = 0
+    /// Ticks left of doing nothing.
+    idle: u32 = 0
+    /// Ticks in about the same place.
+    stuck: u32 = 0
+    stuck_x: f32 = 0.0
+    stuck_y: f32 = 0.0
+    rope_ticks: u32 = 0
+    is_climbing: bool = false
+}
+
+// Pool sizes. They match the array lengths in State.
+priv const SHOTS: u32 = 12
+priv const SPECKS: u32 = 192
+priv const FLASHES: u32 = 6
+
+pub struct State {
+    rng: u32 = 1
+    tick: u32 = 0
+    phase: Phase = .Title
+    phase_tick: u32 = 0
+    is_paused: bool = false
+    buttons: u32 = 0
+    held: u32 = 0
+    /// Ticks the world stands still for a hard blow, and ticks it then runs at half speed.
+    freeze: u32 = 0
+    slow: u32 = 0
+    shake: u32 = 0
+
+    round: u32 = 1
+    wins: [u32; 2] = [0; 2]
+    /// Who won the last round and how: 0, 1, or 2 for nobody.
+    taken_by: u32 = 2
+    /// Blows in this match, for each miner by bomb, drill, rubble and magma.
+    blows: [u32; 8] = [0; 8]
+    /// Those of them that came from their own shots.
+    own_blows: [u32; 2] = [0; 2]
+    /// The level of the computer player on each side, if there is one.
+    cpu: [Option<u32>; 2] = [.None; 2]
+    minds: [Mind; 2] = [Mind {}; 2]
+    /// Per plot, how hard it is to get into and how far it is from where a computer player wants to go.
+    toil: [u32; 2304] = [0; 2304]
+    far: [u32; 2304] = [0; 2304]
+
+    world_tick: u32 = 0
+    miners: [Miner; 2] = [Miner {}; 2]
+    shots: [Shot; 12] = [Shot {}; 12]
+    specks: [Speck; 192] = [Speck {}; 192]
+    speck_next: u32 = 0
+    flashes: [Flash; 6] = [Flash {}; 6]
+    flash_next: u32 = 0
+    magma: f32 = MAGMA_LOW
+    magma_speed: f32 = 0.0
+    /// Ticks of play in this round.
+    round_tick: u32 = 0
+
+    /// Per 4x4 block: 0 is not firm, 1 firm, 2 hangs together with the frame.
+    hold: [u8; 9216] = [0; 9216]
+    /// The part of each row where rubble may move in the next tick.
+    wake_from: [i32; 288] = [512; 288]
+    wake_to: [i32; 288] = [-1; 288]
+    /// Cells of rubble that moved in this tick, and that landed hard.
+    falling: u32 = 0
+    landed: u32 = 0
+    /// Cells the magma has eaten since what holds was last looked at.
+    melted: u32 = 0
+    /// How hard rubble hit each miner's head in this tick.
+    pelted: [u32; 2] = [0; 2]
+}

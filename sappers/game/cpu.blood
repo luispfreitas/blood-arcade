@@ -1,0 +1,433 @@
+/// The computer player. It sees the same cavern as a person and presses the same buttons: `think` returns them.
+namespace sappers
+
+/// How good a level is. Ticks between two looks at the rival and between two thoughts about shooting, and out of 100:
+/// how often a shot goes the wrong way, how often it gets out of the way of one, how often it stops to think.
+@derive(Copy)
+pub struct Skill { look: u32, pace: u32, slip: u32, dodge: u32, idle: u32, uses_drill: bool }
+
+priv const SKILLS: [Skill; 4] = [
+    Skill { look: 26, pace: 58, slip: 40, dodge: 8, idle: 34, uses_drill: false },
+    Skill { look: 15, pace: 30, slip: 20, dodge: 45, idle: 12, uses_drill: true },
+    Skill { look: 7, pace: 14, slip: 7, dodge: 80, idle: 3, uses_drill: true },
+    Skill { look: 2, pace: 5, slip: 0, dodge: 100, idle: 0, uses_drill: true },
+]
+
+/// The eight ways to aim, as (x, y).
+priv const AIMS: [(i32, i32); 8] = [(1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1), (0, 1), (1, 1)]
+
+priv const TOO_FAR: u32 = 60000
+
+priv fn think(mut s: State, cells: [u8], who: u32) -> u32 {
+    let .Some(level) = s.cpu[who] else { return 0 }
+    let skill = SKILLS[level]
+    let me = s.miners[who]
+    if !me.is_alive || !(s.phase is .Play | .Over) { return 0 }
+    let k = s.minds[who]
+    if s.round_tick % skill.look == 0 {
+        let rival = s.miners[1 - who]
+        k.x = rival.x
+        k.y = rival.y
+        k.vx = rival.vx
+        k.vy = rival.vy
+    }
+    if s.round_tick % 12 == 0 { find_way(mut s, cells, mut k, me) }
+    let b: u32 = 0
+    if k.dodge == 0 { look_out(mut s, cells, mut k, me, skill) }
+    if k.dodge > 0 {
+        k.dodge -= 1
+        b = k.dodge_buttons
+    } else if k.idle > 0 && me.y < s.magma - 50.0 {
+        k.idle -= 1
+    } else {
+        b = go(mut s, cells, mut k, me)
+        if s.round_tick % 40 == 0 && rnd(mut s, 100) < skill.idle { k.idle = 20 + rnd(mut s, 30) }
+    }
+    if s.phase is .Play { b = attack(mut s, cells, mut k, me, skill, b) }
+    s.minds[who] = k
+    b
+}
+
+// ---------------------------------------------------------------------------
+// The way
+// ---------------------------------------------------------------------------
+
+priv fn plot_of(x: f32, y: f32) -> u32 {
+    let px = std.num.clamp(x.to_i32() / 8, 0, PLOTS_W - 1)
+    let py = std.num.clamp(y.to_i32() / 8, 0, PLOTS_H - 1)
+    (py * PLOTS_W + px).to_u32()
+}
+
+/// Towards the rival, or up when the magma is near. Sets the point a few plots ahead on the easiest way.
+priv fn find_way(mut s: State, cells: [u8], mut k: Mind, me: Miner) {
+    k.is_climbing = me.y > s.magma - (if k.is_climbing { 95.0 } else { 70.0 })
+    survey(mut s, cells)
+    let start = plot_of(me.x, me.y - 7.0)
+    let goal = plot_of(k.x, k.y - 7.0)
+    let safe_row = std.num.max(((s.magma - 120.0) / 8.0).to_i32(), 4)
+    for p in 0..PLOTS {
+        let is_goal = if k.is_climbing { (p / 64).to_i32() <= safe_row && s.toil[p] <= 3 } else { p == goal }
+        s.far[p] = if is_goal { 0 } else { TOO_FAR }
+    }
+    for round in 0u32..8 {
+        let is_changing = false
+        for n in 0..PLOTS {
+            let p = if round % 2 == 0 { n } else { PLOTS - 1 - n }
+            if s.toil[p] >= TOO_FAR { continue }
+            let best = s.far[p]
+            let x = (p % 64).to_i32()
+            let y = (p / 64).to_i32()
+            for (dx, dy) in AIMS {
+                let nx = x + dx
+                let ny = y + dy
+                if nx < 0 || ny < 0 || nx >= PLOTS_W || ny >= PLOTS_H { continue }
+                let q = (ny * PLOTS_W + nx).to_u32()
+                let toil = s.toil[q]
+                if toil >= TOO_FAR || s.far[q] >= TOO_FAR { continue }
+                // Up is harder than along, and straight up through earth hardest: a slope can be walked.
+                let up = if dy < 0 { if toil > 6 && dx == 0 { toil } else { 2 } } else { 0 }
+                let slant = if dx != 0 && dy != 0 { 1 } else { 0 }
+                let sum = s.far[q] + toil + up + slant
+                if sum < best { best = sum }
+            }
+            if best < s.far[p] {
+                s.far[p] = best
+                is_changing = true
+            }
+        }
+        if !is_changing { break }
+    }
+    // Three plots down the slope.
+    let at_plot = start
+    for _ in 0..3 {
+        let best = at_plot
+        let x = (at_plot % 64).to_i32()
+        let y = (at_plot / 64).to_i32()
+        for (dx, dy) in AIMS {
+            let nx = x + dx
+            let ny = y + dy
+            if nx < 0 || ny < 0 || nx >= PLOTS_W || ny >= PLOTS_H { continue }
+            let q = (ny * PLOTS_W + nx).to_u32()
+            if s.far[q] < s.far[best] { best = q }
+        }
+        at_plot = best
+    }
+    k.way_x = ((at_plot % 64) * 8 + 4).to_f32()
+    k.way_y = ((at_plot / 64) * 8 + 4).to_f32()
+}
+
+/// How hard each plot is to get into: 2 for air, up to 14 for earth, more for stone, never for rock and magma.
+priv fn survey(mut s: State, cells: [u8]) {
+    let hot = s.magma.to_i32() - 14
+    for p in 0..PLOTS {
+        let x0 = (p % 64 * 8).to_i32()
+        let y0 = (p / 64 * 8).to_i32()
+        let earth: u32 = 0
+        let stone: u32 = 0
+        let rock: u32 = 0
+        for n in 0i32..16 {
+            match cells[at(x0 + n % 4 * 2, y0 + n / 4 * 2)] & KIND {
+                DIRT | WOOD | RUBBLE => { earth += 1 },
+                STONE => { stone += 1 },
+                ROCK => { rock += 1 },
+                _ => {},
+            }
+        }
+        s.toil[p] = if rock > 1 || y0 > hot { TOO_FAR } else { 2 + earth * 3 / 4 + stone * 5 / 2 }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Getting there
+// ---------------------------------------------------------------------------
+
+priv fn go(mut s: State, cells: [u8], mut k: Mind, me: Miner) -> u32 {
+    let dx = k.way_x - me.x
+    let dy = k.way_y - (me.y - 7.0)
+    if (me.x - k.stuck_x).abs() > 9.0 || (me.y - k.stuck_y).abs() > 9.0 {
+        k.stuck = 0
+        k.stuck_x = me.x
+        k.stuck_y = me.y
+    }
+    k.stuck += 1
+    if k.stuck > 90 {
+        // Something else for a moment.
+        k.stuck = 30
+        k.dodge = 14 + rnd(mut s, 16)
+        k.dodge_buttons = (if rnd(mut s, 2) == 0 { BTN_LEFT } else { BTN_RIGHT }) | (if rnd(mut s, 2) == 0 { BTN_HOP } else { BTN_UP | BTN_FIRE })
+        return 0
+    }
+    let side = if dx > 0.0 { BTN_RIGHT } else { BTN_LEFT }
+    let ix: i32 = if dx > 0.0 { 1 } else { -1 }
+    let sideways = if dx.abs() > 3.0 { side } else { 0 }
+    if me.hook.state is .Holding { return swing(mut k, me, dx, dy, sideways) }
+    if me.hook.state is .Flying { return me.held }
+    k.rope_ticks = 0
+
+    // Near enough to the rival: keep some distance to throw from, unless there is something to dig through.
+    let near = length(k.x - me.x, k.y - me.y)
+    let level = dy.abs() <= dx.abs() * 0.45
+    let aim_y = if level { 0i32 } else if dy < 0.0 { -1 } else { 1 }
+    let aim_x = if dx.abs() <= dy.abs() * 0.35 { 0i32 } else { ix }
+    let ahead = Miner { aim_x, aim_y, ..me }
+    if is_diggable(cells, ahead) && !(k.is_climbing && aim_y > 0) {
+        let up_down = if aim_y < 0 { BTN_UP } else if aim_y > 0 { BTN_DOWN } else { 0 }
+        let along = if aim_x > 0 { BTN_RIGHT } else if aim_x < 0 { BTN_LEFT } else { 0 }
+        // A new press starts the pickaxe; holding it goes on.
+        let swing = if me.is_digging || me.held & BTN_FIRE == 0 { BTN_FIRE } else { 0 }
+        let hop = if aim_y < 0 && me.on_ground && s.round_tick % 30 < 8 { BTN_HOP } else { 0 }
+        return along | up_down | swing | hop
+    }
+    if !k.is_climbing && near < 70.0 && dy.abs() < 40.0 {
+        return if s.round_tick / 32 % 3 == 0 { opposite(side) } else { 0 }
+    }
+    if me.on_ground {
+        let is_walled = is_firm(kind_at(cells, me.x.to_i32() + ix * 7, me.y.to_i32() - 8))
+        let is_gap = has_no_floor(cells, me.x.to_i32() + ix * 9, me.y.to_i32(), s.magma.to_i32())
+        if dy < -12.0 || is_walled || is_gap { return sideways | (if me.held & BTN_HOP == 0 { BTN_HOP } else { 0 }) }
+        return sideways
+    }
+    // In the air: hold on to the jump while it goes up, then look for something to hook.
+    if me.vy < -1.2 { return sideways | me.held & BTN_HOP }
+    if dy > 20.0 && !is_over_magma(cells, me, s.magma.to_i32()) { return sideways }
+    if me.held & BTN_HOP != 0 { return sideways }
+    if pick_hook(cells, k, me) is .Some(aim) { return aim | BTN_HOP }
+    sideways
+}
+
+priv fn opposite(side: u32) -> u32 { if side == BTN_LEFT { BTN_RIGHT } else { BTN_LEFT } }
+
+/// On the rope: up, swinging towards the way, and off when it has done its job.
+priv fn swing(mut k: Mind, me: Miner, dx: f32, dy: f32, sideways: u32) -> u32 {
+    k.rope_ticks += 1
+    let is_short = length(me.x - me.hook.x, me.y - 7.0 - me.hook.y) < 20.0
+    let is_there = dy > 6.0 && k.rope_ticks > 10
+    let is_flung = me.vy < -1.0 && me.vx * dx > 0.6 && k.rope_ticks > 14
+    if is_there || is_flung || (is_short && k.rope_ticks > 12) || k.rope_ticks > 100 { return sideways }
+    BTN_HOP | sideways | (if dy < -4.0 { BTN_UP } else { 0 })
+}
+
+/// The direction in which the hook finds the best hold for the way ahead, as buttons.
+priv fn pick_hook(cells: [u8], k: Mind, me: Miner) -> Option<u32> {
+    let best: Option<u32> = .None
+    let best_cost: f32 = 1.0e9
+    let x0 = me.x
+    let y0 = me.y - 7.0
+    for buttons in [BTN_UP, BTN_UP | BTN_LEFT, BTN_UP | BTN_RIGHT, BTN_LEFT, BTN_RIGHT] {
+        let aim_x = bit_i(buttons, BTN_RIGHT) - bit_i(buttons, BTN_LEFT)
+        let aim_y = -bit_i(buttons, BTN_UP)
+        let (dx, dy) = hook_way(Miner { aim_x, aim_y, ..me })
+        let reach = HOOK_REACH - 6.0
+        let hit = cast(cells, x0.to_i32(), y0.to_i32(), (x0 + dx * reach).to_i32(), (y0 + dy * reach).to_i32(), AIR, true)
+        if !is_firm(hit.kind) { continue }
+        let hx = hit.x.to_f32()
+        let hy = hit.y.to_f32()
+        if length(hx - x0, hy - y0) < 22.0 { continue }
+        let above = if hy < k.way_y { 0.0 } else { (hy - k.way_y) * 2.0 }
+        let cost = (hx - k.way_x).abs() + above + (hy - k.way_y).abs() * 0.3
+        if cost < best_cost {
+            best_cost = cost
+            best = .Some(buttons)
+        }
+    }
+    best
+}
+
+/// Whether the pickaxe would find earth there.
+priv fn is_diggable(cells: [u8], m: Miner) -> bool {
+    if !is_against(cells, m) { return false }
+    let cx = m.x.to_i32() + m.aim_x * 8
+    let cy = m.y.to_i32() - 7 + m.aim_y * 9
+    let count: u32 = 0
+    for n in 0i32..25 {
+        let kind = kind_at(cells, cx - 6 + n % 5 * 3, cy - 6 + n / 5 * 3)
+        if kind == DIRT || kind == WOOD || kind == RUBBLE { count += 1 }
+    }
+    count >= 4
+}
+
+/// Whether there is nothing to stand on below a point for a long way, or only magma.
+priv fn has_no_floor(cells: [u8], x: i32, y: i32, magma: i32) -> bool {
+    for k in 1i32..60 {
+        if y + k >= magma - 4 { return true }
+        if kind_at(cells, x, y + k) != AIR { return false }
+    }
+    true
+}
+
+priv fn is_over_magma(cells: [u8], me: Miner, magma: i32) -> bool {
+    let x = me.x.to_i32()
+    let y = me.y.to_i32()
+    for row in y + 1..magma - 4 {
+        if kind_at(cells, x, row) != AIR { return false }
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Danger
+// ---------------------------------------------------------------------------
+
+/// Steps aside from shots that will land here and from what is falling from above.
+priv fn look_out(mut s: State, cells: [u8], mut k: Mind, me: Miner, skill: Skill) {
+    if s.round_tick % 6 != 0 { return }
+    for p in s.shots {
+        if p.kind is .Spent || length(p.x - me.x, p.y - me.y) > 150.0 { continue }
+        let end = if p.kind is .Bomb { bomb_end(cells, p, me, 0.0, s.magma) } else { drill_end(cells, p, me, 0.0) }
+        if end.ticks > 34 || end.miss > 26.0 { continue }
+        if rnd(mut s, 100) >= skill.dodge { return }
+        let side = if end.x > me.x { BTN_LEFT } else { BTN_RIGHT }
+        k.dodge = 14
+        k.dodge_buttons = side | (if me.on_ground { BTN_HOP } else { 0 })
+        return
+    }
+    let x = me.x.to_i32()
+    let y = me.y.to_i32() - TALL
+    for d in 3i32..40 {
+        if kind_at(cells, x, y - d * 2) != RUBBLE || cells[at(x, y - d * 2)] >> 5 == 0 { continue }
+        if rnd(mut s, 100) >= skill.dodge { return }
+        let is_left_free = !is_firm(kind_at(cells, x - 12, y + 6))
+        k.dodge = 16
+        k.dodge_buttons = if is_left_free { BTN_LEFT } else { BTN_RIGHT }
+        return
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shooting
+// ---------------------------------------------------------------------------
+
+/// Where and when a shot ends, and how far that is from a miner who goes on as before.
+@derive(Copy)
+pub struct End { x: f32 = 0.0, y: f32 = 0.0, ticks: u32 = 0, miss: f32 = 999.0 }
+
+priv fn attack(mut s: State, cells: [u8], mut k: Mind, me: Miner, skill: Skill, going: u32) -> u32 {
+    if k.shot_left > 0 {
+        k.shot_left -= 1
+        // The press may have started the pickaxe instead, if something got in the way.
+        if me.is_digging {
+            k.shot_left = 0
+            return going
+        }
+        if k.shot_left > 1 { return (going & ~BTN_FIRE) | BTN_FIRE }
+        let keeps_rope = going & BTN_HOP
+        return k.aim | keeps_rope | (if k.shot_left == 1 { BTN_FIRE } else { 0 })
+    }
+    if k.wait > 0 {
+        k.wait -= 1
+        return going
+    }
+    if me.reload > 0 || me.is_digging || me.stun > 0 { return going }
+    k.wait = skill.pace / 2 + rnd(mut s, skill.pace + 1)
+    let best: Option<u32> = .None
+    let best_score: f32 = 0.0
+    let is_drill = false
+    let rival = Miner { x: k.x, y: k.y, vx: k.vx, vy: k.vy, ..me }
+    for a in 0u32..8 {
+        let (aim_x, aim_y) = AIMS[a]
+        if is_against(cells, Miner { aim_x, aim_y, ..me }) { continue }
+        let (dx, dy) = bomb_way(aim_x, aim_y)
+        let bomb = Shot { kind: .Bomb, x: me.x, y: me.y - 7.0, vx: dx * BOMB_SPEED + me.vx * 0.4, vy: dy * BOMB_SPEED + me.vy * 0.3 }
+        let score = rate(cells, bomb_end(cells, bomb, rival, 1.0, s.magma), me, rival)
+        if score > best_score {
+            best_score = score
+            best = .Some(a)
+            is_drill = false
+        }
+        if !skill.uses_drill { continue }
+        let (ex, ey) = drill_way(aim_x, aim_y)
+        let drill = Shot { kind: .Drill, x: me.x, y: me.y - 7.0, vx: ex, vy: ey, bore: DRILL_BORE, bounces: DRILL_BOUNCES }
+        let end = drill_end(cells, drill, rival, 1.0)
+        if end.miss < 5.0 && 70.0 - end.ticks.to_f32() * 0.5 > best_score {
+            best_score = 70.0 - end.ticks.to_f32() * 0.5
+            best = .Some(a)
+            is_drill = true
+        }
+    }
+    let .Some(found) = best else { return going }
+    let a = if rnd(mut s, 100) < skill.slip { (found + (if rnd(mut s, 2) == 0 { 1 } else { 7 })) % 8 } else { found }
+    k.aim = aim_buttons(a)
+    k.shot_left = if is_drill { DRILL_HOLD + 3 } else { 3 }
+    going & ~BTN_FIRE
+}
+
+priv fn aim_buttons(a: u32) -> u32 {
+    let (x, y) = AIMS[a]
+    (if x > 0 { BTN_RIGHT } else if x < 0 { BTN_LEFT } else { 0 }) | (if y > 0 { BTN_DOWN } else if y < 0 { BTN_UP } else { 0 })
+}
+
+/// How good a bomb is that ends there: near the rival is best, the ceiling above them will do, near oneself never.
+priv fn rate(cells: [u8], end: End, me: Miner, rival: Miner) -> f32 {
+    if length(end.x - me.x, end.y - me.y + 7.0) < 36.0 { return 0.0 }
+    if end.miss < 19.0 { return 100.0 - end.miss - end.ticks.to_f32() * 0.4 }
+    let is_above = (end.x - rival.x).abs() < 16.0 && end.y < rival.y - 26.0 && end.y > rival.y - 120.0
+    if is_above && is_open_down(cells, end.x.to_i32(), end.y.to_i32(), rival.y.to_i32() - TALL) { return 45.0 }
+    0.0
+}
+
+priv fn is_open_down(cells: [u8], x: i32, from: i32, to: i32) -> bool {
+    for y in from..to {
+        if is_firm(kind_at(cells, x, y)) { return false }
+    }
+    true
+}
+
+/// Where a miner will be in a while, going on as before for up to half a second. `lead` 0 is standing still.
+priv fn miss_at(p: Shot, m: Miner, ticks: u32, lead: f32) -> f32 {
+    let t = std.num.min(ticks, 26).to_f32() * lead
+    let mx = m.x + m.vx * t
+    let my = m.y + (if m.on_ground { 0.0 } else { m.vy * t * 0.5 })
+    length(p.x - std.num.clamp(p.x, mx - 4.0, mx + 4.0), p.y - std.num.clamp(p.y, my - 13.0, my))
+}
+
+/// Flies a bomb ahead of time.
+priv fn bomb_end(cells: [u8], bomb: Shot, target: Miner, lead: f32, magma: f32) -> End {
+    let p = bomb
+    for t in 1u32..110 {
+        p.vy += BOMB_GRAVITY
+        let hit = cast(cells, p.x.to_i32(), p.y.to_i32(), (p.x + p.vx).to_i32(), (p.y + p.vy).to_i32(), AIR, false)
+        let is_over = hit.kind != AIR || p.y > magma
+        if is_over {
+            p.x = hit.free_x.to_f32()
+            p.y = hit.free_y.to_f32()
+        } else {
+            p.x += p.vx
+            p.y += p.vy
+        }
+        let miss = miss_at(p, target, t, lead)
+        if is_over || miss < 1.0 { return End { x: p.x, y: p.y, ticks: t, miss } }
+    }
+    End {}
+}
+
+/// Flies a drill ahead of time, a few cells at a stretch.
+priv fn drill_end(cells: [u8], drill: Shot, target: Miner, lead: f32) -> End {
+    let p = drill
+    let left = DRILL_SPEED
+    let t: u32 = 1
+    for _ in 0..260 {
+        let hit = cast(cells, p.x.to_i32(), p.y.to_i32(), (p.x + p.vx * 2.0).to_i32(), (p.y + p.vy * 2.0).to_i32(), AIR, false)
+        left -= 2.0
+        if hit.kind == STONE || hit.kind == ROCK {
+            if hit.x != hit.free_x { p.vx = -p.vx } else { p.vy = -p.vy }
+            if p.bounces == 0 { break }
+            p.bounces -= 1
+        } else {
+            p.x += p.vx * 2.0
+            p.y += p.vy * 2.0
+            if hit.kind != AIR {
+                left -= 2.2
+                if p.bore < 2 { break }
+                p.bore -= 2
+            }
+        }
+        if left <= 0.0 {
+            left += DRILL_SPEED
+            t += 1
+        }
+        let miss = miss_at(p, target, t, lead)
+        if miss < 2.0 { return End { x: p.x, y: p.y, ticks: t, miss } }
+        if t > 44 { break }
+    }
+    End { x: p.x, y: p.y, ticks: t, miss: 999.0 }
+}

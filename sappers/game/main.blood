@@ -1,0 +1,88 @@
+/// Sappers: what the page and the scripts may call.
+namespace sappers
+
+@export("sp_create")
+pub fn sp_create() -> u64 { std.hot.box_new(State {}) }
+
+@export("sp_start")
+pub fn sp_start(handle: u64, seed: u32, mut cells: [u8], mut back: [u8]) -> u32 {
+    if cells.len() != PIXELS || back.len() != PIXELS { return 0 }
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        let c: [u8] = cells
+        let b: [u8] = back
+        s.rng = rng_step(seed.wrapping_mul(2654435761) ^ 0x5bd1e995)
+        start_match(mut s, mut c, mut b)
+        1
+    })
+}
+
+@export("sp_step")
+pub fn sp_step(handle: u64, buttons: u32, mut cells: [u8], mut back: [u8]) -> u32 {
+    if cells.len() != PIXELS || back.len() != PIXELS { return 0 }
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        let c: [u8] = cells
+        let b: [u8] = back
+        s.buttons = buttons
+        tick(mut s, mut c, mut b)
+        1
+    })
+}
+
+/// Lets the computer play a side at a level, or a person if the level is not one.
+@export("sp_cpu")
+pub fn sp_cpu(handle: u64, who: u32, level: u32) -> u32 {
+    std.hot.with_box_mut<State, u32>(handle, |mut s: State| -> u32 {
+        s.cpu[who & 1] = if level < 4 { .Some(level) } else { .None }
+        1
+    })
+}
+
+@export("sp_draw")
+pub fn sp_draw(handle: u64, cells: [u8], back: [u8], mut frame: [u32]) -> u32 {
+    if cells.len() != PIXELS || back.len() != PIXELS || frame.len() != PIXELS { return 0 }
+    std.hot.with_box<State, u32>(handle, |s: State| -> u32 {
+        let pixels: [u32] = frame
+        draw(s, cells, back, mut pixels)
+        1
+    })
+}
+
+@export("sp_get")
+pub fn sp_get(handle: u64, what: u32) -> i32 {
+    std.hot.with_box<State, i32>(handle, |s: State| -> i32 {
+        match what {
+            0 => s.phase.id(),
+            1 => s.round.to_i32(),
+            2 => s.wins[0].to_i32(),
+            3 => s.wins[1].to_i32(),
+            4 => s.round_tick.to_i32(),
+            5 => s.magma.to_i32(),
+            6 => s.falling.to_i32(),
+            n if n >= 16 && n < 24 => s.blows[n - 16].to_i32(),
+            24 => s.own_blows[0].to_i32(),
+            25 => s.own_blows[1].to_i32(),
+            _ => 0,
+        }
+    })
+}
+
+/// One number about a miner.
+@export("sp_miner")
+pub fn sp_miner(handle: u64, who: u32, what: u32) -> i32 {
+    std.hot.with_box<State, i32>(handle, |s: State| -> i32 {
+        let m = s.miners[who & 1]
+        match what {
+            0 => (m.x * 16.0).to_i32(),
+            1 => (m.y * 16.0).to_i32(),
+            2 => if m.is_alive { 1 } else { 0 },
+            3 => if m.has_helmet { 1 } else { 0 },
+            4 => m.cause.id().to_i32(),
+            5 => if m.on_ground { 1 } else { 0 },
+            6 => m.pelt.to_i32(),
+            _ => 0,
+        }
+    })
+}
+
+@export("sp_root")
+pub fn sp_root(x: u64) -> u64 { x }

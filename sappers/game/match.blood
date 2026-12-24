@@ -1,0 +1,108 @@
+/// Rounds and what is around them.
+namespace sappers
+
+priv fn start_match(mut s: State, mut cells: [u8], mut back: [u8]) {
+    s.wins = [0; 2]
+    s.blows = [0; 8]
+    s.own_blows = [0; 2]
+    s.round = 1
+    s.taken_by = 2
+    s.magma = magma_start(1)
+    dig_cavern(mut s, mut cells, mut back)
+    start_round(mut s, mut cells)
+}
+
+priv fn enter(mut s: State, phase: Phase) {
+    s.phase = phase
+    s.phase_tick = 0
+}
+
+/// Puts both miners on fresh planks in the cavern as the last round left it.
+priv fn start_round(mut s: State, mut cells: [u8]) {
+    enter(mut s, .Ready)
+    s.round_tick = 0
+    s.magma_speed = 0.0
+    s.slow = 0
+    for p in mut s.shots { p.kind = .Spent }
+    for who in 0u32..2 {
+        let cx = if who == 0 { SPAWN_X } else { W - 1 - SPAWN_X }
+        s.miners[who] = Miner {
+            x: cx.to_f32() + 0.5,
+            y: SPAWN_Y.to_f32() + 0.5,
+            face: if who == 0 { 1 } else { -1 },
+            aim_x: if who == 0 { 1 } else { -1 },
+            on_ground: true,
+        }
+        lay_plank(mut s, mut cells, cx)
+        s.minds[who] = Mind {}
+    }
+    let _ = drop_loose(mut s, mut cells)
+}
+
+priv fn lay_plank(mut s: State, mut cells: [u8], cx: i32) {
+    for y in SPAWN_Y - 26..=SPAWN_Y {
+        for x in cx - PLANK_HALF - 3..=cx + PLANK_HALF + 3 {
+            let dy = y - SPAWN_Y + 8
+            if (x - cx) * (x - cx) * 3 / 4 + dy * dy > 320 && y < SPAWN_Y - 8 { continue }
+            cells[at(x, y)] = AIR
+            wake(mut s, x, y)
+        }
+    }
+    for y in SPAWN_Y + 1..=SPAWN_Y + PLANK_THICK {
+        for x in cx - PLANK_HALF..=cx + PLANK_HALF {
+            let tone: u8 = if y == SPAWN_Y + 1 { 2 } else if (x - cx) % 9 == 0 { 0 } else { 1 }
+            cells[at(x, y)] = WOOD | (tone << 3)
+        }
+    }
+}
+
+priv fn tick(mut s: State, mut cells: [u8], mut back: [u8]) {
+    s.tick += 1
+    if s.shake > 0 { s.shake -= 1 }
+    if s.freeze > 0 {
+        s.freeze -= 1
+        return
+    }
+    if s.slow > 0 {
+        s.slow -= 1
+        if s.slow % 2 == 1 { return }
+    }
+    s.phase_tick += 1
+    match s.phase {
+        .Title => {},
+        .Ready => {
+            world_step(mut s, mut cells, mut back)
+            if s.phase_tick >= READY_TICKS && s.magma >= magma_start(s.round) { enter(mut s, .Play) }
+        },
+        .Play => {
+            world_step(mut s, mut cells, mut back)
+            if !(s.miners[0].is_alive && s.miners[1].is_alive) { enter(mut s, .Over) }
+        },
+        .Over => {
+            world_step(mut s, mut cells, mut back)
+            if s.phase_tick == BOTH_TICKS { settle_round(mut s) }
+            if s.phase_tick >= OVER_TICKS { next_round(mut s, mut cells) }
+        },
+        .Result => { world_step(mut s, mut cells, mut back) },
+    }
+}
+
+/// Gives the round to whoever is still alive.
+priv fn settle_round(mut s: State) {
+    s.taken_by = 2
+    for who in 0u32..2 {
+        if !s.miners[who].is_alive || s.miners[1 - who].is_alive { continue }
+        s.taken_by = who
+        s.wins[who] += 1
+        s.miners[who].safe = OVER_TICKS
+    }
+}
+
+priv fn next_round(mut s: State, mut cells: [u8]) {
+    if s.wins[0] >= WINS || s.wins[1] >= WINS || s.round >= ROUNDS_MOST {
+        enter(mut s, .Result)
+        return
+    }
+    s.round += 1
+    start_round(mut s, mut cells)
+}
