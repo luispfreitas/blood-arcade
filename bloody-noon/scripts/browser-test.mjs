@@ -382,6 +382,7 @@ const tests = {
     const rest = await noon(game, 'X');
     await page.waitForTimeout(200);
     check('lifting both stops the vampire', (await noon(game, 'X')) === rest && await page.locator('.is-held').count() === 0);
+    await game.evaluate(() => window.__noon.play(1)); // in the shade again
     await hand.tap(page.locator('#touch-sound'));
     check('the sound button works in play', (await noon(game)) === 'play' && (await loudest(game)) === 0);
     await hand.tap(page.locator('#touch-pause'));

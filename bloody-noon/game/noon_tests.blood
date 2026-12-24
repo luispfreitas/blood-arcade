@@ -514,7 +514,10 @@ test "the cloak turning red is heard once, and only after a bite" {
             bite(mut day, q.base, 0)
         }
         run(mut day, mut q, 0, 1)
-        if day.events & EV_READY != 0 { heard += 1 }
+        // Effects only, no music: any pluck is the cloak's.
+        let sound = Sound { chain: day.chain }
+        if day.events & EV_READY != 0 { hear_the_day(day, mut sound) }
+        if count_kind(sound, .Pluck) == 2 { heard += 1 }
         assert tick > 100 || heard == 0
     }
     assert heard == 1
