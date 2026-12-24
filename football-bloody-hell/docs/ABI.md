@@ -69,7 +69,8 @@ otherwise without changing state. The shell reads `fbh_get_difficulty` after cal
 
 Reduced motion: nothing on screen moves, blinks or pulses unless the match itself does. There is no
 screen shake, white hit flash, crowd flicker, heartbeat pulse or flying bats, a goal glows slowly
-instead of flashing, and the scorers hold their arms up instead of hopping. Players, the Heart, its trail,
+instead of flashing, the scorers hold their arms up instead of hopping, a full meter's ring does not
+flare and the countdown in the last ten seconds of a half does not flash. Players, the Heart, its trail,
 particles, timers and the rage tint are drawn as usual, and the game plays exactly the same. The shell sets
 it from `prefers-reduced-motion` on load and whenever that setting changes; there is no button bit for it.
 
@@ -199,8 +200,18 @@ Shell key mapping:
   for one. SHOOT also confirms outside active play (TITLE, HALF_TIME, RESULT), so touch can
   start/rematch/skip; START (bit 8) is shown there and in PAUSED only.
 - Shell must OR held keys per bit (W + ArrowUp then releasing W leaves UP held), ignore repeat
-  events, clear all held keys on blur/visibilitychange, and call `fbh_set_buttons` before every
+  events, clear all held keys on blur/page hide/visibilitychange, and call `fbh_set_buttons` before every
   step even when the mask is 0.
+
+Leaving the game (the window loses the focus, the tab is hidden, the page goes away):
+- The shell pauses the match with the PAUSE bit. That bit is a toggle, so the shell decides from the phase at the
+  moment it sends a tick, and sends it only in KICKOFF, PLAY and GOLDEN_GOAL: it would resume a PAUSED match and leave
+  RESULT. A bit that was already set in the last tick makes no edge, so then it first sends a tick without it.
+- In GOAL and HALF_TIME the pause waits for the kick-off that follows, and is dropped if the player is back by then.
+  In PLAY it is not dropped: no ticks run in a hidden tab, so the pause goes out with the first tick after it.
+- Coming back never resumes. While the player is away the shell plays no sound in any phase; it goes on stepping
+  the core if the page is visible and does not touch the core's mute flag.
+- Being without the focus is not leaving, only losing it is: a match played by touch in an iframe may never have it.
 
 ## State hash
 
@@ -210,8 +221,9 @@ match serial, `frame_count`, phase and timers, scores, half, clock, mode, diffic
 selection, queued presses, all player/ball/pickup/tackle/wind-up/charge/rage/blood fields, full particle
 fields (x, y, vx, vy, life, max_life, color, size), full stain fields (x, y, r, life, max_life,
 seed), trail ring and counters, commentary buffers/counters, shake/hit-stop, deterministic
-audio-synth state (cadence carry, voices, noise, crowd, music timer and step) and the input latches
-with the MUTE bit masked off. Excluded: the mute and reduced-motion flags, handle, host-owned
+audio-synth state (cadence carry, voices, noise, crowd, music timer and step, how far each full
+meter's call has got) and the input latches with the MUTE bit masked off. Excluded: the mute and
+reduced-motion flags, handle, host-owned
 frame/audio output buffers, and shell localStorage. Toggling mute or using `fbh_set_muted` or
 `fbh_set_reduced_motion` must never change the hash or advance simulation; muted audio is exactly
 zero samples with unchanged frame counts. Unbounded uptime counters (`tick`, `match_serial`,

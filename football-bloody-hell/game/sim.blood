@@ -2059,5 +2059,7 @@ priv fn hash_audio(seed: u64, s: State) -> u64 {
         s.crowd_swell.to_u32(),
         s.music_timer,
         s.music_step,
+        s.ready[0],
+        s.ready[1],
     ])
 }

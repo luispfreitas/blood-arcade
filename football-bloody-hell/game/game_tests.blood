@@ -619,6 +619,573 @@ test "sounds never draw on the match's random numbers" {
 }
 
 // ---------------------------------------------------------------------------
+// BLOODY HELL! is ready, and the last ten seconds
+// ---------------------------------------------------------------------------
+
+// Live play in which nothing happens: everyone is down, far from a Heart that lies still, and all is quiet.
+priv fn check_calm_state(mode: Mode) -> State {
+    let s = check_solo_state(mode)
+    for p in mut s.players { p.stun = 9000 }
+    s.voices = [Voice {}; 20]
+    s.crowd_swell = 0
+    s
+}
+
+// Plays on for `ticks` and counts the voices of this kind and length that start.
+priv fn check_starts(mut s: State, ticks: u32, kind: Voice.Kind, len: u32) -> u32 {
+    let buf = check_audio()
+    let starts: u32 = 0
+    for _ in 0..ticks {
+        // A CPU that never gets round to spending its meter.
+        s.ai_rage_wait = 0
+        check_tick(mut s, 0)
+        let frames = audio_fill(mut s, mut buf.view_of_mut())
+        for v in s.voices {
+            if v.kind == .Some(kind) && v.len == len && v.t == frames { starts += 1 }
+        }
+    }
+    starts
+}
+
+// How many calls that say a meter is full reach their long last note within `ticks`.
+priv fn check_calls(mut s: State, ticks: u32) -> u32 { check_starts(mut s, ticks, .Organ, 14000) }
+
+// How often the clock of the last ten seconds ticks within `ticks`.
+priv fn check_clock_ticks(mut s: State, ticks: u32) -> u32 { check_starts(mut s, ticks, .Thump, 900) }
+
+test "a full meter calls once for each filling" {
+    let s = check_calm_state(.OnePlayer)
+    add_blood(mut s, VAMPIRE, 999)
+    assert check_calls(mut s, 60) == 0
+    add_blood(mut s, VAMPIRE, 1)
+    assert check_calls(mut s, 40) == 1
+    // More blood on top is not another filling, and neither is taking the other player.
+    add_blood(mut s, VAMPIRE, 150)
+    check_tap(mut s, BTN_PASS)
+    assert s.active[VAMPIRE] == 2 && check_calls(mut s, 600) == 0
+    // Once it is spent, the next one calls again.
+    s.blood[VAMPIRE] = 0
+    assert check_calls(mut s, 60) == 0
+    add_blood(mut s, VAMPIRE, BLOOD_MAX)
+    assert check_calls(mut s, 40) == 1
+}
+
+test "only people hear that a meter is full" {
+    let cpu = check_calm_state(.OnePlayer)
+    cpu.blood = [0, BLOOD_MAX]
+    assert check_calls(mut cpu, 200) == 0
+    let friend = check_calm_state(.TwoPlayer)
+    friend.blood = [0, BLOOD_MAX]
+    assert check_calls(mut friend, 200) == 1
+    let both = check_calm_state(.TwoPlayer)
+    both.blood = [BLOOD_MAX, BLOOD_MAX]
+    assert check_calls(mut both, 200) == 2
+}
+
+test "the call rises through the chord the band is playing, on the player's side" {
+    let buf = check_audio()
+    for bar in 0u32..8 {
+        for x in [PITCH_L + 20.0, PITCH_R - 20.0] {
+            let s = check_calm_state(.OnePlayer)
+            s.music_step = bar * BAR_STEPS + 2
+            s.players[1].x = x
+            s.blood = [BLOOD_MAX, 0]
+            let last: u32 = 0
+            for i in 0..READY_NOTES {
+                s.music_timer = 1
+                s.voices = [Voice {}; 20]
+                let _ = audio_fill(mut s, mut buf.view_of_mut())
+                let f0: u32 = 0
+                for v in s.voices {
+                    if v.kind == .Some(.Organ) {
+                        f0 = v.f0
+                        assert v.pan != 0 && (v.pan < 0) == (x < MID_X)
+                    }
+                }
+                assert f0 > last && f0 == note(CHORDS[bar * 3 + i] + 24) / 2
+                last = f0
+            }
+        }
+    }
+}
+
+test "a bite that fills the meter calls at once" {
+    let s = check_bitten_state()
+    s.voices = [Voice {}; 20]
+    s.crowd_swell = 0
+    s.blood[VAMPIRE] = BLOOD_MAX
+    assert s.hitstop > 0 && check_calls(mut s, 32) == 1
+}
+
+test "a goal that fills the meter calls after the fanfare and before the whistle" {
+    let s = check_play_state(35, .OnePlayer, .Normal)
+    s.blood[VAMPIRE] = BLOOD_MAX - 100
+    let buf = check_audio()
+    check_score_right(mut s)
+    assert s.phase is .Goal && s.blood[VAMPIRE] == BLOOD_MAX
+    let heard: u32 = 0
+    while !(s.phase is .Play) {
+        let fanfare = check_playing(s, .Stinger)
+        let _ = audio_fill(mut s, mut buf.view_of_mut())
+        if check_playing(s, .Organ) {
+            heard += 1
+            assert s.phase is .Kickoff && !fanfare && !check_playing(s, .Whistle)
+        }
+        check_tick(mut s, 0)
+    }
+    assert heard > 25 && s.ready[VAMPIRE] >= READY_NOTES
+    // Then never again, however long it stays full: not even at the next kick-off.
+    check_score_left(mut s)
+    assert s.phase is .Goal
+    for p in mut s.players { p.stun = 9000 }
+    assert check_calls(mut s, 300) == 0
+    assert s.phase is .Play && s.blood[VAMPIRE] == BLOOD_MAX
+}
+
+test "the call waits for a jingle to end and a shot to land, and starts over if a goal cuts it off" {
+    let bag = check_calm_state(.OnePlayer)
+    bag.blood[VAMPIRE] = BLOOD_MAX
+    audio_bag(mut bag)
+    while check_playing(bag, .Stinger) { assert check_calls(mut bag, 1) == 0 && bag.ready[VAMPIRE] == 0 }
+    assert check_calls(mut bag, 32) == 1
+    let s = check_calm_state(.OnePlayer)
+    s.ball = Ball { x: 300.0, y: MID_Y, vx: 9.0 }
+    s.blood[VAMPIRE] = BLOOD_MAX
+    while s.phase is .Play { assert check_calls(mut s, 1) == 0 && s.ready[VAMPIRE] == 0 }
+    assert s.phase is .Goal
+    let cut = check_calm_state(.OnePlayer)
+    cut.blood[VAMPIRE] = BLOOD_MAX
+    while cut.ready[VAMPIRE] == 0 { assert check_calls(mut cut, 1) == 0 }
+    check_score_right(mut cut)
+    while cut.phase is .Goal { assert check_calls(mut cut, 1) == 0 }
+    assert cut.ready[VAMPIRE] == 0
+    assert check_calls(mut cut, KICKOFF_TICKS) == 1
+}
+
+// Amber pixels of the mark at the feet of player `i`.
+priv fn check_mark(s: State, i: u32) -> u32 {
+    let frame = check_frame()
+    render_frame(s, mut frame.view_of_mut())
+    let x = s.players[i].x.to_u32()
+    let y = s.players[i].y.to_u32()
+    let amber: u32 = 0
+    for row in y..y + 20 {
+        for at in row * FRAME_W + x - 21..row * FRAME_W + x + 22 {
+            if frame.view_of()[at] == COL_AMBER { amber += 1 }
+        }
+    }
+    amber
+}
+
+// Everyone spread out in the open, with both meters full and already announced.
+priv fn check_full_state(mode: Mode) -> State {
+    let s = check_calm_state(mode)
+    let xs: [f32; 6] = [60.0, 150.0, 150.0, 450.0, 340.0, 340.0]
+    let ys: [f32; 6] = [80.0, 114.0, 190.0, 80.0, 114.0, 190.0]
+    for i in 0..PLAYER_COUNT {
+        s.players[i].x = xs[i]
+        s.players[i].y = ys[i]
+        s.players[i].stun = 0
+    }
+    s.ball = Ball { x: 240.0, y: 80.0 }
+    s.blood = [BLOOD_MAX, BLOOD_MAX]
+    s.ready = [READY_STEPS, READY_STEPS]
+    s
+}
+
+test "the mark of a full meter is at the player each person controls, and at nobody else" {
+    for mode in [Mode.OnePlayer, .TwoPlayer] {
+        let s = check_full_state(mode)
+        s.step_in_phase = 60
+        for slots in [[1u32, 1u32], [2, 2], [1, 2]] {
+            s.active = slots
+            for phase in [Phase.Play, .Kickoff, .Goal, .GoldenGoal] {
+                s.phase = phase
+                for i in 0..PLAYER_COUNT {
+                    let team = i / TEAM_SIZE
+                    let is_controlled = is_human_team(s, team) && i % TEAM_SIZE == slots[team]
+                    let amber = check_mark(s, i)
+                    // A keeper's gloves are amber too.
+                    assert if is_controlled { amber > 100 } else { amber <= 18 }
+                }
+            }
+        }
+    }
+}
+
+test "the mark moves with a switch and goes when the meter is spent" {
+    let s = check_full_state(.TwoPlayer)
+    assert check_mark(s, 1) > 100 && check_mark(s, 2) == 0
+    check_tap(mut s, BTN_PASS)
+    assert s.active[VAMPIRE] == 2 && check_mark(s, 1) == 0 && check_mark(s, 2) > 100
+    check_tap(mut s, BTN_RAGE)
+    assert s.rage[VAMPIRE] > 0 && s.blood[VAMPIRE] < BLOOD_MAX
+    // Without the aura and the splatter of the rage itself.
+    s.rage = [0, 0]
+    s.particles = [Particle {}; 72]
+    assert check_mark(s, 2) == 0 && check_mark(s, 4) > 100
+    s.blood[PLASMA] = BLOOD_MAX - 1
+    assert check_mark(s, 4) == 0
+}
+
+test "the mark lies under the Heart, the players and the goals" {
+    // The player beside the Heart in the open and in the corner of each maw, with an opponent on the mark.
+    for (x, y) in [(200.0f32, 152.0f32), (PITCH_L + PLAYER_R, GOAL_Y1), (PITCH_R - PLAYER_R, GOAL_Y0 + 4.0)] {
+        let inward: f32 = if x < MID_X { 1.0 } else { -1.0 }
+        for step in 1..=READY_STEPS {
+            let full = check_full_state(.OnePlayer)
+            full.players[1].x = x
+            full.players[1].y = y
+            full.players[4].x = x + inward * 14.0
+            full.players[4].y = y + 10.0
+            // At their feet, on either side of the ring's edge.
+            full.ball = Ball { x: x + inward * 9.0, y: if step % 2 == 0 { y - 2.0 } else { y + 9.0 } }
+            full.ready = [step, 0]
+            full.music_timer = 4
+            let empty = full
+            empty.blood = [0, 0]
+            let fa = check_frame()
+            let fb = check_frame()
+            render_frame(full, mut fa.view_of_mut())
+            render_frame(empty, mut fb.view_of_mut())
+            let seen: u32 = 0
+            for i in 40 * FRAME_W..256 * FRAME_W {
+                let under = fb.view_of()[i]
+                if fa.view_of()[i] == under { continue }
+                seen += 1
+                // Only grass, lines and stands change: never the Heart, a player or a maw.
+                assert under != COL_BONE && under != COL_CRIMSON && under != COL_CYAN && under != COL_RIM
+                let col = i % FRAME_W
+                let is_maw = (col >= 22 && col < 36) || (col >= 476 && col < 490)
+                assert !is_maw || i / FRAME_W < 118 || i / FRAME_W >= 186
+                // The rings part round the Heart, so nothing bright touches its rim.
+                if in_disc(col.to_i32(), (i / FRAME_W).to_i32(), full.ball.x.to_i32(), full.ball.y.to_i32(), 8) {
+                    assert fa.view_of()[i] != COL_AMBER && fa.view_of()[i] != COL_GOLD
+                }
+            }
+            assert seen > 40
+        }
+    }
+}
+
+test "the Heart's rim stands clear of a full meter's mark and flare" {
+    let frame = check_frame()
+    for rage in [0u32, 200] {
+        for step in 1..=READY_STEPS {
+            for timer in 1u32..9 {
+                for (dx, dy) in [(9.0f32, 0.0f32), (0.0, 9.0), (-9.0, 0.0), (14.0, 6.0)] {
+                    let s = check_full_state(.OnePlayer)
+                    s.rage = [0, rage]
+                    s.players[1].x = 200.0
+                    s.players[1].y = 220.0
+                    s.ball = Ball { x: 200.0 + dx, y: 220.0 + dy }
+                    s.tick = 40
+                    s.ready[VAMPIRE] = step
+                    s.music_timer = timer
+                    render_frame(s, mut frame.view_of_mut())
+                    let x = s.ball.x.to_u32()
+                    let y = s.ball.y.to_u32()
+                    // Turf touching the rim, on the side away from the player.
+                    let side = if dx < 0.0 { x - 6 } else { x + 6 }
+                    let turf: f32 = 0.0
+                    for row in y - 3..=y { turf += check_luminance(frame.view_of()[row * FRAME_W + side]) / 4.0 }
+                    assert (check_luminance(COL_BONE) + 0.05) / (turf + 0.05) >= 4.5
+                }
+            }
+        }
+    }
+}
+
+test "the clock counts down the last ten seconds of each half and never in sudden death" {
+    let s = check_calm_state(.OnePlayer)
+    for half in 1u32..3 {
+        s.half = half
+        for (clock, left) in [(2100u32, 10u32), (2159, 10), (2160, 9), (2399, 6), (2640, 1), (2699, 1)] {
+            s.clock = clock
+            for phase in [Phase.Kickoff, .Play, .Goal, .Paused] {
+                s.phase = phase
+                assert last_seconds(s) == .Some(left)
+                s.golden = true
+                assert last_seconds(s) == .None
+                s.golden = false
+            }
+            for phase in [Phase.Title, .HalfTime, .Result, .GoldenGoal] {
+                s.phase = phase
+                assert last_seconds(s) == .None
+            }
+        }
+        s.phase = .Play
+        for clock in [0u32, 2099, HALF_TICKS] {
+            s.clock = clock
+            assert last_seconds(s) == .None
+        }
+    }
+}
+
+// Whether the countdown is on screen, and how many fangs it has on its left.
+priv fn check_countdown(s: State) -> (bool, u32) {
+    let frame = check_frame()
+    render_frame(s, mut frame.view_of_mut())
+    let fangs: u32 = 0
+    for i in 21 * FRAME_W + 184..21 * FRAME_W + 240 {
+        if frame.view_of()[i] == COL_BONE && frame.view_of()[i - 1] != COL_BONE { fangs += 1 }
+    }
+    (frame.view_of()[27 * FRAME_W + 183] & 255 > 100, fangs)
+}
+
+test "the countdown shows for the last 600 ticks of play in both halves and drops a fang each second" {
+    for half in 1u32..3 {
+        let s = check_calm_state(.OnePlayer)
+        s.half = half
+        s.score = [2, 0]
+        s.clock = 2090
+        let ticks: u32 = 0
+        while s.phase is .Play {
+            if s.clock % 30 == 0 || s.clock < 2102 || s.clock > 2697 {
+                let (on, fangs) = check_countdown(s)
+                assert on == (s.clock >= 2100)
+                if on { assert last_seconds(s) == .Some(fangs) }
+            }
+            if last_seconds(s) is .Some(_) { ticks += 1 }
+            check_tick(mut s, 0)
+        }
+        assert ticks == 600 && s.phase is .HalfTime | .Result
+        let (on, _) = check_countdown(s)
+        assert !on
+    }
+    let golden = check_calm_state(.OnePlayer)
+    golden.phase = .GoldenGoal
+    golden.golden = true
+    golden.clock = 2400
+    let (on, _) = check_countdown(golden)
+    assert !on
+}
+
+test "the countdown covers neither the pitch, the score nor the meters" {
+    let before = check_full_state(.TwoPlayer)
+    before.half = 2
+    before.score = [4, 3]
+    before.clock = 2099
+    let after = before
+    after.clock = 2100
+    let fa = check_frame()
+    let fb = check_frame()
+    render_frame(before, mut fa.view_of_mut())
+    render_frame(after, mut fb.view_of_mut())
+    let changed: u32 = 0
+    for i in 0..FRAME_WORDS {
+        if fa.view_of()[i] == fb.view_of()[i] { continue }
+        changed += 1
+        assert i / FRAME_W >= 19 && i / FRAME_W < 35 && i % FRAME_W > 174 && i % FRAME_W < 338
+    }
+    assert changed > 2000
+}
+
+test "the clock ticks in the last ten seconds only, in time with a faster band, near a goal and in a rage too" {
+    for (x, rage, step) in [(MID_X, 0u32, 7u32), (PITCH_L + 30.0, 0, 7), (MID_X, RAGE_TICKS, 6)] {
+        let s = check_calm_state(.OnePlayer)
+        s.ball = Ball { x, y: 70.0 }
+        s.clock = 1700
+        s.rage[PLASMA] = rage
+        assert check_clock_ticks(mut s, 300) == 0
+        s.clock = 2099
+        s.rage[PLASMA] = rage
+        // Once a beat, which is four steps.
+        let beats = 280 / (4 * step)
+        let ticks = check_clock_ticks(mut s, 280)
+        assert ticks >= beats - 1 && ticks <= beats + 1
+    }
+}
+
+test "the clock ticks twice as fast for the last five seconds while the match can still turn" {
+    let cases: [(u32, u32, u32, bool); 5] = [(1, 0, 0, false), (2, 1, 1, true), (2, 1, 2, true), (2, 2, 1, true), (2, 3, 1, false)]
+    for (half, vampire, plasma, doubles) in cases {
+        let s = check_calm_state(.OnePlayer)
+        s.half = half
+        s.score = [vampire, plasma]
+        s.clock = 2101
+        let early = check_clock_ticks(mut s, 280)
+        s.clock = 2401
+        let late = check_clock_ticks(mut s, 280)
+        assert early >= 9 && early <= 11
+        assert if doubles { late >= 19 && late <= 21 } else { late >= 9 && late <= 11 }
+    }
+}
+
+test "the heart beats harder toward the whistle than it ever does otherwise" {
+    let near_goal = state_init(41)
+    near_goal.music_step = 0
+    heartbeat(mut near_goal, true)
+    let last = near_goal.voices[0].amp - 1
+    for seconds in [10u32, 7, 4, 1] {
+        let s = state_init(41)
+        s.music_step = 0
+        closing_beat(mut s, seconds)
+        assert s.voices[0].kind == .Some(.Thump) && s.voices[0].amp > last
+        last = s.voices[0].amp
+    }
+}
+
+test "the last ten seconds rest while the clock stands still" {
+    for phase in [Phase.Kickoff, .Goal, .Paused] {
+        let s = check_calm_state(.OnePlayer)
+        s.clock = 2400
+        s.phase = phase
+        assert check_clock_ticks(mut s, 70) == 0 && s.phase == phase && s.clock == 2400
+    }
+    let golden = check_calm_state(.OnePlayer)
+    golden.clock = 2400
+    golden.golden = true
+    golden.phase = .GoldenGoal
+    assert check_clock_ticks(mut golden, 300) == 0
+    // The count waits with the clock, without a flash left burning.
+    let play = check_calm_state(.OnePlayer)
+    play.clock = 2401
+    let rest = play
+    rest.phase = .Goal
+    let calm = rest
+    calm.clock = 2430
+    assert check_pitch_diff(play, rest, 19, 35) > 1000 && check_pitch_diff(rest, calm, 19, 35) == 0
+}
+
+test "neither signal adds a steady noise" {
+    // Between beats there is silence, with full meters in the last ten seconds as at any other time.
+    for phase in [Phase.Kickoff, .Play, .Goal, .Paused, .GoldenGoal] {
+        for step in [1u32, READY_STEPS] {
+            let s = check_calm_state(.TwoPlayer)
+            s.phase = phase
+            s.clock = 2400
+            s.blood = [BLOOD_MAX, BLOOD_MAX]
+            s.ready = [step, step]
+            let (loud, growl) = check_crowd(mut s, 60)
+            assert loud == 0.0 && growl == 0.0
+        }
+    }
+    // A call is over within a second and leaves the music exactly as it was.
+    let full = check_calm_state(.OnePlayer)
+    let empty = full.clone()
+    full.blood[VAMPIRE] = BLOOD_MAX
+    let fa = check_audio()
+    let fb = check_audio()
+    let heard = false
+    for t in 0u32..240 {
+        check_tick(mut full, 0)
+        check_tick(mut empty, 0)
+        let frames = audio_fill(mut full, mut fa.view_of_mut())
+        let _ = audio_fill(mut empty, mut fb.view_of_mut())
+        for i in 0..frames * 2 {
+            if fa.view_of()[i] != fb.view_of()[i] {
+                assert t < 60
+                heard = true
+            }
+        }
+    }
+    assert heard
+}
+
+test "two rages, two calls and the last seconds leave voices to spare" {
+    let s = check_calm_state(.TwoPlayer)
+    let buf = check_audio()
+    s.half = 2
+    s.clock = 2390
+    s.rage = [RAGE_TICKS, RAGE_TICKS]
+    let busiest: u32 = 0
+    for t in 0u32..300 {
+        if t == 60 { s.blood = [BLOOD_MAX, BLOOD_MAX] }
+        if t % 30 == 0 { audio_kick(mut s, 1.0, true, MID_X) }
+        if t % 30 == 10 { audio_splat(mut s, MID_X) }
+        if t % 10 == 5 { audio_bounce(mut s, 18.0, PITCH_L) }
+        check_tick(mut s, 0)
+        let _ = audio_fill(mut s, mut buf.view_of_mut())
+        let used: u32 = 0
+        for v in s.voices {
+            if v.kind is .Some(_) { used += 1 }
+        }
+        busiest = std.num.max(busiest, used)
+    }
+    assert s.phase is .Play && s.ready[VAMPIRE] == READY_STEPS && s.ready[PLASMA] == READY_STEPS
+    assert busiest < VOICE_COUNT
+}
+
+test "reduced motion holds both signals still but plain to see" {
+    for reduced in [false, true] {
+        // The mark, whatever the call is doing and all through a kick-off.
+        let told = check_full_state(.TwoPlayer)
+        told.reduced_motion = reduced
+        let moves = false
+        for step in 0..READY_STEPS {
+            let mark = told
+            mark.ready = [step, step]
+            mark.music_timer = 8 - step
+            if check_pitch_diff(mark, told, 40, 256) > 0 { moves = true }
+            if reduced { assert check_mark(mark, 1) > 100 && check_mark(mark, 4) > 100 }
+        }
+        assert moves != reduced
+        let kickoff = told
+        kickoff.phase = .Kickoff
+        kickoff.step_in_phase = 60
+        let start = kickoff
+        start.step_in_phase = 6
+        assert (check_pitch_diff(kickoff, start, 94, 256) == 0) == reduced
+        // The count: nothing within a second, but each second still shows.
+        let clock = check_calm_state(.OnePlayer)
+        clock.reduced_motion = reduced
+        clock.clock = 2400
+        let same = clock
+        same.clock = 2459
+        let next = clock
+        next.clock = 2460
+        assert (check_pitch_diff(clock, same, 0, 36) == 0) == reduced
+        let (on, fangs) = check_countdown(clock)
+        assert on && fangs == 5 && check_pitch_diff(clock, next, 0, 36) > 20
+    }
+}
+
+test "the signals change nothing in the match" {
+    for mode in [Mode.OnePlayer, .TwoPlayer] {
+        let heard = state_init(77)
+        heard.mode = mode
+        start_match(mut heard)
+        let deaf = heard.clone()
+        let buf = check_audio()
+        let calls: u32 = 0
+        let late: u32 = 0
+        for t in 0u32..9000 {
+            if heard.phase is .Result { break }
+            let mask = check_bot_mask(heard)
+            // The bot lets a full meter wait a while before it spends it.
+            if t % 200 != 0 { mask = mask & ~(BTN_RAGE | BTN_START) }
+            check_tick(mut heard, mask)
+            let _ = audio_fill(mut heard, mut buf.view_of_mut())
+            // Its twin never makes a sound, so it has no calls and no closing beat.
+            check_tick(mut deaf, mask)
+            deaf.voices = [Voice {}; 20]
+            deaf.crowd_swell = 0
+            if heard.ready[VAMPIRE] == 1 { calls += 1 }
+            if last_seconds(heard) is .Some(_) { late += 1 }
+            assert heard.rng == deaf.rng && heard.phase == deaf.phase && heard.clock == deaf.clock
+            for team in 0u32..2 {
+                assert heard.score[team] == deaf.score[team] && heard.blood[team] == deaf.blood[team]
+            }
+            assert heard.ball.x == deaf.ball.x && heard.ball.y == deaf.ball.y
+            for i in 0..PLAYER_COUNT {
+                assert heard.players[i].x == deaf.players[i].x && heard.players[i].y == deaf.players[i].y
+            }
+        }
+        assert calls > 0 && late > 0 && deaf.ready[VAMPIRE] == 0
+    }
+}
+
+test "the hash covers which full meters have been announced" {
+    for team in 0u32..2 {
+        let a = check_full_state(.TwoPlayer)
+        let b = a
+        b.ready[team] = 0
+        assert state_hash(a) != state_hash(b)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Bounds, physics and scoring
 // ---------------------------------------------------------------------------
 

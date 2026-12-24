@@ -38,6 +38,10 @@ something) for coarse-pointer/mobile. A thumb can slide between directions and p
 In a match played by touch the game has the whole screen, with the controls beside or below the
 picture; only without room for that do they go over the pitch, and never over a goal or a meter.
 
+Leaving the window or tab during a match pauses it, or the next kick-off if a goal or half-time is on screen and
+the player is still away by then. The match waits on the pause screen until the player resumes it: coming back, or the
+click that does it, does not. The page's own controls, turning the phone and full screen do not count as leaving.
+
 ## Core feel
 
 - Acceleration/friction movement; arcade ball physics with bounce/friction; kickoffs;
@@ -66,6 +70,10 @@ picture; only without room for that do they go over the pitch, and never over a 
   crimson aura, faster movement, shots become splattering **Blood Rockets** with trails, the
   heartbeat audio accelerates, screen tints crimson, commentary shouts it. AI teams also trigger
   it when full. Blood meter cannot be spent unless full; no negative meter.
+- A full meter must reach a person who is watching the ball. A golden ring of fangs lies on the grass at the
+  outfielder they control, flares for half a second when the meter fills, again at each kick-off, and then stays
+  still until the meter is spent. It moves with a switch of player. In 1P only the human gets it; in 2P both do.
+  It names no key, lies under players and goals, and leaves a gap round the Heart.
 - Tackles spray blood particles and leave temporary cosmetic stains. Cartoon splatter only.
 - **Blood Bag** pickup on the pitch periodically: touching it grants a blood-meter boost and
   commentary; respawns after a while. Keep it simple and readable.
@@ -78,6 +86,10 @@ picture; only without room for that do they go over the pitch, and never over a 
   commentary/pun ticker. Puns such as `A VENOMOUS STRIKE!`, `HE'S GOT NO BLOOD LEFT!`,
   `THAT'S A CLOT!`, `PLASMA'S PULSING!`, `BLOODY HELL!`, `BLOOD MOON RISING!`,
   `WHAT A SAVE!`, `ARTERIAL PARK ERUPTS!`, `FANG-TASTIC FINISH!`, `BLOOD BAG!`.
+- In the last ten seconds of each half the clock becomes a countdown: large seconds on a crimson plate, with a
+  fang on each side for every second left, dropping from the outside in. The plate is brighter in a second half
+  that is level or one goal apart, and lights up once a second. It holds whenever the clock does. Sudden death has
+  no countdown. The plate stays clear of the pitch, the score and the meters.
 - Players face the way they aim in eight directions, and nearer players overlap farther ones. The
   Heart, player markers and charge bars always stay on top, over the splatter and the rage tint too.
 - Vampire FC wear a dull violet rim in every pose, because their cape, hair and legs are as dark as the turf.
@@ -100,7 +112,8 @@ picture; only without room for that do they go over the pitch, and never over a 
   shot), pulsing heart ball, particles, stains, rage aura.
 - With the system "reduce motion" setting on, only the match itself moves: no screen shake, flashes,
   blinking, pulsing or flying bats, goals glow slowly instead of bursting, and scorers hold their arms up
-  without hopping. The crowd holds still, and a goal only changes its colors. It plays exactly the same.
+  without hopping. The crowd holds still, and a goal only changes its colors. The full meter's ring does not
+  flare and the countdown does not flash; both stay plain to see. It plays exactly the same.
 - Pause overlay with controls and mute indicator. Half-time overlay. Full-time/result screen with
   winner text, final score, rematch hint, best-streak note handled by shell DOM.
 - Pause/mute/half-time/golden-goal overlays all legible. Cohesive palette: blacks, deep crimson,
@@ -114,9 +127,17 @@ picture; only without room for that do they go over the pitch, and never over a 
   roars, splatter, goal stinger, UI blips, Bloody Hell power-up stinger. Heartbeat
   accelerates during rage (and can intensify near goal). Mute outputs silence (zeros), audio
   frames still returned. No JS samples/assets. Avoid clipping/DC clicks.
+- The page is silent while the player is away, on every screen. The sound fades out and in within a few
+  milliseconds, does not lag afterwards, and the player's mute setting stays as it was.
 - The crowd is silent until something happens: kick-off, half time, a save, a goal, BLOODY HELL!, sudden death
   or the end of a match. It then rises and dies away smoothly. No steady noise plays under the match, because it
   growls and gets tiring; near a goal only the heartbeat quickens.
+- When a person's meter fills, three rising notes of the chord being played sound once, from their player's side. The
+  call waits for a fanfare, whistle, roar or shot to pass, so a goal that fills the meter calls at the kick-off.
+- In the last ten seconds of a half the band goes from 112 to 129 beats per minute (150 in a rage), the heart
+  beats harder and higher each second, and a dry clock ticks between its beats, left then right. For the last five
+  seconds of a second half that is level or one goal apart, the clock ticks twice as fast. It rests while the
+  match clock stands still, except in a hit stop.
 - Sounds that happen on the pitch are panned to that side: right of the centre spot is louder on the right.
 - Hits must come through on phones and laptops: a short knock opens each thump, brighter for harder hits.
   The heartbeat gets much less of it, because it plays all match.

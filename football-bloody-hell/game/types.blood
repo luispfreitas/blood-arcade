@@ -20,6 +20,8 @@ priv const RAGE_MULT: f32 = 1.30
 priv const BLOOD_MAX: u32 = 1000
 priv const FIRST_TO: u32 = 5
 priv const BLOOD_BAG_RESPAWN_TICKS: u32 = 720
+/// How long before the end of a half the clock turns into a countdown.
+priv const LAST_TICKS: u32 = 600
 
 // Impact timing (ticks). The match freezes for a hit stop; a struck player stays white through it
 // and for HIT_FLASH_TICKS more.
@@ -500,6 +502,8 @@ pub struct State {
     music_timer: u32 = 2
     // The first step played is step 0.
     music_step: u32 = 127
+    /// Steps of the music since each human heard that their meter is full, up to READY_STEPS; 0 is not yet.
+    ready: [u32; 2] = [0, 0]
 }
 
 pub fn State.is_raging(s: State) -> bool { s.rage[VAMPIRE] > 0 || s.rage[PLASMA] > 0 }
@@ -507,6 +511,19 @@ pub fn State.is_raging(s: State) -> bool { s.rage[VAMPIRE] > 0 || s.rage[PLASMA]
 /// Counts a timer down, stopping at zero.
 priv fn tick_down(mut timer: u32) {
     if timer > 0 { timer -= 1 }
+}
+
+/// The seconds left, counting the one that is running, in the last ten of a half. The count holds whenever the
+/// clock does. Sudden death has no end to count down to.
+priv fn last_seconds(s: State) -> Option<u32> {
+    if s.golden || !(s.phase is .Kickoff | .Play | .Goal | .Paused) { return .None }
+    if s.clock < HALF_TICKS - LAST_TICKS || s.clock >= HALF_TICKS { return .None }
+    .Some((HALF_TICKS - s.clock + 59) / 60)
+}
+
+/// Whether the match can still turn before the whistle: a second half that is level or a goal apart.
+priv fn is_decisive(s: State) -> bool {
+    s.half == 2 && s.score[VAMPIRE] <= s.score[PLASMA] + 1 && s.score[PLASMA] <= s.score[VAMPIRE] + 1
 }
 
 priv fn other_team(team: u32) -> u32 { PLASMA - team }

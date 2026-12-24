@@ -1,7 +1,8 @@
 /* Football: Bloody Hell! — AudioWorklet processor "fbh-audio".
  *
  * The shell posts one interleaved stereo Int16Array (L, R, L, R, ...) per game tick, synthesised by
- * the Blood core at 32768 Hz. AudioFifo turns that uneven stream into continuous sound.
+ * the Blood core at 32768 Hz. AudioFifo turns that uneven stream into continuous sound. A boolean sets
+ * AudioFifo's `quiet` instead.
  */
 
 import { AudioFifo } from './audio-fifo.js';
@@ -12,6 +13,7 @@ class FBHAudioProcessor extends AudioWorkletProcessor {
     this.fifo = new AudioFifo(sampleRate);
     this.port.onmessage = ({ data }) => {
       if (data instanceof Int16Array) this.fifo.push(data);
+      else this.fifo.quiet = data;
     };
   }
 

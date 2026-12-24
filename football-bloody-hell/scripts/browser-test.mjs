@@ -46,6 +46,7 @@ const REQUIRED_EXPORTS = [
 ];
 
 const PHASE_NAMES = ['TITLE', 'KICKOFF', 'PLAY', 'GOAL', 'HALF_TIME', 'RESULT', 'PAUSED', 'GOLDEN_GOAL'];
+const [TITLE, KICKOFF, PLAY, GOAL, HALF_TIME, RESULT, PAUSED, GOLDEN_GOAL] = PHASE_NAMES.keys();
 const MATCH_PHASES = new Set([1, 2, 3, 7]);
 
 const MIME = {
@@ -461,8 +462,6 @@ function phaseLabel(p) {
 // Touch: real touches through the DevTools protocol, and where the controls sit
 // ---------------------------------------------------------------------------
 
-const PAUSED = 6;
-const RESULT = 5;
 const DIRECTION_NAMES = ['UP', 'DOWN', 'LEFT', 'RIGHT', 'SHOOT', 'PASS', 'TACKLE', 'RAGE', 'START', 'PAUSE', 'MUTE'];
 const maskName = (mask) => DIRECTION_NAMES.filter((_, bit) => mask & (1 << bit)).join('+') || 'none';
 
@@ -493,7 +492,7 @@ async function openTouchPage(browser, origin, bucket, { width, height, embed = f
   instrument(page, origin, bucket);
   if (prepare) await page.addInitScript(prepare);
   await page.goto(`${origin}/${embed ? '?embed=1' : ''}`, { waitUntil: 'load', timeout: 15000 });
-  await page.waitForFunction(() => document.documentElement.dataset.fbhReady === 'true', undefined, { timeout: 15000 });
+  await page.waitForFunction(() => document.documentElement.dataset.fbhReady === 'true', undefined, { polling: 50, timeout: 15000 });
   const cdp = await context.newCDPSession(page);
   /** type: touchStart, touchMove, touchEnd or touchCancel; points: every finger that is down (when lifting, the ones that lift). */
   const touch = (type, points = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
@@ -680,22 +679,26 @@ async function checkDpad(browser, origin, bucket) {
     const release = [];
     for (const event of ['blur', 'pagehide', 'visibilitychange']) {
       await touch('touchStart', [thumb(0)]);
-      await page.evaluate((type) => {
-        if (type !== 'visibilitychange') return window.dispatchEvent(new Event(type));
-        Object.defineProperty(document, 'hidden', { value: true, configurable: true });
-        document.dispatchEvent(new Event(type));
-        delete document.hidden;
-        return document.dispatchEvent(new Event(type));
-      }, event);
+      await expectMask(release, `before ${event}`, 8);
+      if (event === 'visibilitychange') {
+        await setHidden(page, true);
+        await setHidden(page, false);
+      } else {
+        await page.evaluate((type) => window.dispatchEvent(new Event(type)), event);
+      }
+      const paused = (await waitHookNumber(page, 'phase', (v) => v === PAUSED, 6000)) !== null;
+      if (!paused) release.push(`${event} did not pause the match`);
       await expectMask(release, `after ${event}`, 0);
       await touch('touchMove', [thumb(20)]);
       await expectMask(release, `thumb moved after ${event}`, 0);
       await touch('touchEnd');
+      if (paused) await tap('#touch-start');
+      if ((await waitHookNumber(page, 'phase', (v) => v !== PAUSED, 2000)) === null) release.push(`START did not resume after ${event}`);
     }
     await touch('touchStart', [thumb(0)]);
     await touch('touchCancel');
     await expectMask(release, 'after a cancelled touch', 0);
-    check('dpad.release', release, 'blur, page hide, a hidden tab and a cancelled touch let go of the direction');
+    check('dpad.release', release, 'blur, page hide, a hidden tab and a cancelled touch let go of the direction, and the first three pause the match');
   } finally {
     await context.close();
   }
@@ -774,6 +777,563 @@ async function checkTouchResult(browser, origin, bucket) {
     if (phase !== RESULT) problems.push('the match did not finish');
     if (!view.header) problems.push('the page header, with the streak, did not come back');
     check('layout.result', problems, 'the result brings back the page with the streak, and START for a rematch');
+  } finally {
+    await context.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Leaving the game: it pauses the match, goes quiet, and waits for the player
+// ---------------------------------------------------------------------------
+
+/** Page script: display frames come only when the test asks, one tick each, so things happen exactly between two ticks. */
+function handDrivenFrames() {
+  let frame = null;
+  let now = 1000;
+  window.requestAnimationFrame = (callback) => {
+    frame = callback;
+    return 1;
+  };
+  /** Runs `count` ticks, or fewer if the game reaches one of the phases in `until`. Returns the phases it went through. */
+  window.__run = (count, ...until) => {
+    const game = window.__fbh;
+    const seen = [game.phase()];
+    const last = game.frameCount() + count;
+    for (let i = 0; i < count + 10 && game.frameCount() < last && !until.includes(game.phase()); i++) {
+      now += 1000 / 60;
+      frame(now);
+      if (game.phase() !== seen.at(-1)) seen.push(game.phase());
+    }
+    return seen;
+  };
+}
+
+/** Page script: window.__loudest() is the highest sample that went to the speakers in the last second. */
+function listen() {
+  const connect = AudioNode.prototype.connect;
+  const samples = new Float32Array(32768);
+  let ear = null;
+  AudioNode.prototype.connect = function (to, ...rest) {
+    if (to === this.context.destination) {
+      ear = this.context.createAnalyser();
+      ear.fftSize = samples.length;
+      connect.call(this, ear);
+    }
+    return connect.call(this, to, ...rest);
+  };
+  window.__loudest = () => {
+    if (ear) ear.getFloatTimeDomainData(samples);
+    return samples.reduce((most, sample) => Math.max(most, Math.abs(sample)), 0);
+  };
+}
+
+/**
+ * Playwright makes every page believe that it has the focus. Without that, `page` really loses it when another page
+ * comes to the front, and really gets it back.
+ */
+async function realFocus(context, page) {
+  const elsewhere = await context.newPage();
+  for (const each of [page, elsewhere]) {
+    const cdp = await context.newCDPSession(each);
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  }
+  const bringUp = async (target) => {
+    await target.bringToFront();
+    await page.waitForFunction((focus) => document.hasFocus() === focus, target === page, { polling: 20, timeout: 5000 });
+  };
+  await bringUp(page);
+  return { leave: () => bringUp(elsewhere), comeBack: () => bringUp(page) };
+}
+
+async function openDesktopPage(browser, origin, bucket, prepare) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  instrument(page, origin, bucket);
+  await page.addInitScript(prepare);
+  await page.goto(origin + '/', { waitUntil: 'load', timeout: 15000 });
+  await page.waitForFunction(() => document.documentElement.dataset.fbhReady === 'true', undefined, { polling: 50, timeout: 15000 });
+  const run = (...args) => page.evaluate((a) => window.__run(...a), args);
+  return { context, page, run, ...(await realFocus(context, page)) };
+}
+
+/** Returns a function that runs ticks like __run and notes when the game did not go through exactly the expected phases. */
+function phaseChecker(problems, run) {
+  const names = (phases) => phases.map((p) => PHASE_NAMES[p]).join(' -> ');
+  return async (label, expected, ...ticks) => {
+    const seen = await run(...ticks);
+    if (names(seen) !== names(expected)) problems.push(`${label}: ${names(seen)}, expected ${names(expected)}`);
+  };
+}
+
+/** Leaves in the given phase and comes back: paused from the next tick until the player presses Enter. */
+async function checkLeavingIn(phase, { page, run, leave, comeBack }) {
+  const problems = [];
+  const expectPhases = phaseChecker(problems, run);
+  await leave();
+  await expectPhases('first tick away', [phase, PAUSED], 1);
+  await expectPhases('away', [PAUSED], 100);
+  await comeBack();
+  await expectPhases('back', [PAUSED], 100);
+  await page.locator('#game').click();
+  await expectPhases('clicked the picture', [PAUSED], 20);
+  await page.keyboard.press('Enter');
+  await expectPhases('pressed Enter', [PAUSED, phase], 1);
+  check(`leave.${PHASE_NAMES[phase].toLowerCase()}`, problems, 'leaving pauses at the next tick; coming back and a click on the picture change nothing; Enter resumes');
+}
+
+async function checkLeavingMatch(browser, origin, bucket) {
+  const game = await openDesktopPage(browser, origin, bucket, handDrivenFrames);
+  const { context, page, run, leave, comeBack } = game;
+  try {
+    const title = [];
+    const onTitle = phaseChecker(title, run);
+    await leave();
+    await onTitle('away', [TITLE], 100);
+    await comeBack();
+    await onTitle('back', [TITLE], 100);
+    await page.keyboard.press('Enter');
+    await onTitle('pressed Enter', [TITLE, KICKOFF], 1);
+    check('leave.title', title, 'the title stays as it is, and Enter then starts a match');
+
+    await checkLeavingIn(KICKOFF, game);
+    await run(200, PLAY);
+    await checkLeavingIn(PLAY, game);
+
+    const paused = [];
+    const whilePaused = phaseChecker(paused, run);
+    await page.keyboard.press('p');
+    await whilePaused('pressed P', [PLAY, PAUSED], 1);
+    await run(5);
+    await leave();
+    await whilePaused('away', [PAUSED], 100);
+    await comeBack();
+    await whilePaused('back', [PAUSED], 100);
+    await page.keyboard.press('p');
+    await whilePaused('pressed P again', [PAUSED, PLAY], 1);
+    check('leave.paused', paused, 'a match that the player paused stays paused until they press P again');
+
+    /** To the next goal that a kick-off follows: not one that ends the match. */
+    const toGoal = async () => {
+      for (let i = 0; i < 20; i++) {
+        await run(30000, GOAL, RESULT);
+        const last = await page.evaluate(() => (window.__fbh.flags() & 4) !== 0 || Math.max(window.__fbh.score(0), window.__fbh.score(1)) >= 5);
+        if (!last && (await hookNumber(page, 'phase')) === GOAL) return;
+        await run(1000, RESULT);
+        await page.keyboard.press('Enter');
+        await run(1);
+      }
+    };
+    const goal = [];
+    const afterGoal = phaseChecker(goal, run);
+    await toGoal();
+    await leave();
+    await afterGoal('away', [GOAL, KICKOFF], 1000, KICKOFF);
+    await afterGoal('first tick of the kick-off', [KICKOFF, PAUSED], 1);
+    await afterGoal('still away', [PAUSED], 100);
+    await comeBack();
+    await afterGoal('back', [PAUSED], 100);
+    await page.keyboard.press('Enter');
+    await afterGoal('pressed Enter', [PAUSED, KICKOFF], 1);
+    check('leave.goal', goal, 'the celebration runs on and the kick-off after it pauses');
+
+    const inTime = [];
+    const backInTime = phaseChecker(inTime, run);
+    await run(200, PLAY);
+    await toGoal();
+    await leave();
+    await backInTime('away', [GOAL], 20);
+    await comeBack();
+    await backInTime('back', [GOAL, KICKOFF, PLAY], 1000, PLAY);
+    await backInTime('playing', [PLAY], 20);
+    check('leave.goal_back', inTime, 'back before the kick-off: the match goes on without a pause');
+
+    const result = [];
+    const onResult = phaseChecker(result, run);
+    for (let i = 0; i < 5 && (await hookNumber(page, 'phase')) !== RESULT; i++) await run(30000, RESULT);
+    await leave();
+    await onResult('away', [RESULT], 100);
+    await comeBack();
+    await onResult('back', [RESULT], 100);
+    await page.keyboard.press('Enter');
+    await onResult('pressed Enter', [RESULT, KICKOFF], 1);
+    check('leave.result', result, 'the result stays on screen, and Enter then starts the rematch');
+  } finally {
+    await context.close();
+  }
+}
+
+/** Two idle humans always go through half-time to sudden death, because nobody scores. */
+async function checkLeavingLongMatch(browser, origin, bucket) {
+  const game = await openDesktopPage(browser, origin, bucket, handDrivenFrames);
+  const { context, page, run, leave, comeBack } = game;
+  try {
+    await page.keyboard.press('s');
+    await run(2);
+    await page.keyboard.press('Enter');
+    await run(5000, HALF_TIME);
+    const problems = [];
+    const expectPhases = phaseChecker(problems, run);
+    await leave();
+    await expectPhases('away', [HALF_TIME, KICKOFF], 1000, KICKOFF);
+    await expectPhases('first tick of the kick-off', [KICKOFF, PAUSED], 1);
+    await comeBack();
+    await expectPhases('back', [PAUSED], 100);
+    await page.keyboard.press('Enter');
+    await expectPhases('pressed Enter', [PAUSED, KICKOFF], 1);
+    check('leave.half_time', problems, 'half-time runs on and the kick-off after it pauses');
+
+    await run(5000, GOLDEN_GOAL);
+    await checkLeavingIn(GOLDEN_GOAL, game);
+  } finally {
+    await context.close();
+  }
+}
+
+/** The player's own P or Esc right around leaving. Browsers send no keys to a page without the focus, so the late ones are sent by hand. */
+async function checkOwnPause(browser, origin, bucket) {
+  const { context, page, run, leave, comeBack } = await openDesktopPage(browser, origin, bucket, handDrivenFrames);
+  try {
+    await page.keyboard.press('Enter');
+    await run(200, PLAY);
+    for (const [key, code] of [['p', 'KeyP'], ['Escape', 'Escape']]) {
+      const problems = [];
+      const expectPhases = phaseChecker(problems, run);
+      const pressLate = () => page.evaluate((c) => {
+        for (const type of ['keydown', 'keyup']) document.body.dispatchEvent(new KeyboardEvent(type, { code: c, bubbles: true, cancelable: true }));
+      }, code);
+      const resume = async () => {
+        await comeBack();
+        await page.keyboard.press('Enter');
+        await run(2);
+      };
+
+      await page.keyboard.press(key);
+      await leave();
+      await expectPhases('pressed, then left within a tick', [PLAY, PAUSED], 50);
+      await resume();
+
+      await page.keyboard.down(key);
+      await expectPhases('pressed', [PLAY, PAUSED], 1);
+      await leave();
+      await expectPhases('left with the key still down', [PAUSED], 50);
+      await page.keyboard.up(key);
+      await resume();
+
+      await page.keyboard.press(key);
+      await run(2);
+      await page.keyboard.press(key);
+      await expectPhases('resumed', [PAUSED, PLAY], 1);
+      await leave();
+      await expectPhases('left right after resuming', [PLAY, PAUSED], 50);
+      await resume();
+
+      await leave();
+      await pressLate();
+      await expectPhases('left, then pressed within a tick', [PLAY, PAUSED], 50);
+      await resume();
+
+      await leave();
+      await expectPhases('left', [PLAY, PAUSED], 3);
+      await pressLate();
+      await expectPhases('pressed a few ticks after leaving', [PAUSED], 50);
+      await comeBack();
+      await page.keyboard.press(key);
+      await expectPhases('pressed after coming back', [PAUSED, PLAY], 1);
+      check(`leave.own_${key.toLowerCase()}`, problems, `${key} just before or after leaving still ends in one pause; after coming back it resumes`);
+    }
+  } finally {
+    await context.close();
+  }
+}
+
+/** Playwright's pages are always visible. Tabs opened next to them are not: one is really hidden while another is in front. */
+async function openRealTab(browser, url, bucket, prepare) {
+  const cdp = await browser.newBrowserCDPSession();
+  const { targetId: otherId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: false });
+  const replies = new Map();
+  cdp.on('Target.receivedMessageFromTarget', ({ message }) => {
+    const { id, result, error, method, params } = JSON.parse(message);
+    if (method === 'Runtime.exceptionThrown') bucket.pageErrors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
+    if (method === 'Runtime.consoleAPICalled' && params.type === 'error') bucket.consoleErrors.push(params.args.map((arg) => arg.value).join(' '));
+    if (id) replies.get(id)(error ? Promise.reject(new Error(error.message)) : result);
+  });
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = replies.size + 1;
+    replies.set(id, resolve);
+    cdp.send('Target.sendMessageToTarget', { sessionId, message: JSON.stringify({ id, method, params }) }).catch(reject);
+  });
+  const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+  const waitFor = async (expression) => {
+    for (let i = 0; i < 200; i++) {
+      if (await evaluate(expression)) return;
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    throw new Error(`timed out waiting for ${expression}`);
+  };
+  const press = async (key, code) => {
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code });
+  };
+  const show = async (id) => {
+    await cdp.send('Target.activateTarget', { targetId: id });
+    await waitFor(`document.hidden === ${id !== targetId}`);
+  };
+  await send('Runtime.enable');
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${prepare})()` });
+  await send('Page.navigate', { url });
+  await waitFor('document.documentElement.dataset.fbhReady === "true"');
+  return {
+    evaluate,
+    press,
+    run: (...args) => evaluate(`window.__run(${args.join()})`),
+    leave: () => show(otherId),
+    comeBack: () => show(targetId),
+    close: () => Promise.all([targetId, otherId].map((id) => cdp.send('Target.closeTarget', { targetId: id }))),
+  };
+}
+
+async function checkHiddenTab(browser, origin, bucket) {
+  const { evaluate, press, run, leave, comeBack, close } = await openRealTab(browser, origin + '/', bucket, handDrivenFrames);
+  try {
+    const problems = [];
+    const expectPhases = phaseChecker(problems, run);
+    /** Hidden: the frames that the page asked for run no ticks. */
+    const hide = async () => {
+      await leave();
+      const before = await evaluate('window.__fbh.frameCount()');
+      await run(20);
+      if ((await evaluate('window.__fbh.frameCount()')) !== before) problems.push('the game went on in the hidden tab');
+    };
+    await comeBack();
+    await press('Enter', 'Enter');
+    await run(200, PLAY);
+
+    await hide();
+    await comeBack();
+    await expectPhases('back', [PLAY, PAUSED], 1);
+    await expectPhases('later', [PAUSED], 100);
+    await press('Enter', 'Enter');
+    await expectPhases('pressed Enter', [PAUSED, PLAY], 1);
+
+    await run(5);
+    await hide();
+    await comeBack();
+    await press('p', 'KeyP');
+    await expectPhases('pressed P at once on coming back', [PLAY, PAUSED], 50);
+    await press('Enter', 'Enter');
+    await expectPhases('pressed Enter', [PAUSED, PLAY], 1);
+
+    await run(30000, GOAL); // the first goal: a kick-off follows, except in sudden death
+    const last = (await evaluate('window.__fbh.flags()')) & 4;
+    await hide();
+    await comeBack();
+    await expectPhases('back during a goal', last ? [GOAL, RESULT] : [GOAL, KICKOFF, PLAY], 1000, PLAY, RESULT);
+    check('leave.hidden_tab', problems, 'nothing runs while the tab is hidden; coming back finds the match paused, or the celebration going on');
+  } finally {
+    await close();
+  }
+}
+
+/** What belongs to the page takes the focus from the game, but not from the window. */
+async function checkOwnControls(browser, origin, bucket) {
+  const fullScreen = (page, on) => page.evaluate((enter) => (enter ? document.documentElement.requestFullscreen() : document.exitFullscreen()), on);
+  const desktop = await openDesktopPage(browser, origin, bucket, handDrivenFrames);
+  const phone = await openTouchPage(browser, origin, bucket, { width: 844, height: 390 }, handDrivenFrames);
+  try {
+    const { page, run } = desktop;
+    const problems = [];
+    const expectPhases = phaseChecker(problems, run);
+    await page.keyboard.press('Enter');
+    await run(200, PLAY);
+    const steps = [
+      ...['#btn-mute', '#btn-mute', '#btn-touch', '#btn-touch', '#btn-touch', '.tagline'].map((target) => [`clicked ${target}`, () => page.click(target)]),
+      ['moved the focus to PAUSE', () => page.focus('#btn-pause')],
+      ['pressed Tab', () => page.keyboard.press('Tab')],
+      ['went full screen', () => fullScreen(page, true)],
+      ['left full screen', () => fullScreen(page, false)],
+      ['made the window smaller', () => page.setViewportSize({ width: 1000, height: 700 })],
+    ];
+    for (const [label, act] of steps) {
+      await act();
+      await expectPhases(label, [PLAY], 3);
+    }
+    check('leave.not_by_mouse', problems, 'header and settings buttons, moving the focus, full screen and a new window size do not pause');
+
+    const touchProblems = [];
+    const onPhone = phaseChecker(touchProblems, (...args) => phone.page.evaluate((a) => window.__run(...a), args));
+    await realFocus(phone.context, phone.page);
+    await phone.tap('#touch-start');
+    await onPhone('touched START', [TITLE, KICKOFF, PLAY], 200, PLAY);
+    for (const name of PLAY_CONTROLS.filter((control) => control !== 'pause')) {
+      await phone.tap(`[data-btn="${name}"]`);
+      await onPhone(`touched ${name}`, [PLAY], 3);
+    }
+    for (const [width, height] of [[390, 844], [844, 390]]) {
+      await phone.page.setViewportSize({ width, height });
+      await onPhone(`turned to ${width}x${height}`, [PLAY], 3);
+    }
+    await fullScreen(phone.page, true);
+    await onPhone('went full screen', [PLAY], 3);
+    await fullScreen(phone.page, false);
+    await onPhone('left full screen', [PLAY], 3);
+    check('leave.not_by_touch', touchProblems, 'touching the game controls, turning the phone and full screen do not pause');
+  } finally {
+    await desktop.context.close();
+    await phone.context.close();
+  }
+}
+
+/** Waits until the page has been silent for a second, then listens for two more: long enough for a few heartbeats. */
+async function hearNothing(page) {
+  try {
+    await page.waitForFunction(() => window.__loudest() === 0, undefined, { polling: 50, timeout: 10000 });
+  } catch {
+    return false;
+  }
+  return await page.evaluate(async () => {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((done) => setTimeout(done, 100));
+      if (window.__loudest() !== 0) return false;
+    }
+    return true;
+  });
+}
+
+async function hearSomething(page) {
+  return await page.waitForFunction(() => window.__loudest() > 0.01, undefined, { polling: 50, timeout: 10000 }).then(() => true, () => false);
+}
+
+/** By hand, because Playwright's pages are always visible. */
+async function setHidden(page, hidden) {
+  await page.evaluate((value) => {
+    if (value) Object.defineProperty(document, 'hidden', { value, configurable: true });
+    else delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+}
+
+function soundChecker(page, problems) {
+  return {
+    silent: async (label) => { if (!(await hearNothing(page))) problems.push(`${label}: not silent`); },
+    audible: async (label) => { if (!(await hearSomething(page))) problems.push(`${label}: no sound`); },
+    expectMute: async (label, expected) => {
+      const setting = await page.evaluate(() => `${window.__fbh.flags() & 1}, saved as ${localStorage.getItem('lf_arcade_football_bloody_hell_muted')}`);
+      if (setting !== expected) problems.push(`${label}: mute is ${setting}, expected ${expected}`);
+    },
+  };
+}
+
+async function checkLeavingSound(browser, origin, bucket) {
+  const { context, page, leave, comeBack } = await openDesktopPage(browser, origin, bucket, listen);
+  try {
+    const problems = [];
+    const { silent, audible, expectMute } = soundChecker(page, problems);
+    await page.locator('#game').click();
+    await audible('title');
+    await leave();
+    await silent('away from the title');
+    await comeBack();
+    await audible('back on the title');
+
+    await page.keyboard.press('Enter');
+    await waitHookNumber(page, 'phase', (v) => v === PLAY, 6000);
+    await leave();
+    await silent('away from a match');
+    await expectMute('away from a match', '0, saved as 0');
+    await comeBack();
+    await audible('back on the pause screen');
+    if ((await hookNumber(page, 'phase')) !== PAUSED) problems.push('coming back resumed the match');
+    await expectMute('back on the pause screen', '0, saved as 0');
+    check('leave.sound', problems, 'silent while away from the title and from a paused match, with sound again after coming back; mute stays off');
+  } finally {
+    await context.close();
+  }
+}
+
+async function checkHiddenSound(browser, origin, bucket) {
+  const { context, page, leave, comeBack } = await openDesktopPage(browser, origin, bucket, listen);
+  try {
+    const problems = [];
+    const { silent, audible, expectMute } = soundChecker(page, problems);
+    await page.locator('#game').click();
+    await audible('title');
+    await setHidden(page, true);
+    await silent('hidden tab');
+    await setHidden(page, false);
+    await audible('visible again');
+    await leave();
+    await setHidden(page, true);
+    await setHidden(page, false);
+    await silent('visible again, but without the focus');
+    await comeBack();
+    await audible('focus back');
+    check('leave.sound_hidden', problems.splice(0), 'a hidden tab is silent; seeing it again brings the sound back unless the focus is still elsewhere');
+
+    await page.keyboard.press('m');
+    await waitHookNumber(page, 'flags', (v) => (v & 1) === 1, 2000);
+    await leave();
+    await silent('away, muted');
+    await expectMute('away, muted', '1, saved as 1');
+    await comeBack();
+    await silent('back, muted');
+    await expectMute('back, muted', '1, saved as 1');
+    check('leave.sound_muted', problems, 'a player who had muted the game comes back to a muted game');
+  } finally {
+    await context.close();
+  }
+}
+
+/** The page inside a host page, mounted by site-adapter.js. By touch it can be played without ever getting the focus. */
+async function checkLeavingEmbed(browser, origin, bucket) {
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: true });
+  try {
+    const page = await context.newPage();
+    instrument(page, origin, bucket);
+    await page.addInitScript(listen);
+    await page.route('**/host.html', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><button>Host</button><div id="stage"></div>
+        <script src="/site-adapter.js"></script><script>FBHSiteAdapter.mount(document.getElementById('stage'))</script>`,
+    }));
+    await page.goto(`${origin}/host.html`, { waitUntil: 'load', timeout: 15000 });
+    await realFocus(context, page);
+    const game = page.frame({ url: /embed=1/ });
+    await game.waitForFunction(() => document.documentElement.dataset.fbhReady === 'true', undefined, { polling: 50, timeout: 15000 });
+    const cdp = await context.newCDPSession(page);
+    const touch = async (locator) => {
+      const box = await locator.boundingBox();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+      await page.waitForTimeout(60);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    const hasFocus = () => game.evaluate(() => document.hasFocus());
+    /** The match goes on: its clock advances by a second. */
+    const playsOn = async () => {
+      const from = await waitHookNumber(game, 'phase', (v) => v === PLAY, 6000) && (await hookNumber(game, 'clock'));
+      return from !== null && (await waitHookNumber(game, 'clock', (v) => v >= from + 60, 10000)) !== null;
+    };
+
+    const unfocused = [];
+    await touch(game.locator('#touch-start'));
+    if (!(await playsOn())) unfocused.push('the match did not go on');
+    if (await hasFocus()) unfocused.push('the frame has the focus, so this shows nothing');
+    check('leave.embed_unfocused', unfocused, 'a match played by touch in a frame that never had the focus goes on');
+
+    const problems = [];
+    await touch(game.locator('#game'));
+    if (!(await hasFocus())) problems.push('touching the picture did not focus the frame, so this shows nothing');
+    if (!(await playsOn())) problems.push('getting the focus stopped the match');
+    await touch(page.locator('button'));
+    const paused = (await waitHookNumber(game, 'phase', (v) => v === PAUSED, 6000)) !== null;
+    if (!paused) problems.push('touching the host page did not pause');
+    if (!(await hearNothing(game))) problems.push('not silent after touching the host page');
+    if (paused) await touch(game.locator('#touch-start'));
+    if (!(await playsOn())) problems.push('START did not resume the match for good');
+    if (!(await hearSomething(game))) problems.push('no sound after START');
+    if (await hasFocus()) problems.push('START focused the frame, so this shows less than it should');
+    check('leave.embed', problems, 'touching the host page pauses and silences the game; START in the game resumes both, without the focus');
   } finally {
     await context.close();
   }
@@ -862,7 +1422,7 @@ async function main() {
   let mobilePage = null;
   let desktopLoaded = false;
   const savedShots = new Set();
-  const buckets = { desktop: newBucket(), mobile: newBucket(), touch: newBucket(), motion: newBucket() };
+  const buckets = { desktop: newBucket(), mobile: newBucket(), touch: newBucket(), leave: newBucket(), motion: newBucket() };
 
   const saveShot = async (page, name) => {
     if (!page) return null;
@@ -1377,12 +1937,17 @@ async function main() {
     }
 
     // -----------------------------------------------------------------------
-    // Touch play: d-pad, layout per screen size, and switching in and out of it
+    // Touch play: d-pad, layout per screen size, and switching in and out of it. Leaving the game.
     // -----------------------------------------------------------------------
     if (!abiComplete) {
       skip('touch.play', 'partial/stub ABI build: no match to play');
+      skip('leave.play', 'partial/stub ABI build: no match to leave');
     } else {
+      const leaving = [
+        checkLeavingSound, checkHiddenSound, checkLeavingMatch, checkLeavingLongMatch, checkLeavingEmbed, checkHiddenTab, checkOwnPause, checkOwnControls,
+      ];
       await runTogether([
+        ...leaving.map((run) => () => run(browser, srv.url, buckets.leave)),
         () => checkDpad(browser, srv.url, buckets.touch),
         () => checkTouchSwitches(browser, srv.url, buckets.touch),
         () => checkTouchResult(browser, srv.url, buckets.touch),
@@ -1459,6 +2024,7 @@ async function main() {
   checkBucket('desktop', buckets.desktop);
   checkBucket('mobile', buckets.mobile);
   checkBucket('touch', buckets.touch);
+  checkBucket('leave', buckets.leave);
   checkBucket('motion', buckets.motion);
 
   const total = (key) => Object.values(buckets).reduce((n, bucket) => n + bucket[key].length, 0);

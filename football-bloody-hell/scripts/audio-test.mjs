@@ -1,5 +1,6 @@
 // Playback test for web/audio-fifo.js: feeds a pure tone through the jitter buffer with realistic
-// display and device timing, and counts audible glitches. Plain Node, no dependencies, no sound.
+// display and device timing, and counts audible glitches. In some cases the player leaves for 2 of every
+// 6 seconds: that time must be silent. Plain Node, no dependencies, no sound.
 //
 // Usage: node scripts/audio-test.mjs
 
@@ -9,12 +10,14 @@ import { FramePacer } from '../web/frame-pacer.js';
 const TONE = 220;
 const SECONDS = 30;
 const SETTLE = 1; // the first second includes the initial fade-in
+const isAway = (time) => time % 6 > 4;
 
 /**
  * block: frames the device takes at once; fps: display rate; jitter: display timing noise (s);
- * stall/stallEvery: a long display frame, every so many frames; drift: device clock error.
+ * stall/stallEvery: a long display frame, every so many frames; drift: device clock error;
+ * leaves: 'window' when the game goes on without the player, 'tab' when it stands still meanwhile.
  */
-function play({ block, deviceRate = SOURCE_RATE, fps = 60, jitter = 0.003, stall = 0, stallEvery = 0, drift = 0 }) {
+function play({ block, deviceRate = SOURCE_RATE, fps = 60, jitter = 0.003, stall = 0, stallEvery = 0, drift = 0, leaves = '' }) {
   const fifo = new AudioFifo(deviceRate);
   const pacer = new FramePacer();
   let seed = 1;
@@ -37,12 +40,14 @@ function play({ block, deviceRate = SOURCE_RATE, fps = 60, jitter = 0.003, stall
   let nextFrame = 0;
   let count = 0;
   for (let now = 0; now < SECONDS; now += (block / deviceRate) * (1 + drift)) {
+    fifo.quiet = leaves !== '' && isAway(now);
     while (nextFrame <= now) {
+      if (leaves === 'tab' && isAway(nextFrame)) pacer.restart();
       for (let steps = pacer.steps(nextFrame * 1000); steps > 0; steps--) tick();
       const late = stallEvery && ++count % stallEvery === 0 ? stall : 0;
       nextFrame += Math.max(0.001, 1 / fps + late + random() * 2 * jitter);
     }
-    if (now > SETTLE) fills.push((fifo.write - fifo.read) / SOURCE_RATE);
+    if (now > SETTLE && !fifo.quiet) fills.push((fifo.write - fifo.read) / SOURCE_RATE);
     for (let done = 0; done < block; done += 128) {
       const left = new Float32Array(Math.min(128, block - done));
       fifo.pull(left, new Float32Array(left.length));
@@ -55,8 +60,11 @@ function play({ block, deviceRate = SOURCE_RATE, fps = 60, jitter = 0.003, stall
   let glitches = 0;
   let quiet = Infinity;
   for (let i = SETTLE * deviceRate; i < out.length - 1; i++, quiet++) {
-    const bad = Math.abs(out[i + 1] - k * out[i] + out[i - 1]) > 0.003 || (out[i] === 0 && out[i - 1] === 0);
-    if (!bad) continue;
+    const time = (i / deviceRate) * (1 + drift);
+    const silent = out[i] === 0 && out[i - 1] === 0;
+    const changing = isAway(time) !== isAway(time - 0.12); // fading out, or queueing up to start again
+    const wrong = silent !== (leaves !== '' && isAway(time)) && !(leaves && changing);
+    if (!wrong && Math.abs(out[i + 1] - k * out[i] + out[i - 1]) <= 0.003) continue;
     if (quiet > 200) glitches++;
     quiet = 0;
   }
@@ -76,6 +84,8 @@ const CASES = [
   ['device clock 0.1% fast', { block: 704, drift: -0.001 }, 0],
   ['device clock 0.1% slow', { block: 704, drift: 0.001 }, 0],
   ['40 ms stall every 5 s', { block: 704, stall: 0.04, stallEvery: 300 }, 3],
+  ['player leaves the window', { block: 704, leaves: 'window' }, 0],
+  ['player hides the tab', { block: 704, leaves: 'tab' }, 0],
 ];
 
 let failed = 0;

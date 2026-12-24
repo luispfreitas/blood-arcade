@@ -9,6 +9,7 @@
  *   - blit the u32 framebuffer through a single ImageData
  *   - keyboard + touch input -> ABI button mask (sent every tick, even when 0)
  *   - audio transport: AudioWorklet "fbh-audio" with a ScriptProcessor fallback
+ *   - pause the match and silence the page when the player leaves the window or tab
  *   - persistence (lf_arcade_football_bloody_hell_*), win-streak badge, debug hook window.__fbh
  *
  * Streaks / wins count 1P RESULT transitions for the human Vampire FC (team 0, vs CPU): a win
@@ -38,6 +39,7 @@ const PHASE = Object.freeze({ TITLE: 0, KICKOFF: 1, PLAY: 2, GOAL: 3, HALF_TIME:
 const PHASE_NAMES = ['TITLE', 'KICKOFF', 'PLAY', 'GOAL', 'HALF_TIME', 'RESULT', 'PAUSED', 'GOLDEN_GOAL'];
 const FLAG = Object.freeze({ MUTED: 1, RAGE: 2, GOLDEN: 4, PAUSED: 8, IN_MATCH: 16 });
 const START_PHASES = new Set([PHASE.TITLE, PHASE.HALF_TIME, PHASE.RESULT, PHASE.PAUSED]); // where touch START does something
+const PAUSE_PHASES = new Set([PHASE.KICKOFF, PHASE.PLAY, PHASE.GOLDEN_GOAL]); // where the PAUSE bit pauses
 
 /* Input mask layout — docs/ABI.md. Bits 20..31 stay zero. */
 const BIT = Object.freeze({
@@ -145,6 +147,7 @@ class AudioEngine {
     this.pending = []; // chunks produced while the worklet module is still loading
     this.onChange = null;
     this.fifo = null; // ScriptProcessor fallback only; the worklet owns its own
+    this.quiet = false;
   }
 
   label() {
@@ -238,6 +241,7 @@ class AudioEngine {
       try { this.startScript(); ok = true; }
       catch (err) { this.node = null; this.backend = 'none'; }
     }
+    this.setQuiet(this.quiet);
     const queued = this.pending;
     this.pending = [];
     for (let i = 0; i < queued.length; i++) this.deliver(queued[i]);
@@ -250,6 +254,7 @@ class AudioEngine {
     if (typeof create !== 'function') throw new Error('ScriptProcessorNode unavailable');
     const node = create.call(ctx, 1024, 1, 2);
     const fifo = new AudioFifo(ctx.sampleRate);
+    fifo.quiet = this.quiet;
     node.onaudioprocess = ({ outputBuffer: out }) => fifo.pull(out.getChannelData(0), out.getChannelData(1));
     node.connect(ctx.destination);
     this.node = node;
@@ -272,6 +277,13 @@ class AudioEngine {
   deliver(samples) {
     if (this.backend === 'worklet' && this.node) this.node.port.postMessage(samples, [samples.buffer]);
     else if (this.backend === 'script') this.fifo.push(samples);
+  }
+
+  /** Silence while the player is away. It has nothing to do with mute, which is the player's own setting. */
+  setQuiet(quiet) {
+    this.quiet = quiet;
+    if (this.backend === 'worklet' && this.node) this.node.port.postMessage(quiet);
+    else if (this.backend === 'script') this.fifo.quiet = quiet;
   }
 }
 
@@ -326,6 +338,9 @@ let playingByTouch = false; // in a match and using touch: the game gets the who
 let uiBadge = '';
 let touchMode = 'auto';
 let flashSeq = 0;
+let away = false; // the player left this window or tab
+let focusLost = false; // they left by moving the focus, so seeing the page again does not mean they are back
+let pauseDue = false; // they left and the match is not paused yet
 
 const heldKeys = new Set();
 const keyTaps = new Set(); // keys pressed since the last tick (a tap shorter than one tick still lands once)
@@ -516,6 +531,7 @@ function observe() {
   state.clock = s.clock;
   state.frameCount = s.frameCount;
   state.paused = s.phase === PHASE.PAUSED || (s.flags & FLAG.PAUSED) !== 0;
+  if (state.paused) pauseDue = false;
 
   // Mute: the core owns the state; persist whenever flags bit 0 changes.
   if (s.hasFlags) {
@@ -571,9 +587,11 @@ function keyAllowed(e) {
 }
 
 function onKeyDown(e) {
+  const alreadyPausing = away && (e.code === 'KeyP' || e.code === 'Escape'); // pressed just after leaving: it would resume
+  comeBack();
   if (!keyAllowed(e)) return;
   e.preventDefault();
-  if (e.repeat) return; // state-based: a held key is tracked from its first press only
+  if (e.repeat || alreadyPausing) return; // state-based: a held key is tracked from its first press only
   heldKeys.add(e.code);
   keyTaps.add(e.code);
   usingTouch = false;
@@ -653,6 +671,33 @@ function clearInputs() {
   for (const [id, p] of entries) {
     try { if (p.btn.hasPointerCapture(id)) p.btn.releasePointerCapture(id); } catch (err) { /* ignore */ }
   }
+}
+
+/* Leaving is losing the focus, not being without it: a match played by touch inside an iframe may never have had it. */
+function leave(e) {
+  clearInputs();
+  away = true;
+  pauseDue = true;
+  if (e.type === 'blur') focusLost = true;
+  audio.setQuiet(true);
+}
+
+function comeBack() {
+  if (!away) return;
+  away = false;
+  focusLost = false;
+  if (!PAUSE_PHASES.has(state.phase)) pauseDue = false; // back before the kick-off that would have been paused
+  audio.setQuiet(false);
+}
+
+/**
+ * Adds the PAUSE press that is due after leaving. The core has no "pause" call, only this bit, which resumes a paused
+ * match and leaves the result screen: so it goes out only in a phase that it pauses. The core wants a fresh press, so
+ * if the last tick already had the bit (the player just resumed with P), this one goes without.
+ */
+function withPauseDue(mask) {
+  if (!pauseDue || !PAUSE_PHASES.has(state.phase)) return mask;
+  return state.masked & BIT.PAUSE ? mask & ~BIT.PAUSE : mask | BIT.PAUSE;
 }
 
 function flashButton(btn) {
@@ -860,7 +905,7 @@ function refreshViews() {
 }
 
 function tick() {
-  const mask = computeMask();
+  const mask = withPauseDue(computeMask());
   state.masked = mask;
 
   const t0 = performance.now();
@@ -1163,8 +1208,14 @@ function initUi() {
   // Keyboard.
   window.addEventListener('keydown', onKeyDown, { passive: false });
   window.addEventListener('keyup', onKeyUp, { passive: false });
-  window.addEventListener('blur', clearInputs);
-  window.addEventListener('pagehide', clearInputs);
+
+  // Leaving and coming back. A touch in an iframe does not bring the focus back, so any press counts as well (keys: onKeyDown).
+  const seenAgain = () => { if (!focusLost) comeBack(); };
+  window.addEventListener('blur', leave);
+  window.addEventListener('focus', comeBack);
+  window.addEventListener('pagehide', leave);
+  window.addEventListener('pageshow', seenAgain);
+  window.addEventListener('pointerdown', comeBack, { capture: true, passive: true });
 
   // Touching the game or its controls means playing by touch; moving or clicking a mouse ends that, like a key does.
   if (els.wrap) els.wrap.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') usingTouch = true; });
@@ -1180,10 +1231,14 @@ function initUi() {
   }
 
   // Visibility: restart the pacer so returning to the tab never fast-forwards.
-  document.addEventListener('visibilitychange', () => {
+  document.addEventListener('visibilitychange', (e) => {
     pacer.restart();
-    if (document.hidden) clearInputs();
-    else if (audio.unlocked) audio.resume();
+    if (document.hidden) {
+      leave(e);
+      return;
+    }
+    seenAgain();
+    if (audio.unlocked) audio.resume();
   });
 
   // Responsive canvas fit.

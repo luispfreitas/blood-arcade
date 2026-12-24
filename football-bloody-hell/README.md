@@ -44,6 +44,10 @@ screen: **Enter/SHOOT** = instant rematch, **P/Esc** = title. The touch **pause*
 and resumes; **START** and **SHOOT** confirm menus, rematch and skip half-time. START is only there
 when it does something: on the title, at half-time, on the result screen and while paused.
 
+If you switch to another window or tab during a match, it pauses by itself. After a goal or at half-time it
+pauses at the next kick-off, unless you are back by then. It stays paused until you resume it, and the game
+makes no sound while you are away.
+
 During a match played by touch, the game fills the screen and the rest of the page is out of the
 way. It comes back at full time, or as soon as you use a key or the mouse. **TOUCH PAD** under the
 game shows the pad always (ON), never (OFF) or on touch devices and narrow windows (AUTO).
@@ -73,6 +77,10 @@ game shows the pad always (ON), never (OFF) or on touch devices and narrow windo
 - Earn **Haemoglobin** for kicks, shots on target, tackles, saves, possession and goals. At a full
   meter press **RAGE** (or Enter) for ~6 seconds of **BLOODY HELL!**: crimson aura, faster legs,
   splattering **Blood Rockets**, an accelerating heartbeat and a very loud commentator.
+- **You will know when it is ready.** Three rising notes sound once, and a golden ring of fangs lies at the feet
+  of the player you control until you use it.
+- **The last ten seconds of each half** count down in fangs under the score, while the band speeds up, the heart
+  pounds and a clock ticks. In a second half that can still turn, it ticks twice as fast for the last five.
 - **Blood Bags** spawn on the pitch; grab one to top up the meter.
 - The Heart ball beats faster as it nears goal. The crowd is hungry. Please clap.
 
@@ -91,15 +99,16 @@ game shows the pad always (ON), never (OFF) or on touch devices and narrow windo
   scorers' fans. In sudden death a huge, faint Blood Moon shines on the grass.
 - Aimed shots: up or down picks a corner, charge decides how close to the post.
 - Computer players show a slide coming, so it can be dodged.
+- A full meter shows at your player's feet, not only at the top of the screen.
 - Audio synthesized entirely in Blood at 32,768 Hz stereo: an eight-bar tune for harpsichord, bass
-  and organ in time with the heartbeat, kicks, bites and thuds off the boards panned to where they
-  happen, whistle, a crowd that is silent until it has something to roar about, goal and power-up
-  stingers, a victory tune, a darker sting when the CPU scores or wins, UI blips; AudioWorklet playback with a
-  ScriptProcessor fallback.
+  and organ in time with the heartbeat, faster in the last ten seconds of a half, kicks, bites and thuds off
+  the boards panned to where they happen, whistle, a call when your meter is full, a crowd that is silent
+  until it has something to roar about, goal and power-up stingers, a victory tune, a darker sting when the CPU
+  scores or wins, UI blips; AudioWorklet playback with a ScriptProcessor fallback.
 - Touch controls beside or below the picture, whichever leaves it larger, and over the pitch only
   where there is no room for either; then they stay off the goals and the meters.
 - Even motion at any display rate: the shell spreads the 60 steps a second evenly over the frames.
-- Keyboard controls, mute, pause, CSS scanlines.
+- Keyboard controls, mute, pause, CSS scanlines. Pauses and goes quiet by itself when you leave.
 - Follows the system "reduce motion" setting, live: no screen shake, flashes, blinking or pulsing.
 - Local storage keys `lf_arcade_football_bloody_hell_*` for win streak, best streak, wins, matches,
   last difficulty and mute.
@@ -149,7 +158,7 @@ blood test
 
 ```sh
 node scripts/smoke.mjs          # ABI, 600+ ticks, determinism, sizes, timing
-node scripts/browser-test.mjs   # headless Chromium: zero errors, rendering, input, touch layout, screenshots
+node scripts/browser-test.mjs   # headless Chromium: zero errors, rendering, input, touch layout, leaving, screenshots
 node scripts/audio-test.mjs     # playback glitches under realistic display/device timing
 node scripts/pacing-test.mjs    # even steps per frame at the right speed, 30 to 240 Hz
 ```
@@ -171,23 +180,23 @@ reproduce them; step timing is hardware-dependent and reported, not asserted.
 
 | measurement | result |
 |---|---|
-| wasm artifact | `web/football-bloody-hell.wasm` — **158,825 bytes raw**, **60,092 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 59,668 bytes) |
+| wasm artifact | `web/football-bloody-hell.wasm` — **165,748 bytes raw**, **63,051 bytes gzip-9** (Node `zlib`; system `gzip -9 -n` reports 62,601 bytes) |
 | imports / exports | **0 imports**, 25 wasm exports (20 `fbh_*` + `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`) |
-| Blood state size | 5,020-byte flat fixed-size `State` behind a checked `std.hot` handle |
-| `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.20 ms, **avg 0.244–0.254 ms** across runs, p50 0.225–0.234 ms, p95 0.366–0.378 ms, max 1.8–1.9 ms, a stray pause in Node (≈4,000 fps equivalent; report-only) |
+| Blood state size | 5,028-byte flat fixed-size `State` behind a checked `std.hot` handle |
+| `fbh_step` time (Node 26, 900 ticks after 180 warm-up, sim+render+audio) | min 0.20 ms, **avg 0.240–0.252 ms** across runs, p50 0.237–0.238 ms, p95 0.272–0.409 ms, max 0.48–0.54 ms (≈4,000 fps equivalent; report-only) |
 | Browser step time reported by shell (`window.__fbh.stepTimeMs()`) | ~0.40–0.56 ms in headless Chromium |
-| startup | module compile ~0.28–0.32 ms, instantiate ~0.05 ms, alloc+create+reset ~0.09–0.16 ms in Node; page ready in headless Chromium within ~0.5 s |
+| startup | module compile ~0.28–0.36 ms, instantiate ~0.05–0.07 ms, alloc+create+reset ~0.09–0.16 ms in Node; page ready in headless Chromium within ~0.5 s |
 | audio cadence | 546 or 547 stereo frames every tick (32,768 Hz); 35/35 smoke checks including 541 consecutive 60-tick windows all summing to 32,768 frames within a reset epoch; muted ticks are all-zero with unchanged hashes and counts |
 | audio signal (smoke run) | nonzero on every scripted tick; peak ~20,800 of 32,767; loud peaks bend smoothly instead of clipping; mute verified byte-zero |
 | `blood check` / `blood lint` | ok / **0 findings** |
-| `blood test` (dev and `--release`) | **126 passed, 0 failed, 0 skipped** |
+| `blood test` (dev and `--release`) | **148 passed, 0 failed, 0 skipped** |
 | `scripts/smoke.mjs` | **35 passed, 0 failed, 0 warnings, 0 skipped** (zero imports, 600 scripted ticks, 900-tick determinism, scripted Practice goal reached, mute/reduced-motion/setter/pause/slice contracts, memory unchanged across 600 steps) |
-| `scripts/browser-test.mjs` | **80 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 112 total requests all same-origin (0 external) |
-| `scripts/audio-test.mjs` | **10 of 10 timing cases pass**: no glitches with ordinary display/device timing, latency about 40–72 ms |
+| `scripts/browser-test.mjs` | **104 passed, 0 failed, 0 warnings, 0 skipped**; 0 console errors/warnings, 0 page errors, 0 failed/non-2xx requests, 178 total requests all same-origin (0 external) |
+| `scripts/audio-test.mjs` | **12 of 12 timing cases pass**: no glitches with ordinary display/device timing or when the player leaves and comes back, latency about 40–72 ms |
 | `scripts/pacing-test.mjs` | **29 of 29 timing cases pass**: no uneven frames once settled (3 s at most) at 11 display rates from 30 to 240 Hz, with exact and 1 ms timers; game speed within 0.1% |
 | screenshots | full-page browser captures: `docs/screenshots/title.png`, `playing.png`, `paused.png`, `mobile.png`, `mobile-playing.png` from headless Chromium at 1360×900 and 390×844 touch contexts; direct 512×288 framebuffer captures: `frame-title.png`, `frame-play.png`, `frame-goal.png`, `frame-rage.png`, `frame-result.png`, `frame-halftime.png`, `frame-bloodmoon.png` from `node scripts/capture-frames.mjs` |
 
-The wasm raw size is a little over the brief's rough "≤150 KB" aim (about 60 KB over the wire gzipped)
+The wasm raw size is about 10% over the brief's rough "≤150 KB" aim (about 63 KB over the wire gzipped)
 with zero imports; no wasm-opt post-processing is applied, and `blood build --release` output is
 committed as-is.
 
@@ -303,7 +312,7 @@ the existing `public/shared.js` / `public/app.js` conventions.
 
 ## Tests and verification coverage
 
-- **Blood unit/integration tests (`game/game_tests.blood`, 126 tests, dev + release):** ABI
+- **Blood unit/integration tests (`game/game_tests.blood`, 148 tests, dev + release):** ABI
   constants, enum numbers and state size; reset/start-match/rematch determinism and seed
   sensitivity; mute hash-invariance and zero audio; 60-tick audio cadence / no clipping; tuning,
   shared beat, smooth loud peaks and spare voices; sounds pan to the side they happen on, hits and the
@@ -340,7 +349,12 @@ the existing `public/shared.js` / `public/app.js` conventions.
   the Heart to a better placed human, covers the way to goal, runs where a pass can reach it, and in a 2P
   match sees the other side's moves no sooner than theirs sees ours; fast shots leave an unbroken trail; both keepers dive both ways;
   against the CPU the human's keeper stops whatever its dive covers, no more, and most shots but not all;
-  reduced motion holds every screen still, drops the shake and flashes, and changes nothing but the picture.
+  reduced motion holds every screen still, drops the shake and flashes, and changes nothing but the picture;
+  a full meter calls once for each filling, only for people, in tune, and waits for a fanfare, whistle or shot;
+  its mark is at the player each person controls and at nobody else, and lies under the Heart, the players and the
+  goals; the countdown and the ticking run for the last 600 ticks of play in both halves, never in sudden death,
+  cover no score, meter or pitch and rest while the clock stands still; neither adds a steady noise or changes
+  the match.
 - **`scripts/smoke.mjs`:** independent Node ABI harness. Verified all required exports, zero
   imports, ABI v1, handle lifecycle, slice-length safety (wrong frame length returns 0 and
   writes/advances nothing), 600 scripted ticks with getter/flag/score invariants, 546/547 audio
@@ -351,7 +365,8 @@ the existing `public/shared.js` / `public/app.js` conventions.
   retained after the celebration), and report-only performance.
 - **`scripts/audio-test.mjs`:** plays a pure tone through `web/audio-fifo.js` with simulated display
   jitter, stalls, clock drift and device block sizes, and counts clicks, gaps and dips. The frames go
-  through the page's own `web/frame-pacer.js`.
+  through the page's own `web/frame-pacer.js`. When the player leaves the window or hides the tab again
+  and again, the sound must stop and start without a click and lag no more afterwards.
 - **`scripts/pacing-test.mjs`:** runs `web/frame-pacer.js` on the frame times of 11 display rates from
   30 to 240 Hz, with 0.05 ms jitter and with a timer rounded to 1 ms, each from 25 starting moments.
   Checks that the steps per frame are even and the speed is right, that a display that changes rate
@@ -366,7 +381,12 @@ the existing `public/shared.js` / `public/app.js` conventions.
   controls visible without scrolling and at least 44 px, START and the page hidden, the picture as
   large as it should be, and no goal, meter or (where there is room) pitch covered. Real touches
   drive the d-pad through all eight directions, between the arrows, off its edge, together with
-  SHOOT, in quick taps, and through cancel, blur, page hide and rotation.
+  SHOOT, in quick taps, and through cancel, blur, page hide and rotation. Leaving is tested in every
+  phase with real focus changes and a really hidden tab, mostly one tick at a time: the match pauses once,
+  also when the player presses P or Esc in the same moment, coming back does not resume it, and Enter does.
+  What reaches the speakers is silent meanwhile, and mute stays as it was. The page's own controls, full
+  screen and turning the phone do not pause, nor does a match played by touch in an iframe that never had
+  the focus. Page hide, a touch page's hidden tab and keys that arrive just after leaving are sent by hand.
 - **Independent adversarial verification (DeepSeek Flash Max agents, scratch only, no repo
   edits):** a design/ABI review before implementation; a technical verifier that ran 239 custom
   ABI checks, 104,000 ABI fuzz ticks (all phases, goals, rematches, pause, mute, rage), 200,000
@@ -412,17 +432,20 @@ the existing `public/shared.js` / `public/app.js` conventions.
 - **Idle 2P:** in a 2P match, both active outfield players are human; if both sit idle the AI
   teammates/keepers do not take over, so a 0–0 can drift into an untimed golden goal. In 1P the
   active player is human and the rest is AI. Golden goal itself has no time cap by design.
-- **The crowd has not been judged by ear yet.** A player found the rest of the sound fine but its steady
-  murmur irritating: it growled. It is now silent until something happens and has a new, smoother roar, checked by
-  measurement only. The sound as a whole is checked by measurement (tuning, glitches, levels, stereo
+- **The newest sounds have not been judged by ear yet:** the crowd, the call of a full meter and the last ten
+  seconds of a half. A player found the rest of the sound fine but the crowd's steady murmur irritating: it
+  growled. The crowd is now silent until something happens and has a new, smoother roar. These three, like the
+  sound as a whole, are checked by measurement (tuning, glitches, levels, stereo
   sides, small-speaker range, growl) and in headless Chromium, and not on mobile
   Safari/Firefox. Audio is retro chiptune-style synthesized tones/noise, not sampled
-  instruments; there is no volume slider beyond mute. Paused play keeps the heartbeat
-  (only mute guarantees zero samples), and `fbh_reset` restarts the 60-tick audio cadence.
+  instruments; there is no volume slider beyond mute. Paused play keeps the heartbeat while you are
+  at the game (only mute guarantees zero samples from the core), and `fbh_reset` restarts the 60-tick audio cadence.
 - **Browser coverage:** automated only in headless Chromium 159 on Linux. The repo browser test
   covers 1360×900 and emulated touch screens from a 360×203 embed to a 1024×768 tablet; scratch
   checks swept 336 more sizes and emulated notches, and compared the desktop page before and after
   the touch layout. Real phones, tablets, Firefox and Safari were not tested.
+- **Leaving on real devices:** the pause on leaving was tested in headless Chromium only, not on a phone or
+  in Firefox or Safari. An embed played by touch that never had the focus notices only when its tab is hidden.
 - **Small touch embeds:** an embed with no room beside or below the picture, such as 360×203, still
   has see-through controls over about 30% of the pitch. On an upright phone they fit below the
   picture once the embed is about 390 px tall.

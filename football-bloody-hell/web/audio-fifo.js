@@ -10,6 +10,8 @@
  *    to follow drift between the game clock and the device clock.
  *  - If it really does run dry it fades from the last sample instead of cutting off, then keeps a
  *    larger reserve from then on.
+ *  - Goes silent while `quiet` is set, with a short fade each way. Running dry is expected then (a hidden
+ *    tab makes no sound to queue), so it does not add to the reserve, which would delay the sound for good.
  *  - Resamples with cubic interpolation when the device rate differs from the game's.
  */
 
@@ -36,7 +38,8 @@ export class AudioFifo {
     this.trim = 0;
     this.lowest = Infinity;
     this.windowLeft = WINDOW;
-    this.fadeIn = 0;
+    this.quiet = false; // set by the page while the player is away
+    this.level = 1; // volume; moves to 0 or 1 over FADE frames
     this.jumpFrom = 0; // where the old position was while crossfading after a jump
     this.jumpLeft = 0;
     this.lastL = 0;
@@ -57,7 +60,7 @@ export class AudioFifo {
       if (this.write - this.read < start) return;
       this.playing = true;
       this.read = this.write - start;
-      this.fadeIn = FADE;
+      this.level = 0;
       this.restartWindow();
     } else if (this.write - this.read > MAX_FILL) {
       this.jumpFrom = this.read;
@@ -88,19 +91,17 @@ export class AudioFifo {
           r += (this.sample(this.right, this.jumpFrom) - r) * old;
           this.jumpFrom += ratio;
         }
-        if (this.fadeIn > 0) {
-          const gain = 1 - this.fadeIn-- / FADE;
-          l *= gain;
-          r *= gain;
-        }
-        outL[i] = this.lastL = l;
-        outR[i] = this.lastR = r;
+        outL[i] = this.lastL = l * this.level;
+        outR[i] = this.lastR = r * this.level;
+        this.level = this.quiet ? Math.max(0, this.level - 1 / FADE) : Math.min(1, this.level + 1 / FADE);
         this.read += ratio;
       }
       if (i < n) {
         this.playing = false;
-        this.underruns++;
-        this.reserve = Math.min(this.reserve * 2, MAX_RESERVE);
+        if (!this.quiet) {
+          this.underruns++;
+          this.reserve = Math.min(this.reserve * 2, MAX_RESERVE);
+        }
       }
       this.steer(n);
     }

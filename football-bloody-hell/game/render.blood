@@ -1306,11 +1306,77 @@ priv fn draw_ball_light(mut frame: [u32], s: State, ox: i32, oy: i32) {
     draw_light(mut frame, x, y, 46, COL_BLOOD_A, s.glow_power(84))
 }
 
+/// The sign that a human's meter is full: a ring of fangs on the grass around the player they control. It lies
+/// under everything that moves, so it hides nothing, and opens round the Heart to keep its rim clear.
+priv fn draw_ready_mark(mut frame: [u32], s: State, team: u32, ox: i32, oy: i32) {
+    if !is_human_team(s, team) || s.blood[team] < BLOOD_MAX || !s.phase.in_match() { return }
+    let man = s.players[player_index(team, s.active[team])]
+    let x = man.x.to_i32() + ox
+    let y = man.y.to_i32() + oy + 7
+    let flare: Option<u32> = if s.reduced_motion { .None } else { ready_flare(s, team) }
+    if flare is .Some(t) {
+        draw_light(mut frame, x, y, 44, COL_AMBER, s.glow_power((READY_FLARE_TICKS - t) * 2))
+    }
+    let gap_x = s.ball.x.to_i32() + ox - x
+    let gap_y = s.ball.y.to_i32() + oy - y
+    if flare is .Some(t) { draw_wave(mut frame, x, y, 20 + t.to_i32(), gap_x, gap_y) }
+    let color = if flare is .Some(_) { COL_GOLD } else { COL_AMBER }
+    for dy in -12i32..=13 {
+        for dx in -22i32..=22 {
+            if in_disc(dx, dy, gap_x, gap_y, 9) { continue }
+            if in_fang_ring(dx, dy) {
+                put_px(mut frame, x + dx, y + dy, color)
+            } else if in_fang_ring(dx - 1, dy) || in_fang_ring(dx + 1, dy) || in_fang_ring(dx, dy - 1) || in_fang_ring(dx, dy + 1) {
+                put_px(mut frame, x + dx, y + dy, COL_BLACK)
+            }
+        }
+    }
+}
+
+/// Whether (dx, dy) from its middle is on the ring of fangs. On the grass it is less than half as deep as wide.
+priv fn in_fang_ring(dx: i32, dy: i32) -> bool {
+    let d2 = dx * dx + dy * dy * 5
+    let ax = dx.abs()
+    let ay = dy.abs()
+    let ring = d2 <= 256 && d2 > 180
+    let side_fang = ax >= 15 && ay * 2 <= 21 - ax
+    let corner_fang = ay >= 5 && ay <= 10 && (ax - 10).abs() * 2 <= 10 - ay
+    let front_fang = dy >= 7 && dy <= 12 && ax * 2 <= 12 - dy
+    ring || side_fang || corner_fang || front_fang
+}
+
+/// A ring on the grass, `r` pixels from its middle to either side, with a gap at (gap_x, gap_y) from there.
+priv fn draw_wave(mut frame: [u32], x: i32, y: i32, r: i32, gap_x: i32, gap_y: i32) {
+    for dy in -r / 2..=r / 2 {
+        for dx in -r..=r {
+            let d2 = dx * dx + dy * dy * 5
+            if d2 <= r * r && d2 > (r - 2) * (r - 2) && !in_disc(dx, dy, gap_x, gap_y, 9) {
+                put_px(mut frame, x + dx, y + dy, COL_AMBER)
+            }
+        }
+    }
+}
+
+/// Ticks since the flare of a full meter began: with the call, and again at a kick-off for a meter that is still
+/// unspent.
+priv fn ready_flare(s: State, team: u32) -> Option<u32> {
+    let step = s.ready[team]
+    let t = if step == READY_STEPS && s.phase is .Kickoff {
+        s.step_in_phase
+    } else if step > 0 && step < READY_STEPS {
+        step * 8 - std.num.min(s.music_timer, 8)
+    } else {
+        return .None
+    }
+    if t < READY_FLARE_TICKS { .Some(t) } else { .None }
+}
+
 priv fn draw_world(mut frame: [u32], s: State, ox: i32, oy: i32) {
     draw_stands(mut frame, s)
     draw_pitch(mut frame, s, ox, oy)
     draw_stains(mut frame, s, ox, oy)
     draw_lights(mut frame, s, ox, oy)
+    for team in 0u32..2 { draw_ready_mark(mut frame, s, team, ox, oy) }
     draw_goal(mut frame, s, ox, oy, true)
     draw_goal(mut frame, s, ox, oy, false)
     draw_trail(mut frame, s, ox, oy)
@@ -1368,6 +1434,27 @@ priv fn draw_meter(mut frame: [u32], s: State, team: u32) {
     }
 }
 
+/// The clock in the last ten seconds of a half: the seconds left in large figures, between two rows of fangs that
+/// each lose one a second. It lights up as the count changes, and burns brighter when the match can still turn.
+priv fn draw_countdown(mut frame: [u32], s: State, left: u32) {
+    let since = if s.reduced_motion || !(s.phase is .Play) { 59 } else { s.clock % 60 }
+    let plate = if since < 8 {
+        COL_BLOOD_BRIGHT
+    } else if since < 16 || is_decisive(s) {
+        COL_CRIMSON
+    } else {
+        COL_CRIMSON_DARK
+    }
+    fill_rect(mut frame, 182, 19, 148, 16, plate)
+    for i in 0..left {
+        let out = i.to_i32() * 5
+        fill_fang_down(mut frame, 231 - out, 21, 4, 12, COL_BONE)
+        fill_fang_down(mut frame, 277 + out, 21, 4, 12, COL_BONE)
+    }
+    let x = if left >= 10 { 245 } else { 251 }
+    let _ = draw_u32(mut frame, x, 20, left, if since < 8 { COL_WHITE } else { COL_GOLD }, 2)
+}
+
 priv fn draw_hud(mut frame: [u32], s: State) {
     fill_rect(mut frame, 0, 0, 512, 36, COL_PANEL)
     fill_rect(mut frame, 0, 0, 512, 2, COL_DEEP)
@@ -1382,6 +1469,10 @@ priv fn draw_hud(mut frame: [u32], s: State) {
     fill_circle(mut frame, 340, 18, 2, COL_PANEL_EDGE)
     // score + clock
     draw_score(mut frame, 256, 3, s.score, if s.golden { COL_GOLD } else { COL_BONE }, 2)
+    if last_seconds(s) is .Some(left) {
+        draw_countdown(mut frame, s, left)
+        return
+    }
     let clock_lit = s.phase is .Paused && blink(s.decor_tick(), 12)
     draw_clock_c(mut frame, s, 256, 22, if clock_lit { COL_GOLD } else { COL_BONE_DIM })
 }

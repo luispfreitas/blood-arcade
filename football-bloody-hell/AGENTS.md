@@ -10,7 +10,7 @@ procedural in Blood.
 
 - `game/` — Blood core: `main.blood` (ABI v1 exports), `sim.blood` (fixed-step 60 Hz
   simulation), `render.blood` (framebuffer), `audio.blood` (32768 Hz stereo synth),
-  `types.blood`, `package.blood`, and `game_tests.blood` (126 Blood tests: `test "..." { ... }`,
+  `types.blood`, `package.blood`, and `game_tests.blood` (148 Blood tests: `test "..." { ... }`,
   run with `blood test`).
 - `web/` — static shell: `index.html`, `app.js`, `style.css`, `audio-worklet.js`,
   `audio-fifo.js` (jitter buffer shared by the worklet and the ScriptProcessor fallback),
@@ -88,7 +88,9 @@ node scripts/pacing-test.mjs          # even steps per frame at the right speed,
   checks that `prefers-reduced-motion` reaches the core on load and live. The `layout.*` checks measure
   the page in play on the `TOUCH_SCREENS` sizes (controls on screen and >= 44 px, nothing over goals or
   meters, picture size, page away) and what brings it back; the `dpad.*` checks steer with real CDP
-  touches and read the mask per tick. It saves
+  touches and read the mask per tick. The `leave.*` checks move the real focus to a second page and hide a real
+  tab, most of them on frames the test hands out one by one (`handDrivenFrames`), and listen to what reaches the
+  speakers. It saves
   screenshots into `docs/screenshots/` even on failures. On a partial/stub wasm ABI the strict
   real-game transition/mute/Numpad5/touch-start checks are skipped with an explicit note
   (derived from missing wasm exports, not stub quirks). Timing is not asserted (no flaky
@@ -121,6 +123,10 @@ node scripts/pacing-test.mjs          # even steps per frame at the right speed,
 - **Sound never affects play:** effects must not draw on `s.rng`. A state field that only sound uses still
   goes into the state hash (`ball.boards_quiet`, for example).
 - **No steady background noise:** the crowd is silent between swells (a player found its old murmur growled).
+- **A full meter calls once:** `ready_call` speaks to people only, once per filling, and waits until no fanfare,
+  whistle, roar or shot covers it. Its mark is drawn on the grass, under players and goals, with a gap round the Heart.
+- **The last ten seconds** come from `last_seconds` for both the picture and the sound. Every sound in them is short
+  and on the music's own steps, so changing the tempo keeps them in time.
 - **Seeing the Heart comes first:** `draw_match_screen` draws it after the players, splatter and rage tint. Keep
   its bone rim at 4.5:1 or better against the turf (a test checks both ends, the middle and the moon).
 - **New player poses** go in `draw_pose` and draw through its `Pen`; Vampire FC's rim and the white hit flash
@@ -137,6 +143,9 @@ node scripts/pacing-test.mjs          # even steps per frame at the right speed,
 - **Touch:** the d-pad is one control: its arrows are pictures, and the angle from its centre picks
   one of eight directions. Controls never cover a goal or a meter in play, and START shows only where it
   does something. The desktop page (no pad) must not change when the touch layout does.
+- **Leaving pauses:** `leave`, `comeBack` and `withPauseDue` in `app.js` decide per tick, from the phase the core is in.
+  Never send PAUSE from an event handler: it resumes a paused match and leaves the result screen. React to losing the
+  focus, not to being without it. Silence while away is `AudioFifo.quiet`, never the mute setting.
 - **Frame pacing:** steps per display frame come only from `web/frame-pacer.js`. It may run the game at
   most 0.2% off real time, because `audio-fifo.js` has to follow; run both timing tests after a change.
 - Audio cadence: 546/547 frames every tick; any 60 consecutive ticks within a reset epoch sum to

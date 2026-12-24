@@ -83,6 +83,13 @@ priv const VICTORY_CHORDS: [u32; 8] = [99, 99, 8, 8, 9, 3, 8, 8]
 priv const VICTORY_START: u32 = 144
 priv const VICTORY_END: u32 = 176
 
+/// Notes in the call that says a meter is full, one per step, and how many steps the flare on the grass lasts.
+priv const READY_NOTES: u32 = 3
+priv const READY_STEPS: u32 = 5
+priv const READY_FLARE_TICKS: u32 = 32
+/// The crowd level that would drown the call.
+priv const READY_CROWD_MAX: i32 = 1400
+
 // Stingers, eight notes each: goal, rage, blood bag, Blood Moon, goal conceded, match lost.
 priv const STINGERS: [u32; 48] = [
     69, 73, 76, 81, 76, 81, 85, 88,
@@ -387,11 +394,13 @@ priv fn audio_tick(mut s: State) {
     let raging = s.is_raging()
     let near_goal = s.phase.is_live()
         && std.num.min((s.ball.x - PITCH_L).abs(), (s.ball.x - PITCH_R).abs()) < 90.0
+    // The clock stands still outside play, and then the music relaxes.
+    let countdown: Option<u32> = if s.phase is .Play { last_seconds(s) } else { .None }
     crowd_tick(mut s)
     tick_down(mut s.music_timer)
     if s.music_timer > 0 { return }
-    // Sixteenth notes: 112 beats per minute, 150 during BLOODY HELL!
-    s.music_timer = if raging { 6 } else { 8 }
+    // Sixteenth notes: 112 beats per minute, 129 in the last ten seconds of a half, 150 during BLOODY HELL!
+    s.music_timer = if raging { 6 } else if countdown is .Some(_) { 7 } else { 8 }
     s.music_step += 1
     if s.phase is .Title | .Kickoff | .Play | .GoldenGoal {
         // Leaving the result screen cuts the victory tune short.
@@ -405,7 +414,12 @@ priv fn audio_tick(mut s: State) {
         s.music_step %= BAR_STEPS
         hush_organ(mut s)
     }
-    heartbeat(mut s, raging || near_goal)
+    ready_call(mut s)
+    if countdown is .Some(seconds) {
+        closing_beat(mut s, seconds)
+    } else {
+        heartbeat(mut s, raging || near_goal)
+    }
 }
 
 /// Lets a swell rise and die away. The crowd is silent between swells: steady noise gets tiring over a match,
@@ -426,6 +440,64 @@ priv fn heartbeat(mut s: State, tense: bool) {
     } else if step == (if tense { 1 } else { 2 }) {
         voice_add(mut s, .Thump, Voice { len: 5000, amp: 3000, f0: hz(110), f1: hz(49) })
     }
+}
+
+/// The last ten seconds of a half: a racing heart that beats harder and higher as they run out, and a clock
+/// ticking between its beats. The clock doubles for the last five when the match can still turn.
+priv fn closing_beat(mut s: State, seconds: u32) {
+    let push = (10 - seconds).to_i32()
+    let step = s.music_step % 4
+    if step == 0 {
+        let lift = push.to_u32() * 4
+        voice_add(mut s, .Thump, Voice { len: 6200, amp: 4900 + push * 140, f0: hz(140 + lift), f1: hz(55) })
+    } else if step == 1 {
+        voice_add(mut s, .Thump, Voice { len: 5000, amp: 3200 + push * 90, f0: hz(110), f1: hz(49) })
+    }
+    if step == 2 {
+        clock_tick(mut s, 3200 + push * 80)
+    } else if step == 0 && seconds <= 5 && is_decisive(s) {
+        clock_tick(mut s, 2200)
+    }
+}
+
+/// One dry tick of a clock: tick on the left, then tock, lower, on the right a beat later.
+priv fn clock_tick(mut s: State, amp: i32) {
+    let is_tock = s.music_step % 8 >= 4
+    let f0 = hz(if is_tock { 1700 } else { 2200 })
+    let pan: i32 = if is_tock { 2 } else { -2 }
+    voice_add(mut s, .Thump, Voice { len: 900, amp, f0, f1: f0 / 4 * 3, pan })
+}
+
+/// Tells each human once that their meter is full: three rising notes of the chord being played, from where
+/// their player is. The call waits until it can be heard, and starts over if the match stops it.
+priv fn ready_call(mut s: State) {
+    for team in 0u32..2 {
+        let step = s.ready[team]
+        if !is_human_team(s, team) || s.blood[team] < BLOOD_MAX {
+            s.ready[team] = 0
+        } else if step >= READY_NOTES {
+            s.ready[team] = std.num.min(step + 1, READY_STEPS)
+        } else if !(s.phase is .Kickoff | .Play | .GoldenGoal) || (step == 0 && is_busy(s)) {
+            s.ready[team] = 0
+        } else {
+            let man = s.players[player_index(team, s.active[team])]
+            let f0 = note(CHORDS[s.music_step / BAR_STEPS * 3 + step] + 24)
+            let pan = pan_x(man.x) / 2
+            let is_last = step + 1 == READY_NOTES
+            voice_add(mut s, .Pluck, Voice { len: if is_last { 16000 } else { 7000 }, amp: 3000, f0, pan })
+            voice_add(mut s, .Organ, Voice { len: if is_last { 14000 } else { 5400 }, amp: 1500, f0: f0 / 2, pan })
+            s.ready[team] = step + 1
+        }
+    }
+}
+
+/// Whether something else has the player's ear: a fanfare, a whistle, a roar, or a Heart flying at goal that
+/// may bring one.
+priv fn is_busy(s: State) -> bool {
+    for v in s.voices {
+        if v.kind is .Some(.Stinger) | .Some(.Whistle) { return true }
+    }
+    s.crowd_amp > READY_CROWD_MAX || (s.ball.owner is .None && len_xy(s.ball.vx, s.ball.vy) > DIVE_MIN_SHOT)
 }
 
 /// Harpsichord and bass throughout; organ on the title; melody on the title and during BLOODY HELL!
