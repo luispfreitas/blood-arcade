@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Hell &amp; High Water</title>
+  <meta name="description" content="Fly a water-bomber helicopter over a burning night valley where every pixel of fire and water is simulated. Written in Blood.">
+  <meta name="theme-color" content="#0a0a18">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%230a0a18' d='M0 0h8v8H0z'/%3E%3Cpath fill='%23ff8a30' d='M3 1h1v1h1v1h1v2H2V3h1z'/%3E%3Cpath fill='%235ab4ff' d='M1 5h6v2H1z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1><span class="hell">Hell</span> &amp; <span class="water">High Water</span></h1>
+      <p>Bring the lake to the fire until the rain comes.</p>
+    </div>
+    <div class="tools">
+      <span id="best" role="status"></span>
+      <button id="pause" type="button">Pause</button>
+      <button id="sound" type="button">Sound on</button>
+    </div>
+  </header>
+
+  <main id="stage">
+    <div id="screen">
+      <canvas id="game" width="512" height="288" role="img" aria-label="Hell &amp; High Water: a burning valley at night and a helicopter with a bucket">Your browser cannot show this game.</canvas>
+      <p id="note" role="alert">Loading the valley…</p>
+    </div>
+    <div id="touch">
+      <div id="dpad" role="group" aria-label="Fly">
+        <span data-way="UP">▲</span><span data-way="LEFT">◀</span><span data-way="RIGHT">▶</span><span data-way="DOWN">▼</span>
+      </div>
+      <button id="touch-pause" type="button" aria-label="Pause" tabindex="-1">II</button>
+      <button id="drop" type="button" aria-label="Drop water, or choose" tabindex="-1">DROP</button>
+    </div>
+  </main>
+
+  <footer>
+    <p><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly and choose <kbd>Space</kbd> drop water, start <kbd>P</kbd> or <kbd>Esc</kbd> pause <kbd>M</kbd> sound</p>
+    <p>Hang the bucket in the lake to fill it. Save the forest, nine houses and eighteen people. After three minutes it rains.</p>
+    <p id="pads" role="status"></p>
+  </footer>
+
+  <noscript><p>This game needs JavaScript to load its WebAssembly file.</p></noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
