@@ -1,0 +1,87 @@
+/// How to play, by playing: three small floors with Grubb, and one thing to do on each.
+namespace blood_count
+
+priv const LESSONS: u32 = 3
+
+/// What Grubb says, by step: when it starts, once a thrall is picked, and after the wrong kind of move.
+priv const TEACHING: [[str; 3]; 4] = [
+    [
+        "Evening. The red one is you. Press it.",
+        "Gold rings are next door. Press one: you stay here and appear there.",
+        "That was two squares away. A ring this time, right next door.",
+    ],
+    [
+        "See? One became two. That is a split. Now pick one and go further.",
+        "Diamonds are two squares away. Press one: you jump.",
+        "That was next door again. Take a diamond, two squares away.",
+    ],
+    [
+        "A jump leaves a hole. Nobody new. Now the good part: land beside my lot.",
+        "The number says how many of mine you will turn. Press one.",
+        "Closer. You have to touch them.",
+    ],
+    [
+        "They are yours now. Most thralls on a full floor wins. That is all of it.",
+        "",
+        "",
+    ],
+]
+
+priv fn start_lesson(mut s: State) {
+    s.foe = 0
+    show(mut s, .Match)
+    s.practice = true
+    s.page = 0
+    s.mercy = 0
+    lesson_step(mut s, 1)
+}
+
+/// Sets the floor for a step.
+priv fn lesson_step(mut s: State, step: u32) {
+    s.lesson = step
+    s.erred = false
+    let (ours, theirs) = match step {
+        1 => (bit(24), 0u64),
+        2 => (s.m.side[0], 0u64),
+        3 => (bit(36) | bit(37), bit(17) | bit(24) | bit(18)),
+        _ => (s.m.side[0], s.m.side[1]),
+    }
+    s.m = Match { side: [ours, theirs], room: ALL }
+    set_floor(mut s)
+    s.said = 0
+    enter(mut s, if step > LESSONS { .Last } else { .Yours })
+    feel(mut s, 0.3, 0.2)
+}
+
+/// A move of the lesson has landed: was it the right kind?
+priv fn lesson_goes_on(mut s: State) {
+    let is_right = match s.lesson {
+        1 => !s.step.is_jump(),
+        2 => s.step.is_jump(),
+        _ => s.m.turned != 0,
+    }
+    if is_right {
+        let next = s.lesson + 1
+        lesson_step(mut s, next)
+        hear(mut s, .Notice)
+    } else {
+        let again = s.lesson
+        // The second floor is whatever the first one left behind.
+        if again == 2 { s.m.side[0] = s.pages[s.page - 1].m.side[0] }
+        lesson_step(mut s, again)
+        s.erred = true
+        hear(mut s, .No)
+    }
+}
+
+/// The lesson's own last look: long enough to read it, or until the player presses something.
+priv fn lesson_ends(mut s: State) {
+    if s.since < 40 || !(s.tapped || s.pressed & OK != 0 || s.since > 330) { return }
+    learn(mut s)
+    start_match(mut s, 0)
+}
+
+priv fn lesson_line(s: State) -> str {
+    let which = if s.picked is .Some(_) { 1 } else if s.erred { 2 } else { 0 }
+    TEACHING[s.lesson - 1][which].clone()
+}

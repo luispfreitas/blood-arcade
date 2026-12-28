@@ -1,0 +1,315 @@
+/// Pens: how anything gets into the picture. A pen knows the picture's width, where it may draw, and where and how
+/// large the thing it draws is. Shapes are flat colours with hard edges.
+namespace blood_count
+
+@derive(Copy)
+pub struct Pen {
+    wide: i32
+    // It draws from here up to here, and never outside.
+    x0: i32
+    y0: i32
+    x1: i32
+    y1: i32
+    /// Where a shape's own 0,0 is in the picture, and how many pixels one of its units takes.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    k: f32 = 1.0
+    /// When it is not 0, only pixels of this colour are drawn over: shadows stay on what they fall on.
+    on: u32 = 0
+    /// The digit that a # in a text stands for.
+    digit: u32 = 3
+}
+
+/// A colour from its red, green and blue, as the canvas wants it.
+priv fn rgb(r: u32, g: u32, b: u32) -> u32 { r | g << 8 | b << 16 | 0xff000000 }
+
+/// `a` to `b` as `f` goes from 0 to 256.
+priv fn mix(a: u32, b: u32, f: u32) -> u32 {
+    let k = 256 - f
+    let r = ((a & 255) * k + (b & 255) * f) >> 8
+    let g = (((a >> 8) & 255) * k + ((b >> 8) & 255) * f) >> 8
+    let u = (((a >> 16) & 255) * k + ((b >> 16) & 255) * f) >> 8
+    rgb(r, g, u)
+}
+
+priv fn darker(c: u32, f: u32) -> u32 { mix(c, rgb(14, 6, 22), f) }
+
+priv fn lighter(c: u32, f: u32) -> u32 { mix(c, rgb(255, 250, 240), f) }
+
+pub fn Pen.at(p: Pen, x: f32, y: f32, k: f32) -> Pen { Pen { x: p.x + x * p.k, y: p.y + y * p.k, k: p.k * k, ..p } }
+
+pub fn Pen.only(p: Pen, on: u32) -> Pen { Pen { on, ..p } }
+
+/// The same pen kept inside a box of the picture.
+pub fn Pen.inside(p: Pen, x: i32, y: i32, w: i32, h: i32) -> Pen {
+    Pen {
+        x0: std.num.max(p.x0, x),
+        y0: std.num.max(p.y0, y),
+        x1: std.num.min(p.x1, x + w),
+        y1: std.num.min(p.y1, y + h),
+        ..p
+    }
+}
+
+/// One row of pixels from `from` up to, not including, `to`.
+@inline
+priv fn span(mut frame: [u32], p: Pen, y: i32, from: i32, to: i32, c: u32) {
+    if y < p.y0 || y >= p.y1 { return }
+    let a = std.num.max(from, p.x0)
+    let b = std.num.min(to, p.x1)
+    if a >= b { return }
+    let row = (y * p.wide).to_u64()
+    for i in (row + a.to_u64())..(row + b.to_u64()) {
+        if p.on == 0 || frame[i] == p.on { frame[i] = c }
+    }
+}
+
+/// The pixel whose middle comes first after a point.
+@inline
+priv fn edge(v: f32) -> i32 { (v + 0.5).floor().to_i32() }
+
+/// A box in whole pixels, for panels and everything that is not part of a face.
+pub fn Pen.box(p: Pen, mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32) {
+    for row in std.num.max(y, p.y0)..std.num.min(y + h, p.y1) { span(mut frame, p, row, x, x + w, c) }
+}
+
+/// A box with its corners cut by `r` pixels.
+pub fn Pen.plate(p: Pen, mut frame: [u32], x: i32, y: i32, w: i32, h: i32, r: i32, c: u32) {
+    for i in 0..h {
+        let off = std.num.min(i, h - 1 - i)
+        let cut = if off < r { r - off } else { 0 }
+        span(mut frame, p, y + i, x + cut, x + w - cut, c)
+    }
+}
+
+/// A plate with a rim of one pixel.
+pub fn Pen.panel(p: Pen, mut frame: [u32], x: i32, y: i32, w: i32, h: i32, fill: u32, rim: u32) {
+    p.plate(mut frame, x, y, w, h, 3, rim)
+    p.plate(mut frame, x + 1, y + 1, w - 2, h - 2, 2, fill)
+}
+
+/// A box in the pen's own units.
+pub fn Pen.box_at(p: Pen, mut frame: [u32], x: f32, y: f32, w: f32, h: f32, c: u32) {
+    p.shape(mut frame, [x, y, x + w, y, x + w, y + h, x, y + h], c)
+}
+
+/// The same with its corners off.
+pub fn Pen.plate_at(p: Pen, mut frame: [u32], x: f32, y: f32, w: f32, h: f32, c: u32) {
+    let r = h * 0.3
+    p.shape(mut frame, [x + r, y, x + w - r, y, x + w, y + r, x + w, y + h - r, x + w - r, y + h, x + r, y + h, x, y + h - r, x, y + r], c)
+}
+
+pub fn Pen.oval(p: Pen, mut frame: [u32], cx: f32, cy: f32, rx: f32, ry: f32, c: u32) {
+    let x = p.x + cx * p.k
+    let y = p.y + cy * p.k
+    let w = rx * p.k
+    let h = ry * p.k
+    if w <= 0.0 || h <= 0.0 { return }
+    for row in edge(y - h)..edge(y + h) {
+        let d = (row.to_f32() + 0.5 - y) / h
+        let left = 1.0 - d * d
+        if left <= 0.0 { continue }
+        let half = w * left.sqrt()
+        span(mut frame, p, row, edge(x - half), edge(x + half), c)
+    }
+}
+
+/// A shape from its corners: x and y of each in turn, at most 32 of them.
+pub fn Pen.shape(p: Pen, mut frame: [u32], corners: [f32], c: u32) {
+    let n = corners.len() / 2
+    let top: f32 = 100000.0
+    let bottom: f32 = -100000.0
+    for i in 0..n {
+        let y = p.y + corners[i * 2 + 1] * p.k
+        top = std.num.min(top, y)
+        bottom = std.num.max(bottom, y)
+    }
+    let from = std.num.max(edge(top), p.y0)
+    let to = std.num.min(edge(bottom), p.y1)
+    for row in from..to {
+        let y = row.to_f32() + 0.5
+        let cuts: [f32; 16] = [0.0; 16]
+        let found: u64 = 0
+        for i in 0..n {
+            let j = (i + 1) % n
+            let ay = p.y + corners[i * 2 + 1] * p.k
+            let by = p.y + corners[j * 2 + 1] * p.k
+            if (ay <= y) == (by <= y) || found >= 16 { continue }
+            let ax = p.x + corners[i * 2] * p.k
+            let bx = p.x + corners[j * 2] * p.k
+            let x = ax + (y - ay) * (bx - ax) / (by - ay)
+            // Kept in order, left to right.
+            let at = found
+            while at > 0 && cuts[at - 1] > x {
+                cuts[at] = cuts[at - 1]
+                at -= 1
+            }
+            cuts[at] = x
+            found += 1
+        }
+        let i: u64 = 0
+        while i + 1 < found {
+            span(mut frame, p, row, edge(cuts[i]), edge(cuts[i + 1]), c)
+            i += 2
+        }
+    }
+}
+
+/// A line as thick as `t`, with square ends.
+pub fn Pen.line(p: Pen, mut frame: [u32], ax: f32, ay: f32, bx: f32, by: f32, t: f32, c: u32) {
+    let dx = bx - ax
+    let dy = by - ay
+    let long = (dx * dx + dy * dy).sqrt()
+    if long < 0.01 { return }
+    let nx = -dy / long * t * 0.5
+    let ny = dx / long * t * 0.5
+    p.shape(mut frame, [ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, ax - nx, ay - ny], c)
+}
+
+/// A curve from a to b that bows by `bow` in the middle, downwards when it is positive.
+pub fn Pen.curve(p: Pen, mut frame: [u32], ax: f32, ay: f32, bx: f32, by: f32, bow: f32, t: f32, c: u32) {
+    let px = ax
+    let py = ay
+    for i in 1u32..=8 {
+        let f = i.to_f32() / 8.0
+        let x = ax + (bx - ax) * f
+        let y = ay + (by - ay) * f + bow * 4.0 * f * (1.0 - f)
+        p.line(mut frame, px, py, x, y, t, c)
+        px = x
+        py = y
+    }
+}
+
+/// Light on what is already there, brightest in the middle. `power` is out of 256.
+pub fn Pen.glow(p: Pen, mut frame: [u32], cx: i32, cy: i32, r: i32, c: u32, power: u32) {
+    for y in std.num.max(cy - r, p.y0)..std.num.min(cy + r + 1, p.y1) {
+        for x in std.num.max(cx - r, p.x0)..std.num.min(cx + r + 1, p.x1) {
+            let d = (x - cx) * (x - cx) + (y - cy) * (y - cy)
+            if d >= r * r { continue }
+            let f = ((r * r - d) * 256 / (r * r)).to_u32()
+            let i = (y * p.wide + x).to_u64()
+            frame[i] = mix(frame[i], c, (f * f >> 8) * power >> 8)
+        }
+    }
+}
+
+/// Tints a box: 0 leaves it alone, 256 is all `c`.
+pub fn Pen.tint(p: Pen, mut frame: [u32], x: i32, y: i32, w: i32, h: i32, c: u32, power: u32) {
+    for row in std.num.max(y, p.y0)..std.num.min(y + h, p.y1) {
+        for column in std.num.max(x, p.x0)..std.num.min(x + w, p.x1) {
+            let i = (row * p.wide + column).to_u64()
+            frame[i] = mix(frame[i], c, power)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Words
+// ---------------------------------------------------------------------------
+
+priv fn letter(ch: u8) -> u64 { if ch < 32 || ch > 126 { 0 } else { (ch - 32).to_u64() } }
+
+priv const HASH: u64 = 3
+
+/// How wide a text is, without the gap after it.
+priv fn width(s: str, size: i32) -> i32 { width_of(s, 0, s.len(), size) }
+
+priv fn width_of(s: str, from: u64, to: u64, size: i32) -> i32 {
+    let w: i32 = 0
+    for i in from..to { w += LETTER_WIDTHS[letter(s.byte(i))].to_i32() + 1 }
+    std.num.max(w - 1, 0) * size
+}
+
+/// Part of a text, from its left end. Returns where the next letter would go.
+priv fn write_part(mut frame: [u32], p: Pen, x: i32, y: i32, s: str, from: u64, to: u64, size: i32, c: u32) -> i32 {
+    let at = x
+    for i in from..to {
+        let k = letter(s.byte(i))
+        if k == HASH { k = (16 + p.digit).to_u64() }
+        let dots = LETTERS[k]
+        let n: i32 = 0
+        while dots != 0 {
+            if dots & 1 != 0 { p.box(mut frame, at + n % 7 * size, y + n / 7 * size, size, size, c) }
+            dots >>= 1
+            n += 1
+        }
+        at += (LETTER_WIDTHS[k].to_i32() + 1) * size
+    }
+    at
+}
+
+priv fn write(mut frame: [u32], p: Pen, x: i32, y: i32, s: str, size: i32, c: u32) -> i32 {
+    write_part(mut frame, p, x, y, s, 0, s.len(), size, c)
+}
+
+priv fn write_mid(mut frame: [u32], p: Pen, x: i32, y: i32, s: str, size: i32, c: u32) {
+    let _ = write(mut frame, p, x - width(s, size) / 2, y, s, size, c)
+}
+
+priv fn write_right(mut frame: [u32], p: Pen, x: i32, y: i32, s: str, size: i32, c: u32) {
+    let _ = write(mut frame, p, x - width(s, size), y, s, size, c)
+}
+
+/// Words in lines no wider than `w`, `leading` pixels apart, up to the letter `shown`. Returns how many lines it took.
+priv fn write_lines(mut frame: [u32], p: Pen, x: i32, y: i32, w: i32, leading: i32, s: str, shown: u64, size: i32, c: u32) -> i32 {
+    let from: u64 = 0
+    let lines: i32 = 0
+    while from < s.len() {
+        // As many words as fit. A word wider than the line gets a line of its own.
+        let to = s.len()
+        let i = from
+        let last: u64 = 0
+        while i <= s.len() {
+            if i == s.len() || s.byte(i) == ' ' {
+                if width_of(s, from, i, size) > w && last > 0 {
+                    to = last
+                    break
+                }
+                last = i
+            }
+            i += 1
+        }
+        let until = std.num.min(to, shown)
+        if from < until { let _ = write_part(mut frame, p, x, y + lines * leading, s, from, until, size, c) }
+        lines += 1
+        from = to + 1
+    }
+    lines
+}
+
+/// A whole number, from its left end. Returns where the next letter would go.
+priv fn write_number(mut frame: [u32], p: Pen, x: i32, y: i32, n: i32, size: i32, c: u32) -> i32 {
+    let at = x
+    if n < 0 { at = write(mut frame, p, at, y, "-", size, c) }
+    let left = n.abs().to_u32()
+    let power: u32 = 1
+    while left / power >= 10 { power *= 10 }
+    while power > 0 {
+        let k = (left / power % 10 + 16).to_u64()
+        let dots = LETTERS[k]
+        let i: i32 = 0
+        while dots != 0 {
+            if dots & 1 != 0 { p.box(mut frame, at + i % 7 * size, y + i / 7 * size, size, size, c) }
+            dots >>= 1
+            i += 1
+        }
+        at += (LETTER_WIDTHS[k].to_i32() + 1) * size
+        power /= 10
+    }
+    at
+}
+
+priv fn number_width(n: i32, size: i32) -> i32 {
+    let w: i32 = if n < 0 { 4 } else { 0 }
+    let left = n.abs().to_u32()
+    loop {
+        w += LETTER_WIDTHS[left % 10 + 16].to_i32() + 1
+        left /= 10
+        if left == 0 { break }
+    }
+    (w - 1) * size
+}
+
+priv fn write_number_mid(mut frame: [u32], p: Pen, x: i32, y: i32, n: i32, size: i32, c: u32) {
+    let _ = write_number(mut frame, p, x - number_width(n, size) / 2, y, n, size, c)
+}

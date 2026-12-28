@@ -1,0 +1,482 @@
+/// How an opponent thinks: a search with a weight for each thing it cares about, and one habit that gets in its way.
+/// The search stops after a number of positions and goes on from there in the next tick, so the same position and
+/// the same mind always give the same move, on any computer.
+namespace blood_count
+
+/// What a win is worth, on top of the thralls it leaves.
+priv const WIN: i32 = 100000
+priv const FAR_OFF: i32 = 10000000
+/// What one thrall is worth. The other weights are in the same unit.
+priv const THRALL: i32 = 100
+/// The deepest any mind looks, and the length of the arrays that hold a line of play.
+priv const DEEPEST: u32 = 12
+/// More moves than any position on 49 squares has.
+priv const MOST_MOVES: u32 = 448
+/// The last moves of a line are searched in one go. More would make a tick's work too uneven.
+priv const IN_ONE_GO: u32 = 2
+
+/// The one thing about a mind that a player can learn to use.
+@derive(Copy, Eq)
+pub enum Habit {
+    None
+    /// Splits, and jumps only when nothing else is left.
+    Grounded
+    /// Makes your last move in the mirror.
+    Mirror
+    /// Does not see the two columns on the left.
+    OneEyed
+    /// Never splits while a jump can turn someone.
+    Leaper
+    /// Looks less far with every move, until a loss is loud enough to wake it.
+    Drowsy
+    /// Must answer whoever has just turned its thralls, and looks less far when it lost more than one.
+    Grudge
+    /// Stops thinking and grabs what it can when it trails.
+    Proud
+}
+
+priv const HABITS: [Habit; 8] = [.None, .Grounded, .Mirror, .OneEyed, .Leaper, .Drowsy, .Grudge, .Proud]
+
+@derive(Copy)
+pub struct Mind {
+    habit: Habit = .None
+    /// How many moves ahead it looks.
+    depth: u32 = 1
+    /// Positions it looks at in a tick at first. The longer it takes, the faster it goes.
+    pace: u32 = 1
+    /// What a thrall along the wall is worth on top.
+    rim: i32 = 0
+    /// What it costs to have a thrall beside an empty square, where it can be turned.
+    open: i32 = 0
+    /// How far off its judgement can be. Only made-up players have this.
+    noise: i32 = 0
+}
+
+/// What a mind has to go on.
+@derive(Copy)
+pub struct Scene {
+    sides: Sides
+    room: u64
+    /// The other side's last move, and which thralls it turned.
+    last: Option<Move> = .None
+    turned: u64 = 0
+    /// Moves since the start, or since something woke a drowsy mind.
+    awake: u32 = 0
+    seed: u32 = 1
+}
+
+/// One move of the line being looked at: what is left to try, and the best so far.
+@derive(Copy)
+priv struct Ply {
+    own: u64 = 0
+    foe: u64 = 0
+    /// Squares to split to that are left. Those that turn someone come first.
+    splits: u64 = 0
+    /// Thralls whose jumps are left, the thrall whose turn it is, and its jumps.
+    froms: u64 = 0
+    from: u64 = 0
+    jumps: u64 = 0
+    /// Whether this pass over the moves is the one for those that turn someone.
+    is_hot: bool = true
+    any: bool = false
+    passed: bool = false
+    alpha: i32 = 0
+    beta: i32 = 0
+    best: i32 = 0
+}
+
+@derive(Copy)
+pub struct Idea { step: Move = Move {}, value: i32 = 0 }
+
+/// A mind at work. `ideas` are the moves it can make, best first as far as it has looked.
+pub struct Think {
+    mind: Mind = Mind {}
+    scene: Scene = Scene { sides: Sides {}, room: 0 }
+    ideas: [Idea; 448] = [Idea {}; 448]
+    count: u32 = 0
+    /// How deep this round looks, and how deep the last one will.
+    depth: u32 = 1
+    last_depth: u32 = 1
+    /// The idea being looked at.
+    at: u32 = 0
+    alpha: i32 = 0
+    plies: [Ply; 12] = [Ply {}; 12]
+    /// How many plies of `plies` are in use.
+    ply: u32 = 0
+    /// Positions seen so far, and the rounds behind them.
+    seen: u32 = 0
+    done: bool = true
+    rng: u32 = 1
+}
+
+@overflow(wrap)
+priv fn rng_step(x: u32) -> u32 {
+    let a = if x == 0 { 0x9e3779b9 } else { x }
+    let b = a ^ (a << 13)
+    let c = b ^ (b >> 17)
+    c ^ (c << 5)
+}
+
+/// Spreads a seed out: neighbouring seeds must not give neighbouring numbers.
+@overflow(wrap)
+priv fn stir(seed: u32) -> u32 { rng_step(rng_step(seed * 2654435761 ^ 0x5bd1e995)) }
+
+pub fn Think.roll(mut t: Think, n: u32) -> u32 {
+    t.rng = rng_step(t.rng)
+    (t.rng >> 7) % n
+}
+
+// ---------------------------------------------------------------------------
+// What a floor is worth
+// ---------------------------------------------------------------------------
+
+@inline
+priv fn worth(own: u64, foe: u64, room: u64, mind: Mind) -> i32 {
+    let v = (count(own) - count(foe)) * THRALL
+    if mind.rim != 0 { v += (count(own & RIM) - count(foe & RIM)) * mind.rim }
+    if mind.open != 0 {
+        let draughty = near(room & ~(own | foe))
+        v += (count(foe & draughty) - count(own & draughty)) * mind.open
+    }
+    v
+}
+
+/// What a finished match is worth.
+@inline
+priv fn verdict(own: u64, foe: u64) -> i32 {
+    let ahead = count(own) - count(foe)
+    ahead * THRALL + (if ahead > 0 { WIN } else if ahead < 0 { -WIN } else { 0 })
+}
+
+// ---------------------------------------------------------------------------
+// The last moves of a line, in one go
+// ---------------------------------------------------------------------------
+
+/// The best that whoever moves can get in `depth` more moves, as a plain alpha-beta search.
+priv fn look(own: u64, foe: u64, depth: u32, alpha: i32, beta: i32, passed: bool, room: u64, mind: Mind, mut seen: u32) -> i32 {
+    if depth == 0 {
+        seen += 1
+        return worth(own, foe, room, mind)
+    }
+    let empty = room & ~(own | foe)
+    if own == 0 || empty == 0 {
+        seen += 1
+        return verdict(own, foe)
+    }
+    let best = -FAR_OFF
+    let a = alpha
+    let beside = near(own) & empty
+    let hot = near(foe)
+    // Moves that turn someone come first: they settle most lines.
+    for round in 0u32..2 {
+        let to_do = if round == 0 { beside & hot } else { beside & ~hot }
+        while to_do != 0 {
+            let to = lowest(to_do)
+            to_do ^= to
+            let turned = near(to) & foe
+            let v = -look(foe ^ turned, own | to | turned, depth - 1, -beta, -a, false, room, mind, mut seen)
+            if v > best { best = v }
+            if v > a { a = v }
+            if a >= beta { return best }
+        }
+        let froms = own
+        while froms != 0 {
+            let from = lowest(froms)
+            froms ^= from
+            let jumps = far(from) & empty & (if round == 0 { hot } else { ~hot })
+            while jumps != 0 {
+                let to = lowest(jumps)
+                jumps ^= to
+                let turned = near(to) & foe
+                let v = -look(foe ^ turned, (own ^ from) | to | turned, depth - 1, -beta, -a, false, room, mind, mut seen)
+                if v > best { best = v }
+                if v > a { a = v }
+                if a >= beta { return best }
+            }
+        }
+    }
+    if best == -FAR_OFF {
+        if passed {
+            seen += 1
+            return verdict(own, foe)
+        }
+        return -look(foe, own, depth - 1, -beta, -a, true, room, mind, mut seen)
+    }
+    best
+}
+
+// ---------------------------------------------------------------------------
+// The moves before those, which can stop and go on
+// ---------------------------------------------------------------------------
+
+pub fn Think.open_ply(mut t: Think, own: u64, foe: u64, alpha: i32, beta: i32, passed: bool) {
+    let empty = t.scene.room & ~(own | foe)
+    let splits = near(own) & empty & near(foe)
+    t.plies[t.ply] = Ply { own, foe, splits, froms: own, alpha, beta, best: -FAR_OFF, passed }
+    t.ply += 1
+}
+
+/// Hands a value to the ply above, or to the idea it all started from.
+pub fn Think.close_ply(mut t: Think, value: i32) {
+    t.ply -= 1
+    if t.ply == 0 {
+        t.settle(-value)
+    } else {
+        t.hear(-value)
+    }
+}
+
+/// The ply on top learns what its last move is worth.
+pub fn Think.hear(mut t: Think, value: i32) {
+    let p = t.plies[t.ply - 1]
+    if value > p.best { p.best = value }
+    if value > p.alpha { p.alpha = value }
+    t.plies[t.ply - 1] = p
+}
+
+/// Looks at a floor with `depth` moves to go: opens a ply, or answers at once.
+pub fn Think.weigh(mut t: Think, own: u64, foe: u64, depth: u32, alpha: i32, beta: i32, passed: bool) {
+    let empty = t.scene.room & ~(own | foe)
+    if depth <= IN_ONE_GO || own == 0 || empty == 0 {
+        let v = look(own, foe, depth, alpha, beta, passed, t.scene.room, t.mind, mut t.seen)
+        if t.ply == 0 { t.settle(-v) } else { t.hear(-v) }
+    } else {
+        t.open_ply(own, foe, alpha, beta, passed)
+    }
+}
+
+/// Tries the next move of the ply on top.
+pub fn Think.try_next(mut t: Think) {
+    let i = t.ply - 1
+    let p = t.plies[i]
+    if p.alpha >= p.beta {
+        t.close_ply(p.best)
+        return
+    }
+    let depth = t.depth - 1 - t.ply
+    let empty = t.scene.room & ~(p.own | p.foe)
+    let hot = near(p.foe)
+    let to: u64 = 0
+    let from: u64 = 0
+    loop {
+        if p.splits != 0 {
+            to = lowest(p.splits)
+            p.splits ^= to
+            break
+        }
+        if p.jumps != 0 {
+            to = lowest(p.jumps)
+            p.jumps ^= to
+            from = p.from
+            break
+        }
+        if p.froms != 0 {
+            p.from = lowest(p.froms)
+            p.froms ^= p.from
+            p.jumps = far(p.from) & empty & (if p.is_hot { hot } else { ~hot })
+            continue
+        }
+        if !p.is_hot { break }
+        p.is_hot = false
+        p.splits = near(p.own) & empty & ~hot
+        p.froms = p.own
+    }
+    if to == 0 {
+        if p.any {
+            t.close_ply(p.best)
+        } else if p.passed {
+            t.seen += 1
+            t.close_ply(verdict(p.own, p.foe))
+        } else {
+            // Nowhere to go: the other side moves again.
+            p.any = true
+            t.plies[i] = p
+            t.weigh(p.foe, p.own, depth, -p.beta, -p.alpha, true)
+        }
+        return
+    }
+    p.any = true
+    t.plies[i] = p
+    let turned = near(to) & p.foe
+    t.weigh(p.foe ^ turned, (p.own ^ from) | to | turned, depth, -p.beta, -p.alpha, false)
+}
+
+// ---------------------------------------------------------------------------
+// The mind's own move
+// ---------------------------------------------------------------------------
+
+/// Two columns that a one-eyed mind has on its blind side.
+priv const BLIND_SIDE: u64 = 0x00C183060C183
+/// How many moves of its own a drowsy mind makes before it looks one less ahead.
+priv const NOD: u32 = 3
+/// How far a mind looks after losing more than one thrall at once.
+priv const RAGE: u32 = 2
+/// How far a proud mind may trail before it only grabs.
+priv const PRIDE: i32 = 3
+
+/// How many moves ahead a mind looks right now.
+pub fn Mind.looks_ahead(m: Mind, scene: Scene) -> u32 {
+    let trails = count(scene.sides.foe) - count(scene.sides.own)
+    match m.habit {
+        .Drowsy => m.depth - std.num.min(scene.awake / NOD, m.depth - 1),
+        // Anger is short-sighted.
+        .Grudge => if count(scene.turned) > 1 { std.num.min(m.depth, RAGE) } else { m.depth },
+        .Proud => if trails >= PRIDE { 1 } else { m.depth },
+        _ => m.depth,
+    }
+}
+
+priv fn all_moves(mut t: Think, sides: Sides, room: u64) {
+    let empty = room & ~(sides.own | sides.foe)
+    t.count = 0
+    let to_do = near(sides.own) & empty
+    while to_do != 0 {
+        let to = lowest(to_do)
+        to_do ^= to
+        let from = lowest(near(to) & sides.own)
+        t.add(Move { from: square(from), to: square(to) })
+    }
+    let froms = sides.own
+    while froms != 0 {
+        let from = lowest(froms)
+        froms ^= from
+        let jumps = far(from) & empty
+        while jumps != 0 {
+            let to = lowest(jumps)
+            jumps ^= to
+            t.add(Move { from: square(from), to: square(to) })
+        }
+    }
+}
+
+pub fn Think.add(mut t: Think, step: Move) {
+    if t.count >= MOST_MOVES { return }
+    t.ideas[t.count] = Idea { step }
+    t.count += 1
+}
+
+/// Keeps the ideas a habit allows, unless it allows none.
+pub fn Think.keep(mut t: Think, wants: Move -> bool) {
+    let kept: u32 = 0
+    for i in 0..t.count {
+        if wants(t.ideas[i].step) {
+            let idea = t.ideas[i]
+            t.ideas[i] = t.ideas[kept]
+            t.ideas[kept] = idea
+            kept += 1
+        }
+    }
+    if kept > 0 { t.count = kept }
+}
+
+/// The square across the middle column.
+priv fn mirrored(i: u32) -> u32 { i / SIDE * SIDE + SIDE - 1 - i % SIDE }
+
+/// Starts to think. Without a move to make, `count` is 0 and it is done at once.
+priv fn begin(mut t: Think, mind: Mind, scene: Scene) {
+    let view = scene
+    if mind.habit is .OneEyed {
+        // What it does not see is not there, unless there is nothing else.
+        let seen = scene.room & ~BLIND_SIDE
+        let s = scene.sides
+        if can_move(s.own & seen, seen & ~(s.own | s.foe)) {
+            view.room = seen
+            view.sides = Sides { own: s.own & seen, foe: s.foe & seen }
+        }
+    }
+    t.mind = mind
+    t.scene = view
+    t.rng = stir(scene.seed)
+    t.ply = 0
+    t.at = 0
+    t.seen = 0
+    t.depth = 1
+    t.last_depth = std.num.min(mind.looks_ahead(scene), DEEPEST)
+    t.alpha = -FAR_OFF
+    all_moves(mut t, view.sides, view.room)
+    let s = view.sides
+    match mind.habit {
+        .Grounded => t.keep { m => !m.is_jump() },
+        .Leaper => t.keep { m => m.is_jump() && near(bit(m.to)) & s.foe != 0 },
+        .Grudge => {
+            let insult = scene.turned
+            if insult != 0 { t.keep { m => near(bit(m.to)) & insult != 0 } }
+        },
+        .Mirror => {
+            if scene.last is .Some(last) {
+                let copy = Move { from: mirrored(last.from), to: mirrored(last.to) }
+                t.keep { m => m.to == copy.to && m.is_jump() == last.is_jump() && (m.from == copy.from || !m.is_jump()) }
+            }
+        },
+        _ => {},
+    }
+    // Equal moves are taken in the order they come, so the order is what makes two matches differ.
+    for i in 0..t.count {
+        let j = i + t.roll(t.count - i)
+        let idea = t.ideas[i]
+        t.ideas[i] = t.ideas[j]
+        t.ideas[j] = idea
+    }
+    t.done = t.count == 0
+}
+
+/// The idea being looked at turns out to be worth this much, or no more than this when it is not the best.
+pub fn Think.settle(mut t: Think, value: i32) {
+    let v = value
+    if t.mind.noise > 0 { v += t.roll(t.mind.noise.to_u32() * 2 + 1).to_i32() - t.mind.noise }
+    t.ideas[t.at].value = v
+    if v > t.alpha {
+        t.alpha = v
+        // The best goes to the front, and the rest move one down.
+        let idea = t.ideas[t.at]
+        let i = t.at
+        while i > 0 {
+            t.ideas[i] = t.ideas[i - 1]
+            i -= 1
+        }
+        t.ideas[0] = idea
+    }
+    t.at += 1
+    if t.at < t.count { return }
+    t.at = 0
+    if t.depth >= t.last_depth || t.count == 1 {
+        t.done = true
+    } else {
+        t.depth += 1
+        t.alpha = -FAR_OFF
+    }
+}
+
+/// Goes on thinking until it has seen `most` more positions or knows its move. Returns whether it is done.
+pub fn Think.go_on(mut t: Think, most: u32) -> bool {
+    let until = t.seen + most
+    while !t.done && t.seen < until {
+        if t.ply > 0 {
+            t.try_next()
+            continue
+        }
+        let s = play(t.scene.sides, t.ideas[t.at].step)
+        // Someone who misjudges has to judge every move, so nothing is cut short.
+        let alpha = if t.mind.noise > 0 { -FAR_OFF } else { t.alpha }
+        t.weigh(s.foe, s.own, t.depth - 1, -FAR_OFF, -alpha, false)
+    }
+    t.done
+}
+
+pub fn Think.best(t: Think) -> Option<Move> { if t.count == 0 { .None } else { .Some(t.ideas[0].step) } }
+
+/// How many thralls a mind that has made up its mind thinks it will lead by, as far as it can see.
+pub fn Think.hopes(t: Think) -> i32 {
+    if t.count == 0 { return 0 }
+    let s = play(t.scene.sides, t.ideas[0].step)
+    let seen: u32 = 0
+    let v = -look(s.foe, s.own, std.num.min(t.last_depth, 4) - 1, -FAR_OFF, FAR_OFF, false, t.scene.room, Mind {}, mut seen)
+    fair(v) / THRALL
+}
+
+/// The whole of a thought at once.
+priv fn decide(mut t: Think, mind: Mind, scene: Scene) -> Option<Move> {
+    begin(mut t, mind, scene)
+    while !t.go_on(1000000) {}
+    t.best()
+}

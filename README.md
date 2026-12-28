@@ -10,6 +10,7 @@ sound and passes on the buttons. No engine, no libraries, no image or sound file
 |---|---|
 | [![Football: Bloody Hell! title screen](football-bloody-hell/docs/screenshots/frame-title.png)](football-bloody-hell/) | **[Football: Bloody Hell!](football-bloody-hell/)**<br>3v3 arcade football, Vampire FC against Plasma FC, with a beating heart for a ball. One or two players, on keyboard, gamepads or a touch screen. |
 | [![Four moments of a day in Bloody Noon](bloody-noon/docs/screenshots/day.png)](bloody-noon/) | **[Bloody Noon](bloody-noon/)**<br>You are a vampire and it is morning. Stay in the shade, bite whoever comes close and last until sunset. One player, on keyboard, gamepad or a touch screen. |
+| [![Blood Count title screen](blood-count/docs/screenshots/title.png)](blood-count/) | **[Blood Count](blood-count/)**<br>Split, jump and turn every thrall you touch, in a board duel against eight vampires who end with the Count. Each has a habit to discover. One player, with mouse, keyboard, gamepad or a touch screen. |
 
 ## Play
 

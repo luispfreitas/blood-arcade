@@ -1,0 +1,312 @@
+/// The table: the courtier, the floor, and everything that a match, its result and the review show there.
+namespace blood_count
+
+priv const NIGHT: u32 = rgb(18, 8, 24)
+priv const GOLD: u32 = rgb(240, 196, 96)
+priv const DUST: u32 = rgb(164, 142, 170)
+priv const BLOOD: u32 = rgb(224, 30, 56)
+priv const BLOOD_DARK: u32 = rgb(116, 10, 36)
+
+priv fn pen(s: State) -> Pen { Pen { wide: s.wide(), x0: 0, y0: 0, x1: s.wide(), y1: s.high(), digit: digit_now(s) } }
+
+priv fn draw(s: State, mut frame: [u32]) {
+    let p = pen(s)
+    p.box(mut frame, 0, 0, s.wide(), s.high(), NIGHT)
+    match s.screen {
+        .Title => draw_title(s, p, mut frame),
+        .Court => draw_court(s, p, mut frame),
+        _ => draw_match(s, p, mut frame),
+    }
+    if s.paused { draw_pause(s, p, mut frame) }
+    draw_buttons(s, p, mut frame)
+}
+
+/// The match, its result and the review share the table: the courtier on one side, the floor on the other.
+priv fn draw_match(s: State, p: Pen, mut frame: [u32]) {
+    let at = place(s)
+    let foe = COURT[s.foe]
+    // Who is across the table.
+    let w = (128.0 * at.face_k).to_i32()
+    let h = (136.0 * at.face_k).to_i32()
+    p.panel(mut frame, at.face_x - 2, at.face_y - 2, w + 4, h + 4, foe.wall, darker(GOLD, 100))
+    let inside = p.inside(at.face_x, at.face_y, w, h)
+    inside.glow(mut frame, at.face_x + w / 2, at.face_y + h, w, foe.color, 90)
+    draw_face(mut frame, inside.at(at.face_x.to_f32(), at.face_y.to_f32() + 4.0, at.face_k), s.foe, face_now(s))
+    let x = write(mut frame, p, at.face_x, 5, foe.name, 1, foe.color)
+    let _ = write(mut frame, p, x + 4, 5, foe.title, 1, DUST)
+    let where = if s.lesson > 0 { "How to play" } else if s.practice { "Practice" } else { foe.salon }
+    if !s.tall { write_right(mut frame, p, at.x + 252, 4, where, 1, DUST) }
+    draw_words(s, p, mut frame, at)
+    draw_count(s, p, mut frame, at)
+    draw_floor(s, p, mut frame, at)
+    match s.screen {
+        .Result => draw_result(s, p, mut frame),
+        .Review => draw_review(s, p, mut frame),
+        _ => if s.lesson > 0 { draw_key(p, mut frame, at) } else { draw_mind(s, p, mut frame, at) },
+    }
+    if s.notice > 0 && s.screen is .Match { draw_notice(s, p, mut frame, at) }
+}
+
+priv fn draw_words(s: State, p: Pen, mut frame: [u32], at: Place) {
+    p.panel(mut frame, at.say_x, at.say_y, at.say_w, at.say_h, BONE, INK)
+    // The tail of the bubble points at the mouth.
+    if s.tall {
+        p.shape(mut frame, [at.say_x.to_f32() + 2.0, at.say_y.to_f32() + 30.0, at.say_x.to_f32() - 7.0, at.say_y.to_f32() + 44.0, at.say_x.to_f32() + 2.0, at.say_y.to_f32() + 42.0], BONE)
+    } else {
+        let y = (at.say_y + at.say_h).to_f32()
+        p.shape(mut frame, [70.0, y - 2.0, 84.0, y - 2.0, 74.0, y + 8.0], BONE)
+    }
+    let _ = write_lines(mut frame, p, at.say_x + 7, at.say_y + 5, at.say_w - 14, 10, line_now(s), spoken(s), 1, INK)
+}
+
+/// What the courtier is thinking: how many moves it looks ahead, how many floors it has seen and what it expects.
+priv fn draw_mind(s: State, p: Pen, mut frame: [u32], at: Place) {
+    let c = COURT[s.foe].color
+    let mind = COURT[s.foe].mind
+    let x = at.mind_x
+    let y = at.mind_y
+    let is_on = s.beat is .Mulling | .Pointing
+    let head = if is_on { "Thinking..." } else if s.m.made == 0 { "Your move" } else { "Its last thought" }
+    let _ = write(mut frame, p, x, y, head, 1, if is_on { c } else { DUST })
+    if s.m.made == 0 { return }
+    // One eye for each move it looks ahead. The shut ones are those it does not use now.
+    for i in 0..mind.depth {
+        let q = p.at((x + 7 + i.to_i32() * 17).to_f32(), (y + 19).to_f32(), 1.0)
+        if i < s.mind.last_depth {
+            let is_here = is_on && i + 1 == s.mind.depth && !s.mind.done
+            q.oval(mut frame, 0.0, 0.0, 7.0, 4.4, if is_here { c } else { BONE })
+            q.oval(mut frame, 0.0, 0.0, 2.6, 2.8, INK)
+        } else {
+            q.curve(mut frame, -6.0, 0.0, 6.0, 0.0, 2.6, 1.6, DUST)
+        }
+    }
+    let tail = if s.tall { x + mind.depth.to_i32() * 17 + 4 } else { x }
+    let row = if s.tall { y + 16 } else { y + 32 }
+    let end = write_number(mut frame, p, tail, row, s.mind.last_depth.to_i32(), 1, BONE)
+    let _ = write(mut frame, p, end, row, if s.mind.last_depth == 1 { " move ahead" } else { " moves ahead" }, 1, DUST)
+    let row = if s.tall { y + 30 } else { y + 48 }
+    let end = write_number(mut frame, p, x, row, s.mind.seen.to_i32(), 1, BONE)
+    let _ = write(mut frame, p, end, row, if s.mind.seen == 1 { " floor seen" } else { " floors seen" }, 1, DUST)
+    let row = if s.tall { y + 41 } else { y + 64 }
+    if s.beat is .Mulling { return }
+    let end = write(mut frame, p, x, row, "Expects ", 1, DUST)
+    if s.expects == 0 {
+        let _ = write(mut frame, p, end, row, "a draw", 1, BONE)
+        return
+    }
+    let is_glad = s.expects > 0
+    let end = write(mut frame, p, end, row, if is_glad { "to lead by " } else { "to trail by " }, 1, DUST)
+    let (nx, ny, size): (i32, i32, i32) = if s.tall { (end, row, 1) } else { (x, row + 13, 2) }
+    let _ = write_number(mut frame, p, nx, ny, s.expects.abs(), size, if is_glad { c } else { BLOOD })
+}
+
+/// What the two marks on the floor mean, for the lesson.
+priv fn draw_key(p: Pen, mut frame: [u32], at: Place) {
+    let x = at.mind_x
+    let y = at.mind_y
+    ring(mut frame, p.at((x + 12).to_f32(), (y + 12).to_f32(), 0.9))
+    let _ = write(mut frame, p, x + 28, y + 5, "next door:", 1, DUST)
+    let _ = write(mut frame, p, x + 28, y + 15, "split", 1, GOLD)
+    let (dx, dy): (i32, i32) = if at.mind_w > 100 { (88, 0) } else { (0, 34) }
+    diamond(mut frame, p.at((x + dx + 12).to_f32(), (y + dy + 12).to_f32(), 0.9))
+    let _ = write(mut frame, p, x + dx + 28, y + dy + 5, "two away:", 1, DUST)
+    let _ = write(mut frame, p, x + dx + 28, y + dy + 15, "jump", 1, GOLD)
+}
+
+/// Somebody has lost a turn.
+priv fn draw_notice(s: State, p: Pen, mut frame: [u32], at: Place) {
+    let (x, y) = middle(at, 24)
+    let line = if s.stuck == OURS { "You cannot move" } else { "It cannot move" }
+    p.panel(mut frame, x - 74, y - 20, 148, 40, BLOOD_DARK, GOLD)
+    write_mid(mut frame, p, x, y - 12, line, 1, BONE)
+    write_mid(mut frame, p, x, y + 3, if s.stuck == OURS { "and lose your turn." } else { "and you go again." }, 1, BONE)
+}
+
+/// How many thralls each side has, and the same as a tube of two colours.
+priv fn draw_count(s: State, p: Pen, mut frame: [u32], at: Place) {
+    let ours: i32 = 0
+    let theirs: i32 = 0
+    for k in s.skin {
+        if k == OURS { ours += 1 }
+        if k == THEIRS { theirs += 1 }
+    }
+    let c = COURT[s.foe].color
+    let x = at.count_x
+    let y = at.count_y
+    let _ = write_number(mut frame, p, x, y, theirs, 2, c)
+    let _ = write_number(mut frame, p, x + at.count_w - number_width(ours, 2), y, ours, 2, BLOOD)
+    let tube = at.count_w - 68
+    p.plate(mut frame, x + 34, y + 1, tube, 12, 3, darker(DUST, 160))
+    let all = count(s.m.room)
+    let inner = tube - 4
+    p.box(mut frame, x + 36, y + 3, inner * theirs / all, 8, c)
+    let w = inner * ours / all
+    p.box(mut frame, x + 36 + inner - w, y + 3, w, 8, BLOOD)
+    p.box(mut frame, x + 36 + inner / 2, y - 1, 1, 16, GOLD)
+}
+
+priv fn draw_floor(s: State, p: Pen, mut frame: [u32], at: Place) {
+    let c = at.cell
+    let side = c * SIDE.to_i32()
+    p.panel(mut frame, at.x - 5, at.y - 5, side + 10, side + 10, darker(GOLD, 150), darker(GOLD, 60))
+    p.box(mut frame, at.x - 2, at.y - 2, side + 4, side + 4, INK)
+    let foe = COURT[s.foe].color
+    let is_yours = s.screen is .Match && s.beat is .Yours && !s.paused
+    let targets = if is_yours { reach(s) } else { 0 }
+    // What the player is pointing at, and whom it would turn.
+    let aim: Option<u32> = if !is_yours { .None } else if s.has_cursor { .Some(s.cursor) } else { pointed(s) }
+    let doomed: u64 = 0
+    if aim is .Some(to) { if targets & bit(to) != 0 { doomed = near(bit(to)) & s.m.side[1] } }
+    for i in 0..SQUARES {
+        if s.m.room & bit(i) == 0 { continue }
+        let x = at.x + (i % SIDE).to_i32() * c
+        let y = at.y + (i / SIDE).to_i32() * c
+        let tile = if (i % 2) == 0 { rgb(74, 50, 82) } else { rgb(60, 38, 70) }
+        p.box(mut frame, x, y, c, c, tile)
+        p.box(mut frame, x, y, c, 1, lighter(tile, 26))
+        p.box(mut frame, x, y + c - 1, c, 1, darker(tile, 70))
+        if s.glow[i] > 0 && s.screen is .Match { p.tint(mut frame, x + 1, y + 1, c - 2, c - 2, foe, s.glow[i] * 5) }
+        if s.beat is .Pointing && s.step.to == i { p.tint(mut frame, x + 1, y + 1, c - 2, c - 2, foe, 130) }
+        if doomed & bit(i) != 0 { p.tint(mut frame, x + 1, y + 1, c - 2, c - 2, BLOOD, 150) }
+    }
+    for i in 0..SQUARES {
+        let (x, y) = middle(at, i)
+        if targets & bit(i) != 0 && s.picked is .Some(from) { draw_target(s, p, mut frame, x, y, from, i) }
+        if s.skin[i] != NOBODY { draw_thrall(s, p, mut frame, x, y, i) }
+    }
+    if s.beat is .Flight {
+        let (ax, ay) = middle(at, s.step.from)
+        let (bx, by) = middle(at, s.step.to)
+        let f = s.since.to_f32() / FLIGHT.to_f32()
+        let ease = f * f * (3.0 - 2.0 * f)
+        let x = ax.to_f32() + (bx - ax).to_f32() * ease
+        let y = ay.to_f32() + (by - ay).to_f32() * ease
+        let hop = if s.step.is_jump() && !s.calm { 4.0 * f * (1.0 - f) * 16.0 } else { 0.0 }
+        thrall(mut frame, p.at(x, y - hop, 1.0 + hop * 0.01), mover(s), foe, 1.0, 0.0, 0.0, 1.0)
+    }
+    // Its best idea so far. It changes its mind in front of you.
+    if s.screen is .Match && s.beat is .Mulling | .Pointing && s.mind.count > 0 && s.mind.seen > 0 && s.lesson == 0 {
+        let idea = if s.beat is .Pointing { s.step } else { s.mind.ideas[0].step }
+        arrow(mut frame, p, at, idea, foe, s.beat is .Pointing)
+    }
+    if s.screen is .Review && slips_found(s) > 0 {
+        arrow(mut frame, p, at, s.step, BLOOD, true)
+        arrow(mut frame, p, at, s.slips[s.slip].better, GOLD, true)
+    }
+    if s.has_cursor && is_yours {
+        let (x, y) = middle(at, s.cursor)
+        frame_square(mut frame, p, x, y, c, BONE)
+    }
+}
+
+/// An arrow from one square to another: whole when the move is certain, dotted while it is only an idea.
+priv fn arrow(mut frame: [u32], p: Pen, at: Place, step: Move, color: u32, certain: bool) {
+    let (ax, ay) = middle(at, step.from)
+    let (bx, by) = middle(at, step.to)
+    let x = ax.to_f32()
+    let y = ay.to_f32()
+    let dx = bx.to_f32() - x
+    let dy = by.to_f32() - y
+    let long = std.num.max((dx * dx + dy * dy).sqrt(), 1.0)
+    let ux = dx / long
+    let uy = dy / long
+    if certain {
+        for w in [7.0f32, 4.0] {
+            let c = if w > 5.0 { INK } else { color }
+            let more = (w - 4.0) * 0.5
+            p.line(mut frame, x + ux * (9.0 - more), y + uy * (9.0 - more), x + ux * (long - 9.0), y + uy * (long - 9.0), w, c)
+            let tip = long + 3.0 + more * 1.6
+            let back = long - 9.0 - more
+            let half = 7.0 + more * 1.4
+            p.shape(mut frame, [x + ux * tip, y + uy * tip, x + ux * back - uy * half, y + uy * back + ux * half, x + ux * back + uy * half, y + uy * back - ux * half], c)
+        }
+    } else {
+        let along: f32 = 12.0
+        while along < long {
+            p.oval(mut frame, x + ux * along, y + uy * along, 2.2, 2.2, color)
+            along += 8.0
+        }
+        p.oval(mut frame, x + dx, y + dy, 5.0, 5.0, color)
+        p.oval(mut frame, x + dx, y + dy, 3.0, 3.0, INK)
+    }
+}
+
+priv fn frame_square(mut frame: [u32], p: Pen, x: i32, y: i32, c: i32, color: u32) {
+    let r = c / 2
+    p.box(mut frame, x - r, y - r, c, 2, color)
+    p.box(mut frame, x - r, y + r - 2, c, 2, color)
+    p.box(mut frame, x - r, y - r, 2, c, color)
+    p.box(mut frame, x + r - 2, y - r, 2, c, color)
+}
+
+/// A square next door, to split to.
+priv fn ring(mut frame: [u32], q: Pen) {
+    q.oval(mut frame, 0.0, 0.0, 11.0, 11.0, GOLD)
+    q.oval(mut frame, 0.0, 0.0, 9.0, 9.0, rgb(86, 56, 60))
+}
+
+/// A square two away, to jump to.
+priv fn diamond(mut frame: [u32], q: Pen) {
+    q.shape(mut frame, [0.0, -11.5, 11.5, 0.0, 0.0, 11.5, -11.5, 0.0], darker(GOLD, 60))
+    q.shape(mut frame, [0.0, -9.0, 9.0, 0.0, 0.0, 9.0, -9.0, 0.0], rgb(60, 36, 62))
+}
+
+/// A square the picked thrall can go to, and how many it would turn there.
+priv fn draw_target(s: State, p: Pen, mut frame: [u32], x: i32, y: i32, from: u32, to: u32) {
+    let q = p.at(x.to_f32(), y.to_f32(), 1.0)
+    if near(bit(from)) & bit(to) != 0 { ring(mut frame, q) } else { diamond(mut frame, q) }
+    let turns = count(near(bit(to)) & s.m.side[1])
+    if turns > 0 { write_number_mid(mut frame, p, x + 1, y - 3, turns, 1, BONE) }
+}
+
+priv fn draw_thrall(s: State, p: Pen, mut frame: [u32], x: i32, y: i32, i: u32) {
+    let foe = COURT[s.foe].color
+    // Turning, it is as wide as a coin on its edge halfway.
+    let flat: f32 = if s.flip[i] > 0 && s.flip[i] <= FLIP && !s.calm {
+        (s.flip[i].to_f32() - FLIP.to_f32() / 2.0).abs() / (FLIP.to_f32() / 2.0)
+    } else {
+        1.0
+    }
+    let is_picked = s.picked == .Some(i)
+    if is_picked { frame_square(mut frame, p, x, y, 34, GOLD) }
+    // The lesson points out what to press.
+    if s.lesson > 0 && s.beat is .Yours && s.skin[i] == OURS && s.picked is .None && s.shown / 20 % 2 == 0 { frame_square(mut frame, p, x, y, 34, GOLD) }
+    let at = place(s)
+    // Everyone watches the pointer, or whatever is moving.
+    let to = if s.beat is .Yours && s.screen is .Match { if pointed(s) is .Some(k) { k } else { s.cursor } } else { s.step.to }
+    let (tx, ty) = middle(at, to)
+    let dx = (tx - x).to_f32()
+    let dy = (ty - y).to_f32()
+    let long = std.num.max((dx * dx + dy * dy).sqrt(), 1.0)
+    thrall(mut frame, p.at(x.to_f32(), y.to_f32(), 1.0), s.skin[i], foe, std.num.max(flat, 0.12), dx / long, dy / long, if is_picked { 1.0 } else { 0.0 })
+}
+
+/// One thrall: ours are red with fangs, theirs are pale with a mask, so that shape tells them apart as well as colour.
+priv fn thrall(mut frame: [u32], p: Pen, who: u8, foe: u32, flat: f32, gx: f32, gy: f32, joy: f32) {
+    p.oval(mut frame, 1.0, 12.0, 13.0 * flat, 4.0, INK)
+    if who == OURS {
+        p.oval(mut frame, 0.0, 0.5, 14.0 * flat, 14.0, BLOOD_DARK)
+        p.oval(mut frame, 0.0, -1.0, 13.0 * flat, 12.5, BLOOD)
+        // Two points on the hood.
+        p.shape(mut frame, [-11.0 * flat, -6.0, -10.0 * flat, -15.0, -3.0 * flat, -11.0], BLOOD)
+        p.shape(mut frame, [11.0 * flat, -6.0, 10.0 * flat, -15.0, 3.0 * flat, -11.0], BLOOD)
+        p.oval(mut frame, -5.0 * flat, -7.0, 4.0 * flat, 2.4, rgb(255, 104, 112))
+        for side in [-1.0f32, 1.0] {
+            p.oval(mut frame, side * 5.0 * flat, -1.5, 3.4 * flat, 3.8, BONE)
+            p.oval(mut frame, (side * 5.0 + gx * 1.4) * flat, -1.5 + gy * 1.6, 1.7 * flat, 1.9, INK)
+            p.shape(mut frame, [side * 4.6 * flat, 5.0, side * 1.6 * flat, 5.0, side * 3.0 * flat, 9.5], BONE)
+        }
+        p.shape(mut frame, [-6.0 * flat, 4.4, 6.0 * flat, 4.4, 6.0 * flat, 5.6, -6.0 * flat, 5.6], INK)
+    } else {
+        p.oval(mut frame, 0.0, 0.5, 14.0 * flat, 14.0, darker(foe, 130))
+        p.oval(mut frame, 0.0, -1.0, 13.0 * flat, 12.5, foe)
+        p.oval(mut frame, -5.0 * flat, -8.0, 4.0 * flat, 2.2, lighter(foe, 170))
+        // The mask.
+        p.shape(mut frame, [-12.0 * flat, -5.0, 0.0, -3.5, 12.0 * flat, -5.0, 9.0 * flat, 3.0, 2.0 * flat, 2.0, -2.0 * flat, 2.0, -9.0 * flat, 3.0], INK)
+        for side in [-1.0f32, 1.0] {
+            p.oval(mut frame, side * 5.5 * flat, -1.2, 2.8 * flat, 2.2, BONE)
+            p.oval(mut frame, (side * 5.5 + gx * 1.1) * flat, -1.2 + gy * 0.8, 1.4 * flat, 1.4, INK)
+        }
+        p.shape(mut frame, [-3.0 * flat, 6.6, 3.0 * flat, 6.6, 3.0 * flat, 7.8, -3.0 * flat, 7.8], darker(foe, 170))
+    }
+}
