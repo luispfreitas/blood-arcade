@@ -45,6 +45,13 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await loadPlaywright().chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium' });
 const problems = [];
 
+/** Waits until the title takes a press: a menu that has just opened ignores the first 10 ticks (game/match.blood). */
+const titleIsReady = (page) => page.evaluate(() => new Promise((resolve) => {
+  let frames = 0;
+  const count = () => (++frames > 20 ? resolve() : requestAnimationFrame(count));
+  count();
+}));
+
 /** Opens the page in a browser of its own, with nothing stored. */
 async function open(options = {}, address = '/', before = null) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 760 }, ...options });
@@ -55,7 +62,10 @@ async function open(options = {}, address = '/', before = null) {
   page.on('response', (r) => r.status() >= 400 && problems.push(`${r.status()} ${r.url()}`));
   if (before) await page.addInitScript(before);
   await page.goto(origin + address);
-  if (address !== '/arcade.html') await page.waitForFunction(() => window.__sappers);
+  if (address !== '/arcade.html') {
+    await page.waitForFunction(() => window.__sappers);
+    await titleIsReady(page);
+  }
   const get = (what) => page.evaluate((n) => window.__sappers.get(n), what);
   const miner = (who, what) => page.evaluate(([w, n]) => window.__sappers.miner(w, n), [who, what]);
   const until = (what, value) => page.waitForFunction(([n, v]) => window.__sappers.get(n) === v, [what, value], { timeout: 20000 });
@@ -140,7 +150,6 @@ async function alone() {
 
 async function two() {
   const { page, get, miner, until, hold, context } = await open();
-  await page.waitForTimeout(250);
   await page.keyboard.press('ArrowDown');
   await until(GET.CHOICE, 1);
   await page.keyboard.press('Space');
@@ -230,7 +239,6 @@ async function touchScreen(name, width, height) {
   check(`${name}: picture and controls fit beside each other`, Object.values(boxes).every(isInside) && clear.length === 0,
     `picture ${(game.right - game.left).toFixed(0)}x${(game.bottom - game.top).toFixed(0)}${clear.length ? `, over it: ${clear}` : ''}`);
   // A tap on "1 PLAYER", at (256, 155) in the picture.
-  await page.waitForTimeout(250);
   await page.touchscreen.tap(game.left + (game.right - game.left) / 2, game.top + ((game.bottom - game.top) * 155) / 288);
   await until(GET.MODE, MODE.ALONE);
   await until(GET.PHASE, PHASE.PLAY);
@@ -257,7 +265,7 @@ async function arcade() {
   const { page, context } = await open({}, '/arcade.html');
   const frame = await (await page.waitForSelector('iframe')).contentFrame();
   await frame.waitForFunction(() => window.__sappers);
-  await page.waitForTimeout(300);
+  await titleIsReady(frame);
   await frame.focus('body');
   await page.keyboard.press('Enter');
   await frame.waitForFunction((m) => window.__sappers.get(7) === m, MODE.ALONE);
