@@ -158,6 +158,18 @@ const PARTS = {
     }
     check('a careless player does not win', held <= 1, `${held} of 150 nights`);
   },
+
+  lazy() {
+    const core = load();
+    // Standing at the heart must not be the way to play, with or without looking.
+    for (const player of ['camper', 'masher']) {
+      let held = 0;
+      for (let n = 0; n < 100; n++) {
+        for (let watch = 0; watch < WATCHES; watch++) if (core.fight(9800 + n, watch, player, n * 7 + watch).blood > 0) { held++; break; }
+      }
+      check(`standing at the heart seldom wins, ${player}`, held <= 28, `${held} of 100 nights`);
+    }
+  },
 };
 
 if (isMainThread) {

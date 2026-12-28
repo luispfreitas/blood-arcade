@@ -13,7 +13,7 @@ namespace night_watch_of_one
 
 /// Raise this whenever the same buttons lead to another night: any change to the rules, the waves or this coding.
 /// A test with saved nights notices when it has been forgotten.
-priv const RULES: u8 = 1
+priv const RULES: u8 = 2
 
 priv const HEAD: u64 = 9
 /// The longest text that is read or written.

@@ -43,6 +43,7 @@ const replay = core.link(false);
 const relay = core.link(true);
 const other = load();
 other.x.nwo_set_date(other.handle, date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+other.x.nwo_set_learned(other.handle, 1); // or the title would begin on the lesson
 const show = (name) => fs.writeFileSync(path.join(folder, `${name}.png`), png(other.draw(), W, H, Number(scale)));
 for (const [name, text] of [['welcome-replay', replay], ['welcome-relay', relay]]) {
   if (other.open(text) !== 1) throw new Error(`${name}: the link was refused`);

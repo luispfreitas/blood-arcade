@@ -36,8 +36,9 @@ That is every number in `types.blood` and `wave.blood`, and most lines of `sim.b
 2. Raise `RULES` in `game/link.blood`. Old links are then refused with a clear message.
 3. Build, then `node scripts/save-nights.mjs`, which writes `game/saved_tests.blood` anew. **Never run it only because
    a saved night fails**: the failure means that step 2 is missing or that the change was not meant.
-4. `node scripts/bots.mjs`, and update the table in `README.md`. Careless must hold no night. Novice, steady and expert
-   must last longer with every watch.
+4. `node scripts/bots.mjs`, and update the table in `README.md`. Careless must hold no night, and camper and masher,
+   who stand at the heart, about one in six. Novice, steady and expert must last longer with every watch. Choose
+   numbers on some nights and check them on others (`FROM=5000`): with 60 nights, chance alone moves a count by 4.
 
 ## Rules
 

@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // How far made-up players get, watch by watch. Runs on three threads, one player each.
-// Usage: node scripts/bots.mjs [nights=60] [careless,camper,novice,steady,expert]
-// Env:   SHORT=1 prints less
+// Usage: node scripts/bots.mjs [nights=60] [careless,camper,masher,novice,steady,expert]
+// Env:   SHORT=1 prints less, FROM=1000 begins with another night, THREADS=1 runs one player at a time
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { load, WATCHES, WATCH_TICKS, BLOOD_MAX, PLAYERS } from './core.mjs';
 
-const THREADS = 3;
+const THREADS = Number(process.env.THREADS ?? 3);
+const FROM = Number(process.env.FROM ?? 1);
 const mean = (list) => list.reduce((a, b) => a + b, 0) / (list.length || 1);
 const sum = (list) => list.reduce((a, b) => a + b, 0);
 
@@ -13,7 +14,7 @@ function measure(player, nights) {
   const core = load();
   const rows = Array.from({ length: WATCHES }, () => ({ stopped: [], alone: [], blood: [], own: [], echo: [], kept: [], falls: [], ownFalls: [] }));
   const heldWith = Array(WATCHES + 1).fill(0);
-  for (let night = 1; night <= nights; night++) {
+  for (let night = FROM; night < FROM + nights; night++) {
     let first = 0;
     const once = []; // what each self killed when it was the player
     for (let watch = 0; watch < WATCHES; watch++) {

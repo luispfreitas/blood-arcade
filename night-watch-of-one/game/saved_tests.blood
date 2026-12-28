@@ -11,53 +11,61 @@ priv fn joined(lines: [str]) -> Vec<u8> {
     all
 }
 
-priv const NOVICE_LINK: [str; 8] = [
-    "replay=AVB-JgCjVdzQ5pYha3k2DYJLoRU6Dgq0Z6HAot-zfjZHmlPrjHKVDWDX3_6Y3OEAfS4-6oatRyBd1wKZ17l8JgU2QsXjK",
-    "VuV9MXay1Y4RigcKW8n51y25ms-dadG0D6_811PVtICirdzVKjdb1Y9WfsbVZ44gN1fuBHJDOtttvLEhk-ffD19MH-InbdLumRl1",
-    "LzOsnZKtHL7t-uxvv_bqujwWnU5Gcjt-cfBXPWaXwfw11Rudm4zMpB0JsRgHNiYhZMxv5OERQcN8F1u5km-Vb3jkKyH2Rs0gaiei",
-    "wHfHGbjwVVXiO7CFVfl-vMZKAsFfZ-v3FTeiKKdxthzKUzegVMJs867-W8ys3gtmSG6axI9UFITE0SnjCK85D6Y0P8r2GhkXz1oj",
-    "NFtfFRNTdD_sfI8l4HFVq3avKACzTOEjARo_5CQtXQ79aRDMA7QM1lyRZrFRMe6lfR5X_aE-Wh7A1hsWf01SjnMF3w5H9JI0YMnT",
-    "n1y0jqh1NqejWC4iAvKmRhk8wR43mZmMsHdA_IhcT4jncoGbjaGSKKyvQvJsYHdZwPd_hZEY-BLJd9xH-8iqhIRJQIp_f0WA-rOu",
-    "KqOxVEtfDxi9lcER2X5VhRchRpeJGqBqiaxVqHeCm-ZTaNuBJqZduntZulTMGFJJsj8THH1-zRhP0E778MFUIfayBJU_V78JmkQ_",
-    "AWLA7n_MU_l3T1jWJxQc9cR0t5OJtHzKWHYkw7SuF_snuKerMyeu7g",
+priv const NOVICE_LINK: [str; 9] = [
+    "replay=AmB-JgBoBbzS5pYha3j65BLKjx25LSZ7wRzWNVu2IkoFkwd_UUc6MLF41hsXFsx5-4g6_g5h9-9xmc21BWJD41pLX0jHG",
+    "-F-CfXtOMXJ3-XcN-9-wJfCEjr_WITmxA-F1s9SkX2UbJe52BqkaThl2zvi4xORljmPOQh9Z1yNCKEGz5JPiZ8XQS-CyS9Oq4mRY",
+    "3B0EKC3o9nsItYqSvFEecNRUjLlp7Xiuo4tYtP8_KK_B5V4t0Q_6YP0J7d7LGScHfGrQA0lbuE_KVmZQuaM7jAA6XNjwcFVeXrUM",
+    "MnELYzWmmVOV8JRIzDuLsE_iXbimj4kG33ZXVvTCIscOLV9WHif6t1VeB9SNUFc9y6xlO2Z4Lp_V8atcErb5BaVTUO-SLai5GFvM",
+    "Sh4K8qvO2OFSEDrvSfbLUlh4Ingo9pOjNpxFREpw5u9VbVwAruYRme06AiooOzUHZgcNEmgg3pa449mB2qWRmT5YEz71d0IcZSS7",
+    "omhwlTVr-auy_M55uQQtGKmu78dlHd6951Ng1aXHywE0jcNVMmbUKgxWsmQFvhjz5_N2O5snTPC1Jop1FP8OkeSEjAN-x2KsB1ME",
+    "Z_K7uAV97lla2rNCvmyS5nygS2QyHY-H_FTv8i6b2oqds5K5SYOjmUPSb7XYnAAneq8IVHtMCMtYnCShmC1oL5TRTxF9JPD1p81w",
+    "JTAv4h54nV_T4DHzst5UXH6EhCKmehlBXGwD0FznS2QVBcJSjfAp4T_WzhMimGoSlH-PtdLN4_2M1x9W5rWBiWjm6lrbsn509vrx",
+    "_F9oGqq7xqPn2xIpuiyHVlrQmuZGHdSYryL64KvnKDgHVs",
 ]
 
 test "the saved night NOVICE comes out as it did" {
     let s = new_state()
     assert open_link(mut s, joined(NOVICE_LINK)) == LINK_OPEN
-    let stopped: [u32; 5] = [600, 984, 1406, 1452, 0]
-    assert s.count == 5 && s.score() == 235
+    let stopped: [u32; 6] = [604, 788, 853, 976, 1449, 1620]
+    assert s.count == 6 && s.score() == 27
     for watch in 0..s.count { assert s.ends[watch].stopped == stopped[watch] }
-    assert night_sum(mut s) == 11185465792765581910
+    assert night_sum(mut s) == 6896253814273264224
 }
 
-priv const EXPERT_LINK: [str; 13] = [
-    "replay=ATDAJgDtI54d5pYhbGeJejnknAmu3ntcrfFvJ0RSZt1IJfI5HPu6TK2XfNL6Mlzmfp1vUu0k1qecygSJ6utKpZ1NgVjIv",
-    "ta_VI_oDnntDYSPD83iWHKujdQJmIheWOCl6c_rWbk80WbZYZdudH23lFKYwbEastKBFnwBGHiMT-iwMLQsZ5fjsaoQY7lhoOHsJ",
-    "4RReeJTHOGP0iUv1es5WZb3TAfhIrr8HrgNm6WJrgalyWMUyVFA_8e06zk3mVaP1lXjW-u798ckQGH-goRrP_8_JxMRr1qAE3HPa",
-    "XQAh6lijdjJNsU03lvXPdaJtBmXUymMQ7WtoaOg7ufhfduK2H3iljgps3s9C2giL6pxy9Sn-gcQw0ayQeQKrfMwbHbG4KaaLOen8",
-    "fd8QiV04FRHPH3ZHgoe_NEq2uXWrVu4HxH5efc4ereGLkAKXwxGwUroyHRkjldyn9EBLfk3TMqNGbBldmNqB8oekiGqPTC3RQtXp",
-    "-GrCmiqIG2aixp8DkxIQ9WYJtdDWiki5UNbi0uAj8HlOYViUpWXgWaO8_qNY81bgJP5n98bxmeYq6UtogfR0H9otTNpP56DjYpVX",
-    "qJx1Wg0-otjjVCuet8ltXCU_N3MKxvnuAGG0k7O-GJWN8TTt_ahjE8pow2h-P2dEMeafKmCPqVjK2s39weK-nipncPXlqV2PHbVT",
-    "1VcZRIfyCP2k-ylWw4JJQYdTseJRRjahR9VWJobtm1o1Rhr7o4rZ7XomrItoOBMOrGM2uIjat1HwCVkOe30kZi3STgoeV84Dx8Un",
-    "LSevvXv12FNWKWnSs5Es7Zc7ruW30VMCfD57Bgo6hgici-1MXVPOMzh_19G7yOmVirdA-aL84ZAid0-XOHnr74qDY0tCU7_hGak6",
-    "JM4S2IcDy8jP4AqWVe7MtoDXK7lIBTmE34eJtVW_GcHSvOBwfT845yPdsnSdzESAYVVf-2omUSc526pZREiul1MOOC0nU4-yyPxz",
-    "Z0W2QYqaeMewQ2cgPuOqfocdF9YmmhY0pz-_dPrYhd-KfzQF8mzIMACNv5H85krxC4Y_C05zLixB1WIPf8c-FJ6QppOVxuaVBCQJ",
-    "pjkalJSpx_Z084OUn-_zlDoQ36lL3h0iHZrUVsI8OvMeGcQw8DFNb0FajjUkGX_oF443y-WI4L_f4Uz0nurdYBN7iVeuvZ_Rb5fU",
-    "Xgx5NXn_6TAVdiMunTGp18GFwrl0zUmBPyGcFD0eU6sa2ojIQ52xiOSXbrkkUY",
+priv const EXPERT_LINK: [str; 20] = [
+    "replay=AlDAJgB7wGcI5pYha9DPTX0MsTT4_XEZEECryOFZ_Fn_p3So2A8R0O0hZ642G7ntYjaSSi4mJb9PsjgrpXa4VQJRrMqXV",
+    "cbemn5k1voohUbIltRvxqoxcvlLHWsCHLFv5SULTWgC2NtToTycL3OFNj-yGnPjxDbQpBP7ZDg5u6qW1Aq7q2un0_U6aiRWUsKr6",
+    "sH9ka_LZKya_8v7slLKqDf8t0Ov3xi6hR6-ORBkP16IPpucnCG2jL7T_KufQzup_6uccpSVdT9MktZYh016JohWU3CJqfhu9Q7cR",
+    "B_2kBRFj5tbeG2RPZ2q-pf4NWOP-UoPAvUV1sQetlxPzOirPe2i1PnttT0JBGs9S-AiUpuuoEW5qrqL_bdytkCXXCtveL_83-dtO",
+    "7jaPNanR2pElb7v1Lw-Vm61nTWqw8QCkC3SWrkT4A08e6CSBpQmuI9mcfQdYtMEoVsM6d7ZnOclFp_FNETV2-0EAq5Zt4734qcEq",
+    "6zmHXlbHP_QwaB4YrBJT4j0GIyLfB2wOZrtVeIrSe6LzpBZybM4LTL2jhMc9NV6mmpJYgbsbJgTrO4ltjYIaWAz530gmpDZz49I4",
+    "gTkkatSo2CUYNQEQLeU2OLkjdCAg9Xx99O4acWJF4k5bM2q4ixSBGKSGEeG4pcZyq9049HlL78h2m58vKSdx9BSYZ8y8MbfQsOJZ",
+    "cOpGTFvlaLYVkpoq-dGQXSeH6yzKIsapQHtiRseU0Uxucg1tPCFcb93ZadTrbbDCNCFBLXbcBCZnRnwx108dZy3uh-oj0gHl3mUy",
+    "e68dLnogzx94v5mtdSgTwk-HoXMOfnmOlJ-I2J_Dy5joVNsOIOGN8Gk_drgOjGzl1OvF3MLlSDlZT8Q_9ezAuz8Uv-TZiHRqiJCZ",
+    "_EjVFTvomSqsJUnCz1IFM1voEH2n3jSsohibl6R6JdaocAp6sby1oWY5RhYZJHcDMHAOR3eARRY34L0d-u-PZTE-ZE-ZZq4sMF_L",
+    "b3WIy7iMWUiHWlcw6WQtC8HPlkZRgG4icwuvDM_mPH0mhXUPwWoVjOeVUxnvG-7Q_esQreCY1Aw80iv-Fja1FCFOxLfukJtF_buD",
+    "PMJJjBsPvIWJsGI8co7fJz8bvgS18-6DLdFPnJpEoklBA2SLuYLfJn_BUb_m077scfm6U_jCbgdbCTM29VUX5VY7QFwapwliBUCk",
+    "QpBR0vpMN3K1ExKI0UtS8h-i5w5r3ecn5zX_BeLN5JGU3jETGL2lMrmbsgO847ZTHsVt4Ti7L98joQVRYxhQkw1ouYXUIZ0jnoon",
+    "Psu4EkxTeTpNDXAMpuW_ZIfAaar1V__M-KdMBoMF2AfQVef8hpBCA7zwUgud4yvhP-G5Avk5rEZAE02dvd0PdLMZ-9IUrM8EBQqm",
+    "SBEMo9H17AyOT0GAaaa70WmdfytTb1TlJ9wwO1i8LI8C-w1AvNh5D7NXAV5Ec2w5vrxAt3Y84E5EuCE0WXCcAnGuavCkPzEB5coK",
+    "320QGQQ4OxOu8AeOZMw495tLgKwB_5c7sWWx09uLNdx6tCvQZGcjwa7u4uztifkJYNxeKWxUEkVwuwSXSCpPljjZoYrLHMuwXwVN",
+    "9BKQ_cBmDuONSH3S0saJtNkkQu91LE1X2SHMLhE2Qm0zpqpaFOIW1oi1VnkWJQUE_YyiYHKDGs82M9I3rKM7-j_kcr_Z1Se7NtSx",
+    "ZOFbVAJgd3vcnu7-FUpZdencKLAolZg_gH0iZnOSv1sM_bpgk9Dy-C3xB8lNWYgbBMZcixH5aQ-c8JWBX4pNTQJ4mPM_MP0mv-eP",
+    "JTXDsjCSUBfLsq77IFZI1fRbX9VVoWQjfGqdt609_qDnIyo27O5ob7Xp2HahwB3VMCDSkhpx7HUBGObu6FmxH9S6g7W_nU4Snxmp",
+    "-fsDHYELcLHWm4",
 ]
 
 test "the saved night EXPERT comes out as it did" {
     let s = new_state()
     assert open_link(mut s, joined(EXPERT_LINK)) == LINK_OPEN
-    let stopped: [u32; 3] = [962, 1437, 0]
-    assert s.count == 3 && s.score() == 461
+    let stopped: [u32; 5] = [867, 1304, 1578, 1599, 0]
+    assert s.count == 5 && s.score() == 265
     for watch in 0..s.count { assert s.ends[watch].stopped == stopped[watch] }
-    assert night_sum(mut s) == 17491567495437125116
+    assert night_sum(mut s) == 12538266858616084614
 }
 
 priv const RELAY_LINK: [str; 8] = [
-    "relay=ATGDKwCk8-0f5ppMYinY6Ti6S9rTP59SVZsg7a_PNTadibPAZellIY0Xlt6npGGn5cQBRD2r7UEq92Yo-wXAVgdnecqxig",
+    "relay=AjGDKwDHK51U5ppMYinY6Ti6S9rTP59SVZsg7a_PNTadibPAZellIY0Xlt6npGGn5cQBRD2r7UEq92Yo-wXAVgdnecqxig",
     "k5_OHnePqxfKs_0AvwgQ7zdBIBbCyZT9U2exkoMpiffNt3JL_Fdjhj26fIgrExWwmeaQ4VXUHDShzUqmbCrQ-u-hOwgyj379AFLQ",
     "wXS7Dz232q9Ksu1IWcxLeTdFz2KCPlrrjnra1qvx_n_38ILdNpGNKmQoqHKxgX6nSWTnHiVZLSJox_iGhZcJZ7TeJ5Gjhc3E0s-Z",
     "TTnL2gA4c7ptlZ8uxa6sOOU8WVBybCXhH7Y024Cd7O-xzgToCfaedtse_YfRheAb6MEDWAuAX1lBbSAUtmei1TVZTvT8Edw_85Fp",
@@ -70,8 +78,8 @@ priv const RELAY_LINK: [str; 8] = [
 test "the saved night RELAY comes out as it did" {
     let s = new_state()
     assert open_link(mut s, joined(RELAY_LINK)) == LINK_OPEN
-    let stopped: [u32; 3] = [500, 529, 544]
-    assert s.count == 3 && s.score() == 9
+    let stopped: [u32; 3] = [495, 495, 495]
+    assert s.count == 3 && s.score() == 8
     for watch in 0..s.count { assert s.ends[watch].stopped == stopped[watch] }
-    assert night_sum(mut s) == 18430654007006804358
+    assert night_sum(mut s) == 15740326983198577533
 }

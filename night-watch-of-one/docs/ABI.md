@@ -44,7 +44,7 @@ Handles and hashes are `u64`, which JavaScript sees as signed BigInts. Pass a ha
 | `nwo_try(handle, night, watch, player, seed)` | A made-up player fights one watch, after those before it. For the scripts. |
 | `nwo_think(handle, player) -> buttons` | What a made-up player would press now. For the scripts. |
 
-Players: 0 idler, 1 careless, 2 camper, 3 novice, 4 steady, 5 expert (see `game/bot.blood`).
+Players: 0 idler, 1 careless, 2 camper, 3 novice, 4 steady, 5 expert, 6 masher (see `game/bot.blood`).
 
 ## Buttons
 
