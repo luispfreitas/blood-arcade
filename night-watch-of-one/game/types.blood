@@ -44,16 +44,20 @@ priv const AIM_EXTRA: i32 = 5
 priv const ARC: i32 = 110
 priv const STRIKE_TICKS: u32 = 5
 priv const STRIKE_REST: u32 = 24
+/// The same after a blow into thin air, so that striking without looking is worth little.
+priv const MISS_REST: u32 = 54
 priv const DASH: i32 = 1400
 priv const DASH_TICKS: u32 = 8
 priv const DASH_REST: u32 = 54
 /// How long a press waits for the moment it can act.
 priv const EARLY_TICKS: u32 = 8
+/// How long the player lies after a fall, and how long an earlier self does, if nobody lifts them.
 priv const DOWN_TICKS: u32 = 180
+priv const ECHO_DOWN_TICKS: u32 = 600
 /// Ticks a fallen fighter stays down even with a friend at its side.
 priv const DOWN_LEAST: u32 = 24
 /// How near a friend has to come to lift it.
-priv const LIFT_REACH: i32 = 13
+priv const LIFT_REACH: i32 = 20
 /// Ticks a fighter cannot be hurt after getting up.
 priv const SAFE_TICKS: u32 = 45
 
@@ -68,7 +72,9 @@ priv const CATCH_UP: i32 = 620
 // Leeches.
 priv const LEECH: i32 = 190
 /// Where a pack stops walking together and spreads round the heart, in pixels from its middle.
-priv const SPREAD_R: i32 = 52
+priv const SPREAD_R: i32 = 48
+/// How fast they run from there: whoever waits at the heart has little time for each.
+priv const RUSH: i32 = 280
 
 // Ghouls: slow, and too tough for one.
 priv const GHOUL: i32 = 92
@@ -201,7 +207,7 @@ pub struct Pack {
 }
 
 @derive(Copy, Eq)
-pub enum Happening { None, Swing, Hit, Kill, Latch, Full, Crouch, Leap, Fall, Lift, Rise, Dash, Stopped, Dawn }
+pub enum Happening { None, Swing, Miss, Hit, Kill, Latch, Full, Crouch, Leap, Fall, Lift, Rise, Dash, Stopped, Dawn }
 
 /// Something for the picture and the sound to show. The rules never read these.
 @derive(Copy)

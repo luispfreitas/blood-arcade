@@ -4,13 +4,14 @@
 ///   idler     does nothing: what it holds, the earlier selves hold
 ///   careless  runs about and strikes at random
 ///   camper    stands at the heart and strikes at whatever comes near
+///   masher    stands there too and strikes without looking
 ///   novice    runs to the nearest creature and strikes late
 ///   steady    goes for what will reach the heart first, and leaves alone what an earlier self took last time
 ///   expert    like steady, with quick hands and the dash, and steps out of the way of hounds
 namespace night_watch_of_one
 
 @derive(Copy, Eq)
-pub enum Player { Idler, Careless, Camper, Novice, Steady, Expert }
+pub enum Player { Idler, Careless, Camper, Novice, Steady, Expert, Masher }
 
 pub fn Player.from_id(id: u32) -> Player {
     match id {
@@ -19,6 +20,7 @@ pub fn Player.from_id(id: u32) -> Player {
         3 => .Novice,
         4 => .Steady,
         5 => .Expert,
+        6 => .Masher,
         _ => .Idler,
     }
 }
@@ -40,6 +42,7 @@ priv fn Player.habits(p: Player) -> (u32, u32, i32) {
         .Idler => (60, 999, 0),
         .Careless => (30, 0, 0),
         .Camper => (20, 10, 18),
+        .Masher => (20, 0, W),
         .Novice => (22, 13, 17),
         .Steady => (14, 7, 20),
         .Expert => (7, 2, 22),
@@ -85,7 +88,7 @@ priv fn buttons_to(me: Fighter, x: i32, y: i32, near: i32) -> u32 {
 }
 
 priv fn choose_way(mut b: Bot, w: World, drunk: [u32; 40], me: Fighter) -> u32 {
-    if b.player is .Camper {
+    if b.player is .Camper | .Masher {
         let (x, y) = post(w.watch)
         return buttons_to(me, x, y, 3)
     }

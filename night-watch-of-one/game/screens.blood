@@ -239,9 +239,9 @@ pub fn State.lesson_line(s: State) -> (str, str) {
     let t = s.w.tick
     if s.w.watch == 0 {
         if !s.view.has_moved { return ("MOVE: ${s.hand.move_with()}", "") }
-        if t < 420 && !s.view.has_struck { return ("LEECHES COME FROM THE WEST", "PRESS ${s.hand.strike()}") }
+        if t < 420 && !s.view.has_struck { return ("LEECHES COME FROM THE WEST", "MEET THEM AND PRESS ${s.hand.strike()}") }
         if t < 420 && !s.view.has_dashed { return ("DASH TO GET THERE FASTER", "PRESS ${s.hand.dash()}") }
-        if t < 420 { return ("HOLD THEM OFF", "") }
+        if t < 420 { return ("MEET THEM FAR OUT", "CLOSE IN THEY SPREAD AND RUN") }
         if t < 800 { return ("NOW FROM THREE SIDES AT ONCE", "TAKE ONE. YOU GET ANOTHER GO") }
         if s.w.blood == BLOOD_MAX { return ("ALL HELD! A NIGHT IS HARDER", "SO MEET YOUR HELP") }
         return ("YOU CANNOT BE EVERYWHERE", "BUT YOU CAN COME BACK")

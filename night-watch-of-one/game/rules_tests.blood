@@ -55,6 +55,27 @@ test "a leech takes a bite, drinks its fill and drops off" {
     assert living(w) == 0
 }
 
+test "leeches run once they have spread, and land when the timeline says" {
+    let t = Tape.new()
+    for gate in 0u32..8 {
+        let w = quiet(0)
+        w.packs[0] = Pack { enters: 5, lands: 5 + leech_ticks_from(gate), gate, kind: .Leech, count: 5 }
+        w.pack_count = 1
+        let first: u32 = 0
+        let steps: i32 = 0
+        while first == 0 && w.tick < 600 {
+            let before = w.beasts[0]
+            run(mut w, mut t, 0, 1)
+            let b = w.beasts[0]
+            if b.has_spread && b.mood is .Walk { steps = std.num.max(steps, far(b.x - before.x, b.y - before.y)) }
+            if w.blood < BLOOD_MAX { first = w.tick }
+        }
+        assert steps > LEECH / 16 && steps <= RUSH / 16 + 1
+        // The first of a pack is there within a third of a second of the mark.
+        assert first + 20 > w.packs[0].lands && first < w.packs[0].lands + 20
+    }
+}
+
 test "a heart without blood stops, and the watch goes on" {
     let w = quiet(0)
     let t = Tape.new()
@@ -121,11 +142,23 @@ test "holding strike is one strike, and pressing early is forgiven" {
     run(mut w, mut t, BTN_STRIKE, 1)
     assert w.fighters[0].struck_at == 61
     // Too early by less than EARLY_TICKS: it comes as soon as it can.
-    run(mut w, mut t, 0, STRIKE_REST - 6)
+    run(mut w, mut t, 0, MISS_REST - 6)
     run(mut w, mut t, BTN_STRIKE, 1)
     assert w.fighters[0].struck_at == 61
     run(mut w, mut t, 0, 8)
-    assert w.fighters[0].struck_at == 61 + STRIKE_REST
+    assert w.fighters[0].struck_at == 61 + MISS_REST
+}
+
+test "a blow into thin air takes longer to recover from than one that hits" {
+    let t = Tape.new()
+    let hits = quiet(0)
+    stand(mut hits, 100, 60)
+    enter(mut hits, post_at(110, 60))
+    let misses = quiet(0)
+    stand(mut misses, 100, 60)
+    run(mut hits, mut t, BTN_STRIKE, 1)
+    run(mut misses, mut t, BTN_STRIKE, 1)
+    assert hits.fighters[0].rest == STRIKE_REST && misses.fighters[0].rest == MISS_REST
 }
 
 test "a ghoul takes eight blows" {
@@ -242,12 +275,13 @@ test "a blow into thin air is not held back, so striking all the time builds no 
 
 test "a fallen self gets up by itself, sooner with a friend beside it, and runs back to where it belongs" {
     let t = Tape.new()
-    let _ = first_watch(mut t, .None)
+    let first = first_watch(mut t, .None)
+    run(mut first, mut t, 0, ECHO_DOWN_TICKS)
     let alone = quiet(1)
     stand(mut alone, 350, 60)
     run(mut alone, mut t, 0, 20)
     knock_down(mut alone, 0)
-    run(mut alone, mut t, 0, DOWN_TICKS - 1)
+    run(mut alone, mut t, 0, ECHO_DOWN_TICKS - 1)
     assert alone.fighters[0].down == 1
     run(mut alone, mut t, 0, 40)
     assert alone.fighters[0].down == 0 && !alone.fighters[0].is_lost
@@ -260,6 +294,14 @@ test "a fallen self gets up by itself, sooner with a friend beside it, and runs 
     stand(mut helped, f.x / ONE + 5, f.y / ONE)
     run(mut helped, mut t, 0, DOWN_LEAST + 1)
     assert helped.fighters[0].down == 0
+}
+
+test "the player gets up alone long before an earlier self would" {
+    let t = Tape.new()
+    let w = quiet(0)
+    knock_down(mut w, 0)
+    run(mut w, mut t, 0, DOWN_TICKS)
+    assert w.fighters[0].down == 0 && DOWN_TICKS * 3 < ECHO_DOWN_TICKS
 }
 
 test "the player can be lifted by an earlier self" {

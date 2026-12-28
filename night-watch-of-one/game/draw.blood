@@ -349,14 +349,15 @@ priv fn draw_trail(mut frame: [u32], s: State, i: u32) {
     }
 }
 
-/// The ring at the feet of the one that the player leads.
+/// The ring at the feet of the one that the player leads. It is grey after a blow into thin air, until the next can come.
 priv fn draw_ring(mut frame: [u32], s: State) {
     let f = s.w.fighters[s.w.watch]
     if s.w.is_gone { return }
     let x = f.x / ONE
     let y = f.y / ONE
-    flat_ring(mut frame, x, y, 10, COL_BONE)
-    flat_ring(mut frame, x, y, 9, FIGHTER_COLORS[s.w.watch])
+    let has_missed = f.rest > 0 && s.w.tick + f.rest > f.struck_at + STRIKE_REST + 1
+    flat_ring(mut frame, x, y, 10, if has_missed { COL_GREY } else { COL_BONE })
+    flat_ring(mut frame, x, y, 9, if has_missed { COL_SLATE } else { FIGHTER_COLORS[s.w.watch] })
 }
 
 priv fn draw_fighter(mut frame: [u32], s: State, i: u32) {
@@ -373,7 +374,7 @@ priv fn draw_fighter(mut frame: [u32], s: State, i: u32) {
     if f.down > 0 {
         flat(mut frame, x, y + 1, 7, mix(COL_INK, COL_SLATE, 60))
         for row in 0u32..7 { art_row(mut frame, HOOD_DOWN[row], x - 7, y - 5 + row.to_i32(), f.face_x < 0, p) }
-        draw_wait(mut frame, x, y - 9, f.down, base)
+        draw_wait(mut frame, x, y - 9, f.down * 14 / s.w.fall_ticks(i), base)
         return
     }
     if f.safe > 0 && f.safe / 4 % 2 == 0 && !s.view.is_still { p.c = mix(p.c, COL_BONE, 130) }
@@ -397,17 +398,23 @@ priv fn draw_fighter(mut frame: [u32], s: State, i: u32) {
 }
 
 /// How long until a fallen fighter gets up without help.
-priv fn draw_wait(mut frame: [u32], x: i32, y: i32, down: u32, c: u32) {
+priv fn draw_wait(mut frame: [u32], x: i32, y: i32, left: u32, c: u32) {
     rect(mut frame, x - 8, y, 16, 3, COL_INK)
-    rect(mut frame, x - 7, y + 1, 14 - (down * 14 / DOWN_TICKS).to_i32(), 1, c)
+    rect(mut frame, x - 7, y + 1, 14 - left.to_i32(), 1, c)
 }
 
-/// A short blade at rest, or the crescent it cuts while the strike can be seen.
+/// A short blade held out when it is ready and low when it is not, or the crescent it cuts while that can be seen.
 priv fn draw_blade(mut frame: [u32], s: State, i: u32, x: i32, y: i32) {
     let f = s.w.fighters[i]
-    let age = STRIKE_REST - f.rest
-    if f.rest == 0 || age >= SWING_SEEN {
+    if f.rest == 0 {
         for k in 5i32..11 { dot(mut frame, x + f.face_x * k / 256, y - 4 + f.face_y * k / 256, COL_BONE) }
+        return
+    }
+    // On the way back the strike is still to come.
+    let age = if s.w.tick > f.struck_at { s.w.tick - f.struck_at - 1 } else { SWING_SEEN }
+    if age >= SWING_SEEN {
+        let side: i32 = if f.face_x < 0 { -1 } else { 1 }
+        for k in 0i32..4 { dot(mut frame, x + side * (5 + k / 2), y - 4 + k, COL_GREY) }
         return
     }
     let is_me = i == s.w.watch

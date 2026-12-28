@@ -225,6 +225,7 @@ priv fn hear(mut s: State) {
         let is_mine = e.who == me
         match e.what {
             .Swing => play(mut s, .Noise, Voice { len: 2600, amp: if is_mine { 6000 } else { 1700 }, f0: 120, pan }),
+            .Miss => if is_mine { play(mut s, .Noise, Voice { len: 6500, amp: 4200, f0: 38, pan }) },
             .Hit => play(mut s, .Thump, Voice { len: 2600, amp: if is_mine { 5000 } else { 2400 }, f0: hz(420), f1: hz(170), pan }),
             .Kill => {
                 // One blow through a pack is one sound.

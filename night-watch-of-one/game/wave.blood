@@ -49,6 +49,12 @@ priv fn ticks_from(gate: u32, speed: i32) -> u32 {
     (d * 16 / speed).to_u32()
 }
 
+/// The same for a leech, which runs the last stretch.
+priv fn leech_ticks_from(gate: u32) -> u32 {
+    let last = SPREAD_R - HEART_R
+    ticks_from(gate, LEECH) + (last * ONE / RUSH).to_u32() - (last * ONE / LEECH).to_u32()
+}
+
 priv fn add_pack(mut w: World, pack: Pack) {
     if w.pack_count >= PACKS { return }
     w.packs[w.pack_count] = pack
@@ -70,7 +76,7 @@ priv fn make_night(mut w: World, night: u32) {
             last = gate
             let lands = BEAT_LANDS[beat] + roll(mut rng, BEAT_LOOSE)
             let count = 4 + roll(mut rng, 3)
-            add_pack(mut w, Pack { enters: lands - ticks_from(gate, LEECH), lands, gate, kind: .Leech, count })
+            add_pack(mut w, Pack { enters: lands - leech_ticks_from(gate), lands, gate, kind: .Leech, count })
             packs += 1
         }
     }
@@ -90,7 +96,7 @@ priv fn make_lesson(mut w: World) {
     w.pack_count = 0
     w.length = LESSON_TICKS
     for (gate, lands, count) in [(4u32, 400u32, 3u32), (0, 690, 6), (4, 690, 6), (2, 690, 6)] {
-        add_pack(mut w, Pack { enters: lands - ticks_from(gate, LEECH), lands, gate, kind: .Leech, count })
+        add_pack(mut w, Pack { enters: lands - leech_ticks_from(gate), lands, gate, kind: .Leech, count })
     }
     add_pack(mut w, Pack { enters: 700, lands: 700, gate: 2, kind: .Hound, count: 1 })
 }

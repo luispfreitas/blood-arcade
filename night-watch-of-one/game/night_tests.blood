@@ -279,8 +279,12 @@ test "links that are not ours, too long or full of odd letters are refused" {
     assert open_link(mut s, std.bytes.of_str("section-2")) == LINK_NONE
     assert open_link(mut s, std.bytes.of_str("replay=")) == LINK_BROKEN
     assert open_link(mut s, std.bytes.of_str("replay=<script>alert(1)</script>")) == LINK_BROKEN
-    assert open_link(mut s, std.bytes.of_str("relay=AQ")) == LINK_BROKEN
-    assert open_link(mut s, std.bytes.of_str("relay=Ag")) == LINK_OTHER_RULES
+    // Cut off right after the version, which is ours, the one before or the next.
+    for (rules, said) in [(RULES, LINK_BROKEN), (RULES - 1, LINK_OTHER_RULES), (RULES + 1, LINK_OTHER_RULES)] {
+        let text = std.bytes.of_str("relay=AA")
+        assert write_text(mut text, link_name(true).len(), [rules]) == text.len()
+        assert open_link(mut s, text) == said
+    }
     let long = Vec.filled<u8>(LINK_MOST + 1, 'A')
     let name = "replay="
     for i in 0..name.len() { long[i] = name.byte(i) }

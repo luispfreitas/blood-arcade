@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compares settings of the rules without changing them: each one is built in a copy, and the made-up players play it.
 # Usage: scripts/try.sh NIGHTS PLAYERS "NAME=value NAME=value" "NAME=value" ...
+# Env:   SHORT=1 prints less, FROM=1000 begins with another night
 #        scripts/try.sh 60 careless,novice "" "BLOOD_MAX=2400" "LEECH=180 REACH=20"
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -20,9 +21,9 @@ for setting in "$@"; do
     file="$(grep -lE "^priv const ${pair%%=*}: " "$copy"/game/*.blood)" || { echo "error: no constant ${pair%%=*}" >&2; exit 1; }
     sed -i -E "s/^(priv const ${pair%%=*}: [^=]+ = ).*/\1${pair#*=}/" "$file"
   done
-  { "$copy/scripts/build.sh" > "$copy/log" 2>&1 && node "$copy/scripts/bots.mjs" "$nights" "$players"; } \
+  { "$copy/scripts/build.sh" > "$copy/log" 2>&1 && THREADS=1 node "$copy/scripts/bots.mjs" "$nights" "$players"; } \
     > "$copy/out" 2> "$copy/err" &
-  # Three at a time: other work may be going on on this computer.
+  # Three at a time, one thread each: other work may be going on on this computer.
   if (( n % 3 == 0 )); then wait; fi
 done
 wait

@@ -167,7 +167,7 @@ priv fn move_leech(mut w: World, mut b: Beast) {
         return
     }
     let (x, y, there) = if b.has_spread {
-        walk_to(b.x, b.y, b.to_x, b.to_y, LEECH)
+        walk_to(b.x, b.y, b.to_x, b.to_y, RUSH)
     } else {
         walk_to(b.x, b.y, b.via_x, b.via_y, LEECH)
     }
@@ -295,9 +295,12 @@ priv fn prowl(mut w: World, mut b: Beast) {
 // Fighters
 // ---------------------------------------------------------------------------
 
+/// How long a fall lasts for a fighter that nobody lifts.
+pub fn World.fall_ticks(w: World, i: u32) -> u32 { if i < w.watch { ECHO_DOWN_TICKS } else { DOWN_TICKS } }
+
 priv fn knock_down(mut w: World, i: u32) {
     let f = w.fighters[i]
-    f.down = DOWN_TICKS
+    f.down = w.fall_ticks(i)
     f.strike = 0
     f.dash = 0
     f.wants_strike = 0
@@ -311,7 +314,7 @@ priv fn knock_down(mut w: World, i: u32) {
 /// Lies there until its time is up, or until a friend comes to its side.
 priv fn lie_down(mut w: World, i: u32, mut f: Fighter) {
     f.down -= 1
-    let is_lifted = f.down + DOWN_LEAST <= DOWN_TICKS && has_friend_near(w, i)
+    let is_lifted = f.down + DOWN_LEAST <= w.fall_ticks(i) && has_friend_near(w, i)
     if f.down == 0 || is_lifted {
         f.down = 0
         f.safe = SAFE_TICKS
@@ -431,10 +434,10 @@ priv fn strike(mut w: World, i: u32, mut f: Fighter, prey: Option<u32>) {
     }
     f.wants_strike = 0
     f.strike = STRIKE_TICKS
-    f.rest = STRIKE_REST
+    f.rest = if prey is .Some(_) { STRIKE_REST } else { MISS_REST }
     f.struck_at = w.tick
     for b in mut w.beasts { b.struck_by &= ~(1u32 << i) }
-    tell(mut w, .Swing, f.x, f.y, i)
+    tell(mut w, if prey is .Some(_) { .Swing } else { .Miss }, f.x, f.y, i)
 }
 
 /// An earlier self walks where it walked and strikes when it struck. What it struck may be gone, or may have come
